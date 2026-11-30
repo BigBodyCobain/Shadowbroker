@@ -819,6 +819,21 @@ def start_scheduler():
         misfire_grace_time=120,
     )
 
+    # Offline IP database (DB-IP Lite) — daily check. It only downloads when a
+    # new month's file is out and only if the database was used before, so most
+    # days it makes no network request and unused installs download nothing.
+    from services.geoip_local import daily_check as _geoip_daily_check
+
+    _scheduler.add_job(
+        lambda: _run_task_with_health(_geoip_daily_check, "geoip_daily_check"),
+        "interval",
+        hours=24,
+        id="geoip_daily_check",
+        max_instances=1,
+        misfire_grace_time=6 * 3600,
+        next_run_time=datetime.utcnow() + timedelta(minutes=10),
+    )
+
     # Telegram OSINT — hourly t.me/s channel scrape (kept off the 5-minute slow tier).
     _telegram_interval_m = max(15, int(os.environ.get("TELEGRAM_OSINT_INTERVAL_MINUTES", "60")))
 

@@ -29,6 +29,7 @@ dependencies = [
     "PySocks==1.7.1",
     "reverse-geocoder==1.5.1",
     "sgp4==2.27",
+    "maxminddb==3.2.0",
     "meshtastic>=2.5.0",
     "networkx>=3.4.0",
     "numpy>=2.2.0",
