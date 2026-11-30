@@ -3877,6 +3877,8 @@ app.include_router(analytics_router)
 app.include_router(agent_shell_router)
 app.include_router(voice_router)
 
+from pydantic import BaseModel
+
 from services.data_fetcher import update_all_data
 
 _refresh_lock = threading.Lock()
