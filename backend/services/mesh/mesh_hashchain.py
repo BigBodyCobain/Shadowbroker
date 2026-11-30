@@ -476,6 +476,11 @@ def _sanitize_private_gate_event(gate_id: str, event: dict[str, Any]) -> dict[st
             "format": str(payload.get("format", "mls1") or "mls1"),
         },
     }
+    # Ledger link: kept so a relaying node can pass the post on and the next
+    # node can still check the ledger event id.
+    prev_hash = str(event.get("prev_hash", "") or "").strip().lower()
+    if len(prev_hash) == 64 and all(c in "0123456789abcdef" for c in prev_hash):
+        sanitized["prev_hash"] = prev_hash
     epoch = _safe_int(payload.get("epoch", 0) or 0, 0)
     if epoch > 0:
         sanitized["payload"]["epoch"] = epoch
@@ -607,13 +612,13 @@ def _verify_private_gate_transport_event(gate_id: str, event: dict[str, Any]) ->
         include_reply_to=not legacy_unsigned_reply_to,
     )
     provided_event_id = str(event.get("event_id", "") or "").strip()
-    if (
-        provided_event_id
-        and provided_event_id != expected_event_id
-        and provided_event_id != _private_gate_chain_event_id(event)
-    ):
+    ledger_id = bool(provided_event_id) and provided_event_id != expected_event_id
+    if ledger_id and provided_event_id != _private_gate_chain_event_id(event):
         return False, "private gate event_id mismatch", None
     sanitized = _sanitize_private_gate_event(gate_id, event)
+    if not ledger_id:
+        # The link only matters for ledger ids; don't store an unchecked one.
+        sanitized.pop("prev_hash", None)
     if legacy_unsigned_reply_to:
         sanitized["payload"].pop("reply_to", None)
     if legacy_unsigned_epoch:

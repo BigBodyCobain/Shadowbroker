@@ -815,3 +815,57 @@ def test_operator_pins_outrank_stale_successes(monkeypatch):
 
     assert order[0] == "http://pinned.example"
     assert hints["http://seed.example"] == 1.0
+
+
+def test_gate_post_relays_through_a_middle_node(monkeypatch, tmp_path):
+    """Author -> relay -> reader: the relay is not the author and does not
+    have the post in its own ledger, so it must keep the ledger link from
+    the author and pass it on, including after a restart."""
+    import time as _time
+
+    from services.mesh import mesh_hashchain
+
+    monkeypatch.setattr(
+        mesh_hashchain, "_authorize_private_gate_transport_author", lambda *a, **kw: (True, "ok")
+    )
+    # Neither the relay nor the reader has the post in its own ledger.
+    monkeypatch.setattr(mesh_hashchain, "infonet", SimpleNamespace(event_index={}, events=[]))
+    event = _signed_private_gate_event()
+    event["timestamp"] = _time.time() - 60
+    prev_hash = "ab" * 32
+    ledger_id = mesh_hashchain.ChainEvent(
+        prev_hash=prev_hash,
+        event_type="gate_message",
+        node_id=event["node_id"],
+        payload=dict(event["payload"]),
+        timestamp=event["timestamp"],
+        sequence=event["sequence"],
+    ).event_id
+    authored = {**event, "event_id": ledger_id, "prev_hash": prev_hash}
+
+    relay = mesh_hashchain.GateMessageStore(data_dir=str(tmp_path / "relay" / "gates"))
+    assert relay.ingest_peer_events("finance", [authored])["accepted"] == 1
+
+    # Restart the relay: the link must survive persistence.
+    relay = mesh_hashchain.GateMessageStore(data_dir=str(tmp_path / "relay" / "gates"))
+    forwarded = mesh_hashchain.private_gate_wire_events(relay._gates["finance"])
+    assert forwarded[0]["prev_hash"] == prev_hash
+
+    reader = mesh_hashchain.GateMessageStore(data_dir=str(tmp_path / "reader" / "gates"))
+    result = reader.ingest_peer_events("finance", forwarded)
+    assert result["accepted"] == 1, result
+    assert reader._gates["finance"][0]["event_id"] == ledger_id
+
+
+def test_unchecked_ledger_link_is_not_stored(monkeypatch, tmp_path):
+    from services.mesh import mesh_hashchain
+
+    monkeypatch.setattr(
+        mesh_hashchain, "_authorize_private_gate_transport_author", lambda *a, **kw: (True, "ok")
+    )
+    event = _signed_private_gate_event()
+    ok, reason, sanitized = mesh_hashchain._verify_private_gate_transport_event(
+        "finance", {**event, "prev_hash": "ab" * 32}
+    )
+    assert ok is True, reason
+    assert "prev_hash" not in sanitized
