@@ -679,6 +679,7 @@ class _PeerPushTransportMixin:
                     base_evt["payload"][signed_field] = value
             for field_name in (
                 "event_id",
+                "prev_hash",
                 "node_id",
                 "sequence",
                 "signature",

@@ -588,6 +588,7 @@ def test_router_gate_peer_push_keeps_signed_transport_lock(monkeypatch):
                     "public_key": "dGVzdA==",
                     "public_key_algo": "Ed25519",
                     "protocol_version": "infonet/2",
+                    "prev_hash": "ab" * 32,
                     "payload": {
                         "gate": "finance",
                         "ciphertext": "Y3Q=",
@@ -620,6 +621,7 @@ def test_router_gate_peer_push_keeps_signed_transport_lock(monkeypatch):
 
     assert result["ok"] is True
     assert captured["items"][0]["payload"]["transport_lock"] == "private_strong"
+    assert captured["items"][0]["prev_hash"] == "ab" * 32
 
 
 def test_immediate_gate_push_carries_every_signed_field(monkeypatch):
@@ -634,6 +636,7 @@ def test_immediate_gate_push_carries_every_signed_field(monkeypatch):
             {
                 "event_type": "gate_message",
                 "timestamp": 1710000000,
+                "prev_hash": "cd" * 32,
                 "payload": {
                     "gate": "finance",
                     "ciphertext": "abc123",
@@ -655,3 +658,160 @@ def test_immediate_gate_push_carries_every_signed_field(monkeypatch):
     assert sent["gate_envelope"] == "ge"
     assert sent["reply_to"] == "parent"
     assert "gate" not in sent
+    assert payload["events"][0]["prev_hash"] == "cd" * 32
+
+
+def _signed_private_gate_event():
+    import base64
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+
+    from services.mesh.mesh_crypto import build_signature_payload, derive_node_id
+
+    private_key = ed25519.Ed25519PrivateKey.generate()
+    public_key = base64.b64encode(
+        private_key.public_key().public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw,
+        )
+    ).decode("ascii")
+    node_id = derive_node_id(public_key)
+    payload = {
+        "gate": "finance",
+        "ciphertext": "dGVzdC1jdA==",
+        "nonce": "dGVzdC1ub25jZQ==",
+        "sender_ref": "transport-ref",
+        "format": "mls1",
+        "epoch": 3,
+        "transport_lock": "private_strong",
+    }
+    signature = private_key.sign(
+        build_signature_payload(
+            event_type="gate_message", node_id=node_id, sequence=2, payload=payload
+        ).encode("utf-8")
+    ).hex()
+    return {
+        "event_type": "gate_message",
+        "timestamp": 1796000000.123456,
+        "node_id": node_id,
+        "sequence": 2,
+        "signature": signature,
+        "public_key": public_key,
+        "public_key_algo": "Ed25519",
+        "protocol_version": "infonet/2",
+        "payload": payload,
+    }
+
+
+def test_private_gate_peer_event_accepts_its_ledger_event_id(monkeypatch):
+    """Gate posts carry the id the private ledger gave them; a peer must
+    accept that id when the ledger link is supplied, and nothing else."""
+    from services.mesh import mesh_hashchain
+
+    monkeypatch.setattr(
+        mesh_hashchain, "_authorize_private_gate_transport_author", lambda *a, **kw: (True, "ok")
+    )
+    event = _signed_private_gate_event()
+    prev_hash = "ab" * 32
+    ledger_id = mesh_hashchain.ChainEvent(
+        prev_hash=prev_hash,
+        event_type="gate_message",
+        node_id=event["node_id"],
+        payload=dict(event["payload"]),
+        timestamp=event["timestamp"],
+        sequence=event["sequence"],
+    ).event_id
+
+    with_link = {**event, "event_id": ledger_id, "prev_hash": prev_hash}
+    ok, reason, sanitized = mesh_hashchain._verify_private_gate_transport_event("finance", with_link)
+    assert ok is True, reason
+    assert sanitized["event_id"] == ledger_id
+
+    without_link = {**event, "event_id": ledger_id}
+    assert mesh_hashchain._verify_private_gate_transport_event("finance", without_link)[1] == (
+        "private gate event_id mismatch"
+    )
+    wrong_link = {**event, "event_id": ledger_id, "prev_hash": "cd" * 32}
+    assert mesh_hashchain._verify_private_gate_transport_event("finance", wrong_link)[1] == (
+        "private gate event_id mismatch"
+    )
+    other_id = {**event, "event_id": "ef" * 32, "prev_hash": prev_hash}
+    assert mesh_hashchain._verify_private_gate_transport_event("finance", other_id)[1] == (
+        "private gate event_id mismatch"
+    )
+    tampered = {
+        **with_link,
+        "payload": {**event["payload"], "ciphertext": "b3RoZXI="},
+    }
+    assert mesh_hashchain._verify_private_gate_transport_event("finance", tampered)[0] is False
+
+
+def test_private_gate_wire_events_drop_local_fields_and_add_ledger_link(monkeypatch):
+    from services.mesh import mesh_hashchain
+
+    fake_ledger = SimpleNamespace(
+        event_index={"e1": 0}, events=[{"event_id": "e1", "prev_hash": "cd" * 32}]
+    )
+    monkeypatch.setattr(mesh_hashchain, "infonet", fake_ledger)
+    stored = [
+        {
+            "event_id": "e1",
+            "payload": {"ciphertext": "x", "_local_plaintext": "secret", "_local_reply_to": "p"},
+        },
+        {"event_id": "e2", "payload": {"ciphertext": "y"}},
+    ]
+
+    wire = mesh_hashchain.private_gate_wire_events(stored)
+
+    assert wire[0]["prev_hash"] == "cd" * 32
+    assert wire[0]["payload"] == {"ciphertext": "x"}
+    assert "prev_hash" not in wire[1]
+    # The stored events are left alone.
+    assert stored[0]["payload"]["_local_plaintext"] == "secret"
+    assert "prev_hash" not in stored[0]
+
+
+def test_operator_pins_outrank_stale_successes(monkeypatch):
+    """An operator-added peer must sort ahead of peers whose only claim is a
+    success weeks ago; otherwise the per-pass cap never reaches it."""
+    import time as _time
+
+    from services.mesh import mesh_gate_peer_schedule as schedule_mod
+    from services.mesh import mesh_peer_store
+
+    now = _time.time()
+    records = [
+        SimpleNamespace(
+            peer_url=f"http://stale{i}.example", enabled=True, source="swarm", role="relay",
+            last_sync_ok_at=int(now - 60 * 86400) + i, last_push_ok_at=0,
+        )
+        for i in range(10)
+    ] + [
+        SimpleNamespace(
+            peer_url="http://pinned.example", enabled=True, source="operator", role="relay",
+            last_sync_ok_at=0, last_push_ok_at=0,
+        ),
+        SimpleNamespace(
+            peer_url="http://seed.example", enabled=True, source="bundle", role="seed",
+            last_sync_ok_at=0, last_push_ok_at=0,
+        ),
+    ]
+
+    class _FakeStore:
+        def __init__(self, *_a, **_k):
+            pass
+
+        def load(self):
+            return records
+
+    monkeypatch.setattr(mesh_peer_store, "PeerStore", _FakeStore)
+    monkeypatch.setattr(schedule_mod, "_inbound_seen_at", {})
+
+    hints = schedule_mod.peer_store_priority()
+    order = schedule_mod.GatePeerScheduler(max_contacts=8).order(
+        [r.peer_url for r in records], hints
+    )
+
+    assert order[0] == "http://pinned.example"
+    assert hints["http://seed.example"] == 1.0

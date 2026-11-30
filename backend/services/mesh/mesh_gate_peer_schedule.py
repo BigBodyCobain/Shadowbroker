@@ -85,11 +85,13 @@ def peer_store_priority() -> dict[str, float]:
     """Return peer_url -> priority hint from the persistent peer store.
 
     The value is the most recent sync or push success (or inbound contact)
-    time; operator-added and seed peers that never succeeded get a small
-    positive value so they still sort ahead of peers nobody has vouched for.
+    time. Operator-added peers score as "now" so they come first; seed peers
+    that never succeeded get a small positive value so they still sort ahead
+    of peers nobody has vouched for.
     Peers missing from the result have no hint.
     """
-    hints: dict[str, float] = dict(_recent_inbound(time.time()))
+    now = time.time()
+    hints: dict[str, float] = dict(_recent_inbound(now))
     try:
         from services.mesh.mesh_peer_store import DEFAULT_PEER_STORE_PATH, PeerStore
 
@@ -100,10 +102,11 @@ def peer_store_priority() -> dict[str, float]:
         if not record.enabled:
             continue
         score = float(max(int(record.last_sync_ok_at or 0), int(record.last_push_ok_at or 0)))
-        if score <= 0 and (
-            str(record.source or "").lower() in _PREFERRED_SOURCES
-            or str(record.role or "").lower() in _PREFERRED_ROLES
-        ):
+        if str(record.source or "").lower() in _PREFERRED_SOURCES:
+            # Peers the operator added explicitly go first. A success time
+            # from weeks ago must not push them past the per-pass cap.
+            score = now
+        elif score <= 0 and str(record.role or "").lower() in _PREFERRED_ROLES:
             score = 1.0
         if score > 0:
             url = _normalize(record.peer_url)

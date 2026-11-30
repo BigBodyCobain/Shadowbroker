@@ -397,6 +397,65 @@ def _private_gate_signature_payload_variants(gate_id: str, event: dict[str, Any]
     return deduped
 
 
+def _private_gate_chain_event_id(event: dict[str, Any]) -> str:
+    """Event id the private Infonet ledger gave this gate event, or "".
+
+    Gate posts are committed to the private ledger, whose event id hashes the
+    previous ledger hash along with the signed content. Peers send that link
+    as ``prev_hash`` so the receiver can recompute the id; without it the id
+    cannot be checked and is not accepted.
+    """
+    prev_hash = str(event.get("prev_hash", "") or "").strip().lower()
+    if len(prev_hash) != 64:
+        return ""
+    try:
+        int(prev_hash, 16)
+    except ValueError:
+        return ""
+    payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+    try:
+        return ChainEvent(
+            prev_hash=prev_hash,
+            event_type="gate_message",
+            node_id=str(event.get("node_id", "") or ""),
+            payload={k: v for k, v in payload.items() if not str(k).startswith("_")},
+            timestamp=float(event.get("timestamp", 0) or 0),
+            sequence=_safe_int(event.get("sequence", 0) or 0, 0),
+            network_id=NETWORK_ID,
+        ).event_id
+    except Exception:
+        return ""
+
+
+def private_gate_wire_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Copies of stored gate events to send to a peer.
+
+    Local-only payload fields (decrypted plaintext stamps) are removed, and
+    events that are in the local private ledger carry their ``prev_hash`` so
+    the receiver can verify the ledger event id.
+    """
+    wire: list[dict[str, Any]] = []
+    for event in events or []:
+        if not isinstance(event, dict):
+            continue
+        copy_evt = {k: v for k, v in event.items() if not str(k).startswith("_")}
+        payload = event.get("payload")
+        if isinstance(payload, dict):
+            copy_evt["payload"] = {k: v for k, v in payload.items() if not str(k).startswith("_")}
+        if not copy_evt.get("prev_hash"):
+            event_id = str(event.get("event_id", "") or "")
+            try:
+                index = infonet.event_index.get(event_id)
+                if index is not None:
+                    prev_hash = str(infonet.events[index].get("prev_hash", "") or "")
+                    if prev_hash:
+                        copy_evt["prev_hash"] = prev_hash
+            except Exception:
+                pass
+        wire.append(copy_evt)
+    return wire
+
+
 def _sanitize_private_gate_event(gate_id: str, event: dict[str, Any]) -> dict[str, Any]:
     payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
     sanitized = {
@@ -548,7 +607,11 @@ def _verify_private_gate_transport_event(gate_id: str, event: dict[str, Any]) ->
         include_reply_to=not legacy_unsigned_reply_to,
     )
     provided_event_id = str(event.get("event_id", "") or "").strip()
-    if provided_event_id and provided_event_id != expected_event_id:
+    if (
+        provided_event_id
+        and provided_event_id != expected_event_id
+        and provided_event_id != _private_gate_chain_event_id(event)
+    ):
         return False, "private gate event_id mismatch", None
     sanitized = _sanitize_private_gate_event(gate_id, event)
     if legacy_unsigned_reply_to:
