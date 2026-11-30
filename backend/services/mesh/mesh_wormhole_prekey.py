@@ -278,8 +278,15 @@ def _fetch_dm_prekey_bundle_from_peer_lookup(lookup_token: str) -> dict[str, Any
         # Bounded and best-first: this used to try every known peer in store
         # order at the full relay timeout, which with a large swarm meant the
         # request never returned.
+        # Seeds are left out unless nothing else is known: they would sort
+        # first, and lookups should not all land on the same few seeds.
+        seeds = set(_bootstrap_seed_peer_urls())
+        push_peers = list(authenticated_push_peer_urls())
+        non_seed = [
+            peer for peer in push_peers if str(peer or "").strip().rstrip("/") not in seeds
+        ]
         peers = prioritized_peer_urls(
-            authenticated_push_peer_urls(), limit=_INVITE_LOOKUP_MAX_PUSH_PEERS
+            non_seed or push_peers, limit=_INVITE_LOOKUP_MAX_PUSH_PEERS
         )
         if not peers:
             return {"ok": False, "detail": "peer prekey lookup unavailable"}

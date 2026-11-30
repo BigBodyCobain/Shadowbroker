@@ -796,6 +796,14 @@ def test_operator_pins_outrank_stale_successes(monkeypatch):
             peer_url="http://seed.example", enabled=True, source="bundle", role="seed",
             last_sync_ok_at=0, last_push_ok_at=0,
         ),
+        SimpleNamespace(
+            peer_url="http://claims-seed.example", enabled=True, source="swarm", role="seed",
+            last_sync_ok_at=0, last_push_ok_at=0,
+        ),
+        SimpleNamespace(
+            peer_url="http://recent.example", enabled=True, source="swarm", role="relay",
+            last_sync_ok_at=int(now - 3600), last_push_ok_at=0,
+        ),
     ]
 
     class _FakeStore:
@@ -807,14 +815,20 @@ def test_operator_pins_outrank_stale_successes(monkeypatch):
 
     monkeypatch.setattr(mesh_peer_store, "PeerStore", _FakeStore)
     monkeypatch.setattr(schedule_mod, "_inbound_seen_at", {})
+    monkeypatch.setattr(
+        schedule_mod, "_configured_seed_urls", lambda: {"http://seed.example"}
+    )
 
     hints = schedule_mod.peer_store_priority()
     order = schedule_mod.GatePeerScheduler(max_contacts=8).order(
         [r.peer_url for r in records], hints
     )
 
-    assert order[0] == "http://pinned.example"
-    assert hints["http://seed.example"] == 1.0
+    assert set(order[:2]) == {"http://pinned.example", "http://seed.example"}
+    assert order[2] == "http://recent.example"
+    # Week-old successes and a self-announced "seed" role earn no priority.
+    assert not any(url.startswith("http://stale") for url in hints)
+    assert "http://claims-seed.example" not in hints
 
 
 def test_gate_post_relays_through_a_middle_node(monkeypatch, tmp_path):
@@ -869,3 +883,22 @@ def test_unchecked_ledger_link_is_not_stored(monkeypatch, tmp_path):
     )
     assert ok is True, reason
     assert "prev_hash" not in sanitized
+
+
+def test_fleet_default_seed_counts_as_configured(monkeypatch):
+    """Installs that leave MESH_BOOTSTRAP_SEED_PEERS empty still use the
+    fleet's default seed, so it must still be put first."""
+    from services import config as config_mod
+    from services.mesh import mesh_fleet_defaults
+    from services.mesh import mesh_gate_peer_schedule as schedule_mod
+
+    monkeypatch.setattr(
+        config_mod, "get_settings", lambda: _settings(MESH_BOOTSTRAP_SEED_PEERS="")
+    )
+    monkeypatch.setattr(
+        mesh_fleet_defaults,
+        "configured_bootstrap_seed_peers_with_fleet_default",
+        lambda peers: list(peers) or ["http://fleet-seed.example"],
+    )
+
+    assert schedule_mod._configured_seed_urls() == {"http://fleet-seed.example"}

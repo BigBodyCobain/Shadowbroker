@@ -36,8 +36,27 @@ DEFAULT_MAX_COOLDOWN_S = 900.0
 DEFAULT_MAX_CONTACTS_PER_PASS = 8
 
 _PREFERRED_SOURCES = {"operator"}
-_PREFERRED_ROLES = {"seed"}
 _INBOUND_TTL_S = 6 * 3600.0
+# A success older than this no longer vouches for a peer: long-dead peers
+# with old successes would otherwise use up every pass's contact budget.
+_STALE_SUCCESS_S = 7 * 86400.0
+
+
+def _configured_seed_urls() -> set[str]:
+    """Seeds from this node's own config. The peer "seed" role is not used
+    here because any node can announce itself with it."""
+    try:
+        from services.config import get_settings
+        from services.mesh.mesh_fleet_defaults import (
+            configured_bootstrap_seed_peers_with_fleet_default,
+        )
+        from services.mesh.mesh_router import parse_configured_relay_peers
+
+        raw = str(getattr(get_settings(), "MESH_BOOTSTRAP_SEED_PEERS", "") or "")
+        peers = configured_bootstrap_seed_peers_with_fleet_default(parse_configured_relay_peers(raw))
+    except Exception:
+        return set()
+    return {_normalize(peer) for peer in peers if str(peer or "").strip()}
 
 _inbound_lock = threading.Lock()
 _inbound_seen_at: dict[str, float] = {}
@@ -85,13 +104,14 @@ def peer_store_priority() -> dict[str, float]:
     """Return peer_url -> priority hint from the persistent peer store.
 
     The value is the most recent sync or push success (or inbound contact)
-    time. Operator-added peers score as "now" so they come first; seed peers
-    that never succeeded get a small positive value so they still sort ahead
-    of peers nobody has vouched for.
+    time, ignoring successes older than a week. Operator-added peers and the
+    seeds in this node's config score as "now" so they come first: they are
+    how a node with no history reaches the rest of the network.
     Peers missing from the result have no hint.
     """
     now = time.time()
     hints: dict[str, float] = dict(_recent_inbound(now))
+    seeds = _configured_seed_urls()
     try:
         from services.mesh.mesh_peer_store import DEFAULT_PEER_STORE_PATH, PeerStore
 
@@ -101,15 +121,13 @@ def peer_store_priority() -> dict[str, float]:
     for record in records:
         if not record.enabled:
             continue
+        url = _normalize(record.peer_url)
         score = float(max(int(record.last_sync_ok_at or 0), int(record.last_push_ok_at or 0)))
-        if str(record.source or "").lower() in _PREFERRED_SOURCES:
-            # Peers the operator added explicitly go first. A success time
-            # from weeks ago must not push them past the per-pass cap.
+        if str(record.source or "").lower() in _PREFERRED_SOURCES or url in seeds:
             score = now
-        elif score <= 0 and str(record.role or "").lower() in _PREFERRED_ROLES:
-            score = 1.0
+        elif now - score > _STALE_SUCCESS_S:
+            score = 0.0
         if score > 0:
-            url = _normalize(record.peer_url)
             hints[url] = max(hints.get(url, 0.0), score)
     return hints
 
