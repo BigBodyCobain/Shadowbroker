@@ -6065,6 +6065,15 @@ async def api_get_news_feeds(request: Request):
 
 
 
+from services.mesh import mesh_wormhole_identity as _mesh_wormhole_identity
+
+bootstrap_wormhole_identity = _mesh_wormhole_identity.bootstrap_wormhole_identity
+read_wormhole_identity = _mesh_wormhole_identity.read_wormhole_identity
+register_wormhole_dm_key = _mesh_wormhole_identity.register_wormhole_dm_key
+sign_wormhole_message = _mesh_wormhole_identity.sign_wormhole_message
+sign_wormhole_event = _mesh_wormhole_identity.sign_wormhole_event
+
+
 def _wormhole_identity_unavailable(*_args, **_kwargs) -> dict[str, Any]:
     return {"ok": False, "detail": "wormhole_identity_unavailable"}
 
