@@ -8167,12 +8167,6 @@ async def trust_vouches(request: Request, node_id: str = "", limit: int = 20):
         return {"ok": False, "detail": "Failed to fetch vouches"}
 
 
-@app.get("/api/debug-latest", dependencies=[Depends(require_admin)])
-@limiter.limit("30/minute")
-async def debug_latest_data(request: Request):
-    return list(get_latest_data().keys())
-
-
 # â”€â”€ CCTV media proxy (bypass CORS for cross-origin video/image streams) â”€â”€â”€
 _CCTV_PROXY_ALLOWED_HOSTS = {
     "s3-eu-west-1.amazonaws.com",  # TfL JamCams
@@ -8853,36 +8847,6 @@ def _rewrite_cctv_hls_playlist(base_url: str, body: str) -> str:
             continue
         rewritten_lines.append(_rewrite_target(stripped))
     return "\n".join(rewritten_lines) + ("\n" if body.endswith("\n") else "")
-
-
-@app.get("/api/health", response_model=HealthResponse)
-@limiter.limit("30/minute")
-async def health_check(request: Request):
-    import time
-    from services.fetchers._store import get_source_timestamps_snapshot
-
-    d = get_latest_data()
-    last = d.get("last_updated")
-    return {
-        "status": "ok",
-        "version": APP_VERSION,
-        "last_updated": last,
-        "sources": {
-            "flights": len(d.get("commercial_flights", [])),
-            "military": len(d.get("military_flights", [])),
-            "ships": len(d.get("ships", [])),
-            "satellites": len(d.get("satellites", [])),
-            "earthquakes": len(d.get("earthquakes", [])),
-            "cctv": len(d.get("cctv", [])),
-            "news": len(d.get("news", [])),
-            "uavs": len(d.get("uavs", [])),
-            "firms_fires": len(d.get("firms_fires", [])),
-            "liveuamap": len(d.get("liveuamap", [])),
-            "gdelt": len(d.get("gdelt", [])),
-        },
-        "freshness": get_source_timestamps_snapshot(),
-        "uptime_seconds": round(time.time() - _start_time),
-    }
 
 
 from services.radio_intercept import (
