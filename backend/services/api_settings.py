@@ -192,6 +192,15 @@ API_REGISTRY = [
         "required": False,
     },
     {
+        "id": "vpndetection_api_key",
+        "env_key": "VPNDETECTION_API_KEY",
+        "name": "VPNDetection — API Key",
+        "description": "Optional key for the opt-in VPN, Tor and relay flags in the recon IP dossier (VPNDETECTION_ENABLED). The flags work without one.",
+        "category": "Reconnaissance",
+        "url": "https://vpndetection.io/",
+        "required": False,
+    },
+    {
         "id": "finnhub_api_key",
         "env_key": "FINNHUB_API_KEY",
         "name": "Finnhub — API Key",
