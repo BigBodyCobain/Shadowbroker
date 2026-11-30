@@ -46,8 +46,10 @@ def test_hinted_lookup_retries_after_transport_failure(monkeypatch):
 
     assert result == {"ok": True, "agent_id": "peer-agent"}
     assert len(calls) == 2
-    # No short override: the peer's transport timeout applies.
-    assert all(peer == ONION_PEER and timeout is None for peer, timeout in calls)
+    # The named onion peer gets a circuit-sized timeout, not the old (5, 20).
+    expected = prekey._hinted_lookup_timeout(ONION_PEER)
+    assert expected[1] >= 30
+    assert all(peer == ONION_PEER and timeout == expected for peer, timeout in calls)
 
 
 def test_hinted_lookup_does_not_retry_a_definitive_answer(monkeypatch):
