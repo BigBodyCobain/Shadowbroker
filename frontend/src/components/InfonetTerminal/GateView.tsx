@@ -35,6 +35,7 @@ import { gateEnvelopeDisplayText, gateEnvelopeState, isEncryptedGateEnvelope } f
 import { validateEventPayload } from '@/mesh/meshSchema';
 import { friendlyInfonetError } from '@/mesh/friendlyError';
 import GateKeySharingPanel from './GateKeySharingPanel';
+import QueuedGatePostsPanel from './QueuedGatePostsPanel';
 
 const GATE_INTROS: Record<string, string> = {
   infonet:
@@ -310,6 +311,7 @@ export default function GateView({
   const [compatConsentPrompt, setCompatConsentPrompt] = useState<GateCompatConsentPromptState | null>(null);
   const [streamStatus, setStreamStatus] = useState(() => getGateSessionStreamStatus());
   const [streamStatusHydrated, setStreamStatusHydrated] = useState(false);
+  const [queuedPostsRefresh, setQueuedPostsRefresh] = useState(0);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const pollTimerRef = useRef<number | null>(null);
@@ -777,6 +779,10 @@ export default function GateView({
       }
       setComposer('');
       setReplyContext(null);
+      if ('queued' in gatePost && gatePost.queued) {
+        // Sealed locally but not published yet: show it in the queued-posts panel.
+        setQueuedPostsRefresh((n) => n + 1);
+      }
       // Capture the server-assigned event_id and remember the plaintext we
       // just authored, keyed by that event_id. The refresh will bring back
       // the same event as ciphertext; during render we paint over its
@@ -1158,6 +1164,7 @@ export default function GateView({
       </div>
 
       <div className="shrink-0 pt-3 mt-2 border-t border-gray-800/50">
+        <QueuedGatePostsPanel refreshSignal={queuedPostsRefresh} />
         {replyContext ? (
           <div className="mb-2 flex items-center justify-between gap-2 border border-amber-900/30 bg-amber-950/10 px-3 py-2 text-sm text-amber-200/80">
             <span>

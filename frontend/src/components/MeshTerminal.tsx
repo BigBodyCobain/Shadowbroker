@@ -2914,11 +2914,15 @@ export default function MeshTerminal({ isOpen, launchToken = 0, onClose, onDmCou
         await (async () => {
           try {
             const messageToSend = gateReplyTarget ? `@${gateReplyTarget} ${trimmed}` : trimmed;
-            await postGateMessage(activeGateComposeId, messageToSend);
+            const posted = await postGateMessage(activeGateComposeId, messageToSend);
             invalidateGateCatalogSnapshot();
             invalidateGateDetailSnapshot(activeGateComposeId);
             invalidateGateThreadPreviewSnapshot(activeGateComposeId);
-            addSystem(`  Posted to g/${activeGateComposeId}`);
+            addSystem(
+              posted?.queued
+                ? `  ${posted.detail || 'Queued for private delivery'} (g/${activeGateComposeId}). Open the gate in Infonet to see its status.`
+                : `  Posted to g/${activeGateComposeId}`,
+            );
             setGateReplyTarget(null);
             await openGateCard(activeGateComposeId, { force: true });
           } catch (err) {

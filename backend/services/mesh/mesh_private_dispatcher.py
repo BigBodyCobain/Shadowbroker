@@ -614,9 +614,14 @@ def attempt_private_release(
     apply_dm_relay_jitter: Callable[[], None] | None = None,
     relay_consent_granted: bool = True,
     relay_consent_explicit: bool = False,
+    weaker_privacy_approved: bool = False,
 ) -> dict[str, Any]:
     normalized_lane = str(lane or "").strip().lower()
-    decision = evaluate_network_release(normalized_lane, current_tier)
+    decision = evaluate_network_release(
+        normalized_lane,
+        current_tier,
+        relay_approved=weaker_privacy_approved,
+    )
     if not decision.allowed:
         return _dispatch_result(
             ok=False,

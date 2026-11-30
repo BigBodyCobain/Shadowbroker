@@ -12,6 +12,7 @@ from services.mesh.mesh_local_custody import (
 )
 from services.mesh.mesh_metadata_exposure import private_delivery_item_view
 from services.mesh.mesh_privacy_policy import (
+    RELAY_APPROVAL_LANES,
     canonical_release_state,
     network_release_state,
     private_delivery_status,
@@ -27,6 +28,11 @@ _RELAY_APPROVAL_REASON = (
     "This message is still queued. You can keep waiting, or send it now via relay with weaker privacy."
 )
 _RELAY_APPROVAL_STATUS_LABEL = "More private routing currently unavailable"
+_GATE_APPROVAL_REASON = (
+    "This post is still queued because only one private transport is ready. "
+    "You can keep waiting, or send it now over the one that is ready, with weaker privacy."
+)
+_GATE_APPROVAL_ACTION_LABEL = "Send with weaker privacy"
 
 
 def read_sensitive_domain_json(_domain: str, _filename: str, default_factory):
@@ -492,7 +498,7 @@ class PrivateOutbox:
                     "code": "weaker_privacy_approval_required",
                     "label": _RELAY_APPROVAL_STATUS_LABEL,
                     "reason_code": str(approval.get("reason_code", "") or ""),
-                    "reason": _RELAY_APPROVAL_REASON,
+                    "reason": str(approval.get("detail", "") or _RELAY_APPROVAL_REASON),
                 }
             else:
                 view_item["status"] = private_delivery_status(
@@ -506,13 +512,15 @@ class PrivateOutbox:
     def _approval_overlay(self, item: dict[str, Any]) -> dict[str, Any]:
         item_id = str(item.get("id", "") or "").strip()
         lane = str(item.get("lane", "") or "").strip().lower()
-        if not item_id or lane != "dm" or not self._release_approval_enabled():
+        if not item_id or lane not in RELAY_APPROVAL_LANES or not self._release_approval_enabled():
             return {}
         state = self._release_state_snapshot_locked(item_id)
         first_failure_at = float(state.get("first_failure_at", 0.0) or 0.0)
         if first_failure_at <= 0 or bool(state.get("approved", False)):
             return {}
         required = bool(state.get("approval_required", False)) and not bool(state.get("wait_selected", False))
+        approval_reason = _GATE_APPROVAL_REASON if lane == "gate" else _RELAY_APPROVAL_REASON
+        relay_label = _GATE_APPROVAL_ACTION_LABEL if lane == "gate" else "Send via relay"
         return {
             "required": required,
             "reason_code": str(state.get("reason_code", "") or ""),
@@ -521,11 +529,11 @@ class PrivateOutbox:
             "status_label": (
                 _RELAY_APPROVAL_STATUS_LABEL if required else "Preparing private lane"
             ),
-            "detail": _RELAY_APPROVAL_REASON if required else _PREPARING_PRIVATE_LANE_REASON,
+            "detail": approval_reason if required else _PREPARING_PRIVATE_LANE_REASON,
             "actions": (
                 [
                     {"code": "wait", "label": "Keep waiting", "emphasis": "primary"},
-                    {"code": "relay", "label": "Send via relay", "emphasis": "secondary"},
+                    {"code": "relay", "label": relay_label, "emphasis": "secondary"},
                 ]
                 if required
                 else []

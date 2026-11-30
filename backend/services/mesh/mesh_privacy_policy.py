@@ -68,6 +68,10 @@ PRIVATE_LANE_SEMANTICS = {
         # two transports is unavailable or compromised. Gate queued_acceptance
         # remains public_degraded so messages can be composed offline and
         # released when the floor is satisfied.
+        #
+        # The one exception is an explicit per-message user approval (see
+        # RELAY_APPROVAL_RELEASE_FLOOR below): it may release that single item
+        # at private_transitional, never lower, and never without the approval.
         network_release_tier="private_strong",
         content_private=True,
     ),
@@ -84,6 +88,14 @@ RELEASE_LANE_FLOORS = {
     lane: semantics.network_release_tier
     for lane, semantics in PRIVATE_LANE_SEMANTICS.items()
 }
+
+# When a lane's floor is private_strong (Tor *and* RNS) but only one private
+# transport is up, the user may approve sending one specific queued message
+# with weaker privacy. That approval lowers the floor for that item only, and
+# only down to private_transitional: a private transport must still carry it,
+# so an approval can never push content over clearnet or a control-only lane.
+RELAY_APPROVAL_LANES = frozenset({"dm", "gate"})
+RELAY_APPROVAL_RELEASE_FLOOR = "private_transitional"
 
 
 @dataclass(frozen=True)
@@ -284,7 +296,26 @@ def private_lane_readiness_status(
     }
 
 
-def evaluate_network_release(lane: str, current_tier: str | None) -> PrivateReleaseDecision:
+def relay_approval_can_release(lane: str, current_tier: str | None) -> bool:
+    """True when a per-message approval is enough to release at this tier."""
+    normalized_lane = str(lane or "").strip().lower()
+    return normalized_lane in RELAY_APPROVAL_LANES and transport_tier_is_sufficient(
+        current_tier, RELAY_APPROVAL_RELEASE_FLOOR
+    )
+
+
+def evaluate_network_release(
+    lane: str,
+    current_tier: str | None,
+    *,
+    relay_approved: bool = False,
+) -> PrivateReleaseDecision:
+    """Decide whether a queued private item may leave the node now.
+
+    ``relay_approved`` must only be True when the user explicitly approved
+    this one item for weaker-privacy release. Without it the lane floor is
+    enforced unchanged.
+    """
     normalized_lane = str(lane or "").strip().lower()
     normalized_tier = normalize_transport_tier(current_tier)
     required_tier = release_lane_required_tier(normalized_lane)
@@ -300,6 +331,20 @@ def evaluate_network_release(lane: str, current_tier: str | None) -> PrivateRele
             status_label=PRIVATE_DELIVERY_STATUS_LABELS["delivered_privately"],
             reason_code="release_floor_satisfied",
             plain_reason="The private lane is ready for delivery.",
+        )
+    if relay_approved and relay_approval_can_release(normalized_lane, normalized_tier):
+        return PrivateReleaseDecision(
+            lane=normalized_lane,
+            current_tier=normalized_tier,
+            required_tier=required_tier,
+            allowed=True,
+            should_queue=False,
+            # Keep warming the stronger lane for the messages that follow.
+            should_bootstrap=True,
+            status_code="delivered_privately",
+            status_label=PRIVATE_DELIVERY_STATUS_LABELS["delivered_privately"],
+            reason_code="release_floor_lowered_by_user_approval",
+            plain_reason="You approved sending this message with weaker privacy.",
         )
     if normalized_tier == "public_degraded":
         reason_code = f"{normalized_lane}_release_waiting_for_private_lane"
