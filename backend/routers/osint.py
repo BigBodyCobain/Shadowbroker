@@ -144,8 +144,8 @@ async def osint_sweep_init(
 async def osint_sweep_scan(request: Request, payload: SweepScanRequest) -> dict:
     try:
         subnet = lookups.subnet_start_for(payload.ip, payload.cidr)
+        init = lookups.sweep_init(payload.ip, payload.cidr, require_location=False)
         scan = lookups.sweep_scan(subnet, payload.cidr)
-        init = lookups.sweep_init(payload.ip, payload.cidr)
         return {**init, **scan, "subnet": f"{subnet}/{payload.cidr}"}
     except ValueError as exc:
         raise _bad_request(exc) from exc

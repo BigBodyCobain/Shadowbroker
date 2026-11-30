@@ -130,25 +130,36 @@ function IpDossier({ data }: { data: Record<string, unknown> }) {
   const geo = asRecord(data.geo) || {};
   const rep = asRecord(data.reputation) || {};
   const sanctions = asRecord(data.sanctions_match);
-  const risk = String(rep.risk_level || 'UNKNOWN');
+  const risk = rep.risk_level ? String(rep.risk_level) : null;
+  const note = data.geo_note ? String(data.geo_note) : null;
 
   return (
     <DossierShell title="IP DOSSIER">
       <DossierRow label="TARGET" value={fmt(data.ip)} highlight="cyan" />
+      {note ? <DossierRow label="NOTE" value={note} highlight="amber" /> : null}
       <DossierRow
         label="LOCATION"
         value={[geo.city, geo.region, geo.country].filter(Boolean).join(', ') || '—'}
       />
       <DossierRow label="ISP" value={fmt(geo.isp)} />
-      <DossierRow label="ORG" value={fmt(geo.org)} />
+      {geo.org && geo.org !== geo.isp ? <DossierRow label="ORG" value={fmt(geo.org)} /> : null}
       <DossierRow label="ASN" value={fmt(geo.as_number)} />
-      <DossierRow
-        label="RISK"
-        value={risk}
-        highlight={risk === 'HIGH' ? 'red' : risk === 'MEDIUM' ? 'amber' : 'green'}
-      />
-      <DossierRow label="PROXY" value={fmt(rep.is_proxy)} />
-      <DossierRow label="HOSTING" value={fmt(rep.is_hosting)} />
+      {risk ? (
+        <DossierRow
+          label="RISK"
+          value={risk}
+          highlight={risk === 'HIGH' ? 'red' : risk === 'MEDIUM' ? 'amber' : 'green'}
+        />
+      ) : null}
+      {rep.is_proxy != null ? <DossierRow label="PROXY" value={fmt(rep.is_proxy)} /> : null}
+      {rep.is_hosting != null ? <DossierRow label="HOSTING" value={fmt(rep.is_hosting)} /> : null}
+      {geo.attribution ? (
+        <DossierRow
+          label="SOURCE"
+          value={String(geo.attribution)}
+          href={geo.attribution_url ? String(geo.attribution_url) : undefined}
+        />
+      ) : null}
       {sanctions ? (
         <DossierRow
           label="SANCTIONS"
@@ -328,8 +339,17 @@ function BgpDossier({ data }: { data: Record<string, unknown> }) {
 function SweepDossier({ data }: { data: Record<string, unknown> }) {
   const summary = asRecord(data.summary) || {};
   const devices = asArray(data.devices) as Array<Record<string, unknown>>;
+  const center = asRecord(data.center);
   return (
     <DossierShell title="SWEEP DOSSIER">
+      {center ? (
+        <DossierRow
+          label="LOCATION"
+          value={[center.city, center.region, center.country].filter(Boolean).join(', ') || '—'}
+        />
+      ) : null}
+      {center?.isp ? <DossierRow label="NETWORK" value={`${fmt(center.isp)} ${fmt(center.asn)}`.trim()} /> : null}
+      {data.geo_note ? <DossierRow label="NOTE" value={String(data.geo_note)} highlight="amber" /> : null}
       <DossierRow label="SCANNED" value={fmt(summary.total_hosts)} />
       <DossierRow
         label="RESPONSIVE"
@@ -350,6 +370,9 @@ function SweepDossier({ data }: { data: Record<string, unknown> }) {
           highlight={asArray(device.vulns).length ? 'red' : undefined}
         />
       ))}
+      {center && data.attribution ? (
+        <DossierRow label="SOURCE" value={String(data.attribution)} href="https://db-ip.com" />
+      ) : null}
     </DossierShell>
   );
 }
