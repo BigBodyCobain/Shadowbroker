@@ -393,3 +393,125 @@ def test_swarm_refresh_keeps_operator_pin(tmp_path):
     other = "http://other.onion:8000"
     store.upsert(make_push_peer_record(peer_url=other, transport="onion", source="swarm"))
     assert store.upsert(make_push_peer_record(peer_url=other, transport="onion", source="operator")).source == "operator"
+
+
+@pytest.mark.parametrize("endpoint", ["pubkey", "prekey_bundle"])
+def test_routed_dm_lookup_passes_the_relay_hint_through(monkeypatch, endpoint):
+    import asyncio
+
+    import main
+    from routers import mesh_dm
+
+    seen: dict[str, str] = {}
+
+    async def fake(request, *, agent_id="", lookup_token="", lookup_peer_url=""):
+        seen.update(lookup_token=lookup_token, lookup_peer_url=lookup_peer_url)
+        return {"ok": False}
+
+    monkeypatch.setattr(main, f"dm_get_{endpoint}", fake)
+    request = main.Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": f"/api/mesh/dm/{endpoint.replace('_', '-')}",
+            "headers": [],
+            "client": ("127.0.0.1", 12345),
+        }
+    )
+    handler = getattr(mesh_dm, f"dm_get_{endpoint}")
+    asyncio.run(
+        handler(request, lookup_token="tok", lookup_peer_url="http://relay.onion:8000")
+    )
+
+    assert seen == {"lookup_token": "tok", "lookup_peer_url": "http://relay.onion:8000"}
+
+
+def test_onion_relay_hint_gets_a_circuit_sized_timeout(monkeypatch):
+    from services.mesh import mesh_wormhole_prekey as prekey_mod
+
+    seen: list[object] = []
+
+    def fake_try(peer_url, encoded, *, timeout=None):
+        seen.append(timeout)
+        return {"ok": False, "detail": "Prekey bundle not found"}
+
+    monkeypatch.setattr(prekey_mod, "_try_public_prekey_lookup_peer", fake_try)
+    monkeypatch.setattr(prekey_mod, "_preferred_invite_lookup_peer_urls", lambda _t: [])
+    monkeypatch.setattr(prekey_mod, "_prioritized_invite_lookup_peer_urls", lambda preferred=None: list(preferred or []))
+
+    prekey_mod._fetch_dm_prekey_bundle_from_public_lookup(
+        "tok", extra_preferred_peer_urls=["http://relay.onion:8000"]
+    )
+
+    connect_timeout, _read_timeout = seen[0]
+    assert connect_timeout >= 20
+
+
+def test_peer_store_save_keeps_a_concurrent_operator_pin(tmp_path):
+    from services.mesh.mesh_peer_store import PeerStore, make_push_peer_record
+
+    path = tmp_path / "peers.json"
+    seed = PeerStore(path)
+    seed.upsert(make_push_peer_record(peer_url="http://a.onion:8000", transport="onion", source="swarm"))
+    seed.upsert(make_push_peer_record(peer_url="http://pin.onion:8000", transport="onion", source="swarm"))
+    seed.save()
+
+    slow = PeerStore(path)  # e.g. a swarm refresh that loaded first
+    slow.load()
+
+    operator = PeerStore(path)  # the operator pins a peer meanwhile
+    operator.load()
+    operator.upsert(make_push_peer_record(peer_url="http://pin.onion:8000", transport="onion", source="operator"))
+    operator.upsert(make_push_peer_record(peer_url="http://new.onion:8000", transport="onion", source="operator"))
+    operator.save()
+
+    slow.upsert(make_push_peer_record(peer_url="http://pin.onion:8000", transport="onion", source="swarm"))
+    slow.upsert(make_push_peer_record(peer_url="http://b.onion:8000", transport="onion", source="swarm"))
+    slow.save()
+
+    final = {r.peer_url: r for r in PeerStore(path).load()}
+    assert final["http://pin.onion:8000"].source == "operator"
+    assert "http://new.onion:8000" in final  # not lost
+    assert "http://b.onion:8000" in final
+    assert "http://a.onion:8000" in final
+
+
+def test_peer_store_save_still_applies_our_deletes(tmp_path):
+    from services.mesh.mesh_peer_store import PeerStore, make_push_peer_record
+
+    path = tmp_path / "peers.json"
+    store = PeerStore(path)
+    store.upsert(make_push_peer_record(peer_url="http://gone.onion:8000", transport="onion"))
+    store.save()
+
+    store = PeerStore(path)
+    store.load()
+    store._records.pop(next(iter(store._records)))
+    store.save()
+
+    assert PeerStore(path).load() == []
+
+
+def test_manifest_merge_saves_the_store_once(monkeypatch, tmp_path):
+    from services.mesh import mesh_swarm_runtime as swarm
+    from services.mesh import mesh_peer_store
+
+    saves: list[int] = []
+    original_save = mesh_peer_store.PeerStore.save
+
+    def counting_save(self):
+        saves.append(1)
+        return original_save(self)
+
+    monkeypatch.setattr(swarm, "DEFAULT_PEER_STORE_PATH", tmp_path / "peers.json")
+    monkeypatch.setattr(mesh_peer_store.PeerStore, "save", counting_save)
+    monkeypatch.setattr(swarm, "_private_transport_required", lambda: False)
+    peers = [
+        SimpleNamespace(peer_url=f"http://p{i}.onion:8000", transport="onion", role="participant", label="")
+        for i in range(25)
+    ]
+    manifest = SimpleNamespace(peers=peers, signer_id="signer")
+
+    assert swarm.merge_manifest_into_peer_store(manifest) == 25
+    assert len(saves) == 1
+    assert len(mesh_peer_store.PeerStore(tmp_path / "peers.json").load()) == 50

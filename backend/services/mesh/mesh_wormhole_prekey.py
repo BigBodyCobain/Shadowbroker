@@ -94,6 +94,16 @@ _INVITE_LOOKUP_HINT_ATTEMPTS = 2
 _PEER_LOOKUP_UNAVAILABLE = "peer prekey lookup unavailable"
 
 
+def _hinted_lookup_timeout(peer_url: str) -> tuple[int, int]:
+    """Timeout for the one relay the sender named. Building a circuit to an
+    onion service routinely takes longer than 5 s, so onion hints get room."""
+    from services.mesh.mesh_router import peer_transport_kind
+
+    if peer_transport_kind(peer_url) == "onion":
+        return (30, 45)
+    return (5, 20)
+
+
 def _invite_lookup_request_timeout(peer_url: str) -> tuple[int, int]:
     from services.mesh.mesh_router import peer_transport_kind
 
@@ -464,13 +474,17 @@ def _fetch_dm_prekey_bundle_from_public_lookup(
     deadline = time.time() + _INVITE_LOOKUP_MAX_ELAPSED_S
     for peer_url in preferred:
         # Onion round trips to a busy node often take 10-30 s, so the invite
-        # owner's peer gets its transport's full timeout and one retry when
-        # the request itself failed (not when the peer answered "not found").
+        # owner's peer gets a circuit-sized timeout and one retry when the
+        # request itself failed (not when the peer answered "not found").
         attempts = _INVITE_LOOKUP_HINT_ATTEMPTS if peer_url in hinted_peers else 1
         for _attempt in range(attempts):
             if time.time() >= deadline:
                 break
-            hinted = _try_public_prekey_lookup_peer(peer_url, encoded)
+            hinted = _try_public_prekey_lookup_peer(
+                peer_url,
+                encoded,
+                timeout=_hinted_lookup_timeout(peer_url) if hinted_only else None,
+            )
             if hinted.get("ok"):
                 return hinted
             last_detail = str(hinted.get("detail", "") or last_detail)
