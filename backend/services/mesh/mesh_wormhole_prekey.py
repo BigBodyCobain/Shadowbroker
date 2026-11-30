@@ -123,16 +123,18 @@ def _discovered_push_peer_urls(*, limit: int = _INVITE_LOOKUP_MAX_PUSH_PEERS) ->
     try:
         from services.mesh.mesh_router import authenticated_push_peer_urls
 
+        from services.mesh.mesh_gate_peer_schedule import prioritized_peer_urls
+
         seeds = _bootstrap_seed_peer_urls()
-        peers: list[str] = []
+        candidates: list[str] = []
         for peer in authenticated_push_peer_urls():
             normalized = str(peer or "").strip().rstrip("/")
             if not normalized or normalized in seeds:
                 continue
-            peers.append(normalized)
-            if len(peers) >= max(1, int(limit or 1)):
-                break
-        return peers
+            candidates.append(normalized)
+        # Live and vouched-for peers first; the first N in store order are
+        # usually dead swarm entries.
+        return prioritized_peer_urls(candidates, limit=max(1, int(limit or 1)))
     except Exception:
         return []
 
@@ -261,7 +263,14 @@ def _fetch_dm_prekey_bundle_from_peer_lookup(lookup_token: str) -> dict[str, Any
         settings = get_settings()
         # Issue #256: secret check moved per-peer below. We still bail out
         # cleanly when there are no peers configured at all.
-        peers = authenticated_push_peer_urls()
+        from services.mesh.mesh_gate_peer_schedule import prioritized_peer_urls
+
+        # Bounded and best-first: this used to try every known peer in store
+        # order at the full relay timeout, which with a large swarm meant the
+        # request never returned.
+        peers = prioritized_peer_urls(
+            authenticated_push_peer_urls(), limit=_INVITE_LOOKUP_MAX_PUSH_PEERS
+        )
         if not peers:
             return {"ok": False, "detail": "peer prekey lookup unavailable"}
         timeout = max(1, _safe_int(getattr(settings, "MESH_RELAY_PUSH_TIMEOUT_S", 10) or 10, 10))
@@ -275,7 +284,11 @@ def _fetch_dm_prekey_bundle_from_peer_lookup(lookup_token: str) -> dict[str, Any
         separators=(",", ":"),
     ).encode("utf-8")
     last_detail = ""
+    deadline = time.time() + _INVITE_LOOKUP_MAX_ELAPSED_S
     for peer_url in peers:
+        if time.time() >= deadline:
+            last_detail = last_detail or "peer prekey lookup timed out"
+            break
         normalized_peer_url = str(peer_url or "").strip().rstrip("/")
         if not normalized_peer_url:
             continue

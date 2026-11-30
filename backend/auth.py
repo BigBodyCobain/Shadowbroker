@@ -1525,7 +1525,17 @@ def _verify_peer_push_hmac(request: Request, body_bytes: bytes) -> bool:
         body_bytes,
         _hashlib_mod.sha256,
     ).hexdigest()
-    return _hmac_mod.compare_digest(provided.lower(), expected.lower())
+    ok = _hmac_mod.compare_digest(provided.lower(), expected.lower())
+    if ok:
+        # A peer that reached us is likely reachable in return: try it
+        # before unknown swarm peers (ordering only, see mesh_gate_peer_schedule).
+        try:
+            from services.mesh.mesh_gate_peer_schedule import note_peer_inbound
+
+            note_peer_inbound(peer_url)
+        except Exception:
+            pass
+    return ok
 
 
 # ---------------------------------------------------------------------------

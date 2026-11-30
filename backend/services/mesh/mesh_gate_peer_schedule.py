@@ -8,7 +8,11 @@ and never reach the few peers that would accept its posts.
 ``GatePeerScheduler`` keeps that bounded:
 
 * peers that answered recently are contacted first, then peers the operator
-  added or that the chain sync has reached, then everyone else;
+  added, that the chain sync has reached, or that recently reached us with a
+  valid peer HMAC, then everyone else;
+* peers nobody has vouched for are probed never-tried first, in a fresh
+  random order each pass, so a long list is swept instead of the same few
+  dead peers being retried forever;
 * a peer that fails is skipped for a cooldown that doubles on each failure
   (capped), and one success clears it;
 * each pass contacts at most ``max_contacts`` peers, so a pass ends in
@@ -21,6 +25,7 @@ loops, so this module only reads it.
 
 from __future__ import annotations
 
+import random
 import threading
 import time
 from dataclasses import dataclass
@@ -32,6 +37,41 @@ DEFAULT_MAX_CONTACTS_PER_PASS = 8
 
 _PREFERRED_SOURCES = {"operator"}
 _PREFERRED_ROLES = {"seed"}
+_INBOUND_TTL_S = 6 * 3600.0
+
+_inbound_lock = threading.Lock()
+_inbound_seen_at: dict[str, float] = {}
+
+
+def note_peer_inbound(peer_url: str, *, now: float | None = None) -> None:
+    """Remember that a peer just reached us with a valid peer HMAC.
+
+    A peer that can reach us is very likely reachable in return, so it is
+    tried before unknown peers. This only changes ordering: a peer that then
+    fails outbound is still put in cooldown.
+    """
+    url = _normalize(peer_url)
+    if not url:
+        return
+    with _inbound_lock:
+        _inbound_seen_at[url] = float(now if now is not None else time.time())
+
+
+def _recent_inbound(now: float) -> dict[str, float]:
+    with _inbound_lock:
+        for url, seen_at in list(_inbound_seen_at.items()):
+            if now - seen_at > _INBOUND_TTL_S:
+                _inbound_seen_at.pop(url, None)
+        return dict(_inbound_seen_at)
+
+
+def _normalize(peer_url: str) -> str:
+    try:
+        from services.mesh.mesh_crypto import normalize_peer_url
+
+        return normalize_peer_url(peer_url) or str(peer_url or "").strip().rstrip("/")
+    except Exception:
+        return str(peer_url or "").strip().rstrip("/")
 
 
 @dataclass
@@ -44,18 +84,18 @@ class _PeerHealth:
 def peer_store_priority() -> dict[str, float]:
     """Return peer_url -> priority hint from the persistent peer store.
 
-    The value is the most recent sync or push success time; operator-added
-    and seed peers that never succeeded get a small positive value so they
-    still sort ahead of peers nobody has vouched for. Peers missing from the
-    result have no hint.
+    The value is the most recent sync or push success (or inbound contact)
+    time; operator-added and seed peers that never succeeded get a small
+    positive value so they still sort ahead of peers nobody has vouched for.
+    Peers missing from the result have no hint.
     """
+    hints: dict[str, float] = dict(_recent_inbound(time.time()))
     try:
         from services.mesh.mesh_peer_store import DEFAULT_PEER_STORE_PATH, PeerStore
 
         records = PeerStore(DEFAULT_PEER_STORE_PATH).load()
     except Exception:
-        return {}
-    hints: dict[str, float] = {}
+        return hints
     for record in records:
         if not record.enabled:
             continue
@@ -66,14 +106,38 @@ def peer_store_priority() -> dict[str, float]:
         ):
             score = 1.0
         if score > 0:
-            try:
-                from services.mesh.mesh_crypto import normalize_peer_url
-
-                url = normalize_peer_url(record.peer_url) or record.peer_url
-            except Exception:
-                url = record.peer_url
+            url = _normalize(record.peer_url)
             hints[url] = max(hints.get(url, 0.0), score)
     return hints
+
+
+def prioritized_peer_urls(
+    peer_urls: Iterable[str],
+    *,
+    limit: int | None = None,
+    hints: dict[str, float] | None = None,
+    rng: random.Random | None = None,
+) -> list[str]:
+    """Order peers for a one-off fan-out: vouched-for peers first (most
+    recent first), then the rest in random order; keep at most ``limit``."""
+    hints = peer_store_priority() if hints is None else hints
+    rng = rng or random.Random()
+    ranked: list[tuple[tuple[int, float], str]] = []
+    seen: set[str] = set()
+    for url in peer_urls:
+        if not url or url in seen:
+            continue
+        seen.add(url)
+        hint = hints.get(_normalize(url), 0.0)
+        if hint > 0:
+            ranked.append(((0, -hint), url))
+        else:
+            ranked.append(((1, rng.random()), url))
+    ranked.sort(key=lambda item: item[0])
+    ordered = [url for _key, url in ranked]
+    if limit is not None:
+        ordered = ordered[: max(0, int(limit))]
+    return ordered
 
 
 class GatePeerScheduler:
@@ -84,11 +148,13 @@ class GatePeerScheduler:
         max_cooldown_s: float = DEFAULT_MAX_COOLDOWN_S,
         max_contacts: int = DEFAULT_MAX_CONTACTS_PER_PASS,
         clock: Callable[[], float] = time.time,
+        rng: random.Random | None = None,
     ) -> None:
         self.base_cooldown_s = float(base_cooldown_s)
         self.max_cooldown_s = float(max_cooldown_s)
         self.max_contacts = max(1, int(max_contacts))
         self._clock = clock
+        self._rng = rng or random.Random()
         self._lock = threading.Lock()
         self._health: dict[str, _PeerHealth] = {}
 
@@ -100,7 +166,7 @@ class GatePeerScheduler:
         """
         hints = hints or {}
         now = self._clock()
-        ranked: list[tuple[tuple[int, float, int, int], str]] = []
+        ranked: list[tuple[tuple[int, float, int, float], str]] = []
         seen: set[str] = set()
         with self._lock:
             for index, url in enumerate(peer_urls):
@@ -117,7 +183,10 @@ class GatePeerScheduler:
                 else:
                     tier, recency = 2, 0.0
                 failures = health.failures if health else 0
-                ranked.append(((tier, -recency, failures, index), url))
+                # Unknown peers: never-tried first, then in a fresh random
+                # order, so every pass probes different ones.
+                tiebreak = self._rng.random() if tier == 2 else float(index)
+                ranked.append(((tier, -recency, failures, tiebreak), url))
         ranked.sort(key=lambda item: item[0])
         return [url for _key, url in ranked]
 

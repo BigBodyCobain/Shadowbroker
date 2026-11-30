@@ -1660,10 +1660,18 @@ class DMRelay:
             if normalized_preferred and normalized_preferred not in peers:
                 peers.append(normalized_preferred)
         if not peers:
+            from services.mesh.mesh_gate_peer_schedule import prioritized_peer_urls
+            from services.mesh.mesh_router import MAX_PEER_CONTACTS_PER_SEND
+
+            fanout: list[str] = []
             for peer_url in authenticated_push_peer_urls():
                 normalized_peer = normalize_peer_url(str(peer_url or "").strip())
-                if normalized_peer and normalized_peer not in peers:
-                    peers.append(normalized_peer)
+                if normalized_peer and normalized_peer not in fanout:
+                    fanout.append(normalized_peer)
+            # Live and vouched-for peers first, and a bounded fan-out: walking
+            # thousands of mostly dead swarm peers at the onion timeout kept
+            # one thread busy for days per message.
+            peers = prioritized_peer_urls(fanout, limit=MAX_PEER_CONTACTS_PER_SEND)
         if not peers:
             return {"ok": False, "detail": "no_relay_peers", "pushed": [], "failed": []}
 

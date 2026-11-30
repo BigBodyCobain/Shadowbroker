@@ -77,7 +77,7 @@ def test_internet_send_builds_a_gate_body_per_peer(monkeypatch, transport_env):
     result = transport.send(_gate_envelope(), {})
 
     assert result.ok, result.detail
-    assert [url for url, _ in transport_env.calls] == [
+    assert sorted(url for url, _ in transport_env.calls) == [
         f"{peer}/api/mesh/gate/peer-push" for peer in peers
     ]
     refs = [
@@ -98,9 +98,8 @@ def test_send_tries_recently_working_peer_first_and_caps_contacts(monkeypatch, t
     transport = mesh_router.InternetTransport()
     monkeypatch.setattr(transport, "_get_peers", lambda: list(peers))
 
-    # First send: store order, capped, so the live peer at the end is not reached.
-    first = transport.send(_gate_envelope(), {})
-    assert not first.ok
+    # First send: nobody is known yet, so it probes a capped random sample.
+    transport.send(_gate_envelope(), {})
     assert len(transport_env.calls) == mesh_router.MAX_PEER_CONTACTS_PER_SEND
 
     # Once the live peer has answered once, it goes first.
@@ -200,13 +199,107 @@ def test_scheduler_cooldown_doubles_and_success_clears_it():
     assert scheduler.order([peer]) == [peer]
 
 
-def test_scheduler_drops_duplicates_and_keeps_store_order_for_unknowns():
+def test_scheduler_sweeps_unknown_peers_untried_first_in_random_order():
+    import random
+
     from services.mesh.mesh_gate_peer_schedule import GatePeerScheduler
 
-    scheduler = GatePeerScheduler(clock=_Clock())
-    peers = ["https://c.example", "https://a.example", "https://c.example", "https://b.example"]
+    clock = _Clock()
+    scheduler = GatePeerScheduler(clock=clock, rng=random.Random(7))
+    peers = [f"https://p{i:02d}.example" for i in range(30)]
 
-    assert scheduler.order(peers) == ["https://c.example", "https://a.example", "https://b.example"]
+    first = scheduler.order(peers + peers[:3])
+    assert sorted(first) == sorted(peers)  # duplicates dropped, nobody lost
+    assert first != peers  # not stuck in store order
+
+    # Peers that failed and came back from cooldown go behind never-tried ones.
+    for url in first[:5]:
+        scheduler.record_failure(url)
+    clock.now += 10_000
+    second = scheduler.order(peers)
+    assert set(second[-5:]) == set(first[:5])
+
+
+def test_inbound_contact_promotes_a_peer(monkeypatch):
+    from services.mesh import mesh_gate_peer_schedule as schedule_mod
+
+    monkeypatch.setattr(schedule_mod, "_inbound_seen_at", {})
+    peers = [f"https://p{i}.example" for i in range(50)]
+    schedule_mod.note_peer_inbound("https://p42.example")
+    hints = schedule_mod._recent_inbound(__import__("time").time())
+
+    assert schedule_mod.prioritized_peer_urls(peers, limit=3, hints=hints)[0] == "https://p42.example"
+    assert schedule_mod.GatePeerScheduler().order(peers, hints)[0] == "https://p42.example"
+
+
+def test_inbound_contact_expires(monkeypatch):
+    from services.mesh import mesh_gate_peer_schedule as schedule_mod
+
+    monkeypatch.setattr(schedule_mod, "_inbound_seen_at", {})
+    schedule_mod.note_peer_inbound("https://old.example", now=1000.0)
+    assert schedule_mod._recent_inbound(1000.0 + schedule_mod._INBOUND_TTL_S + 1) == {}
+
+
+def test_prioritized_peer_urls_caps_and_puts_vouched_first():
+    import random
+
+    from services.mesh.mesh_gate_peer_schedule import prioritized_peer_urls
+
+    peers = [f"https://p{i}.example" for i in range(100)]
+    hints = {"https://p90.example": 5.0, "https://p99.example": 9.0}
+    out = prioritized_peer_urls(peers, limit=8, hints=hints, rng=random.Random(1))
+
+    assert len(out) == 8
+    assert out[:2] == ["https://p99.example", "https://p90.example"]
+
+
+def test_dm_fanout_without_preferred_peer_is_bounded(monkeypatch):
+    from services.mesh import mesh_router
+    from services.mesh.mesh_dm_relay import dm_relay
+    import services.mesh.mesh_gate_peer_schedule as schedule_mod
+    import main
+    import requests
+
+    peers = [f"https://p{i}.example" for i in range(200)]
+    posted: list[str] = []
+
+    def fake_post(url, **_kwargs):
+        posted.append(url)
+        return _Resp(200)
+
+    monkeypatch.setattr(mesh_router, "authenticated_push_peer_urls", lambda *a, **k: list(peers))
+    monkeypatch.setattr(schedule_mod, "peer_store_priority", lambda: {})
+    monkeypatch.setattr(main, "_infonet_peer_requests_proxies", lambda _url: None)
+    monkeypatch.setattr(requests, "post", fake_post)
+
+    dm_relay._replicate_envelope_to_peers(envelope={"msg_id": "m1"}, preferred_peer_urls=[])
+
+    assert 0 < len(posted) <= mesh_router.MAX_PEER_CONTACTS_PER_SEND
+
+
+def test_peer_prekey_lookup_tries_a_bounded_number_of_peers(monkeypatch):
+    from services.mesh import mesh_wormhole_prekey as prekey_mod
+    from services.mesh import mesh_router
+    import services.mesh.mesh_gate_peer_schedule as schedule_mod
+
+    peers = [f"https://p{i}.example" for i in range(500)]
+    tried: list[str] = []
+
+    def fake_request(method, url, **_kwargs):
+        tried.append(url)
+        raise OSError("unreachable")
+
+    monkeypatch.setattr(mesh_router, "authenticated_push_peer_urls", lambda *a, **k: list(peers))
+    monkeypatch.setattr(schedule_mod, "peer_store_priority", lambda: {})
+    monkeypatch.setattr(prekey_mod, "_peer_http_request", fake_request)
+    monkeypatch.setattr(
+        "services.mesh.mesh_crypto.resolve_peer_key_for_url", lambda _url: b"k"
+    )
+
+    result = prekey_mod._fetch_dm_prekey_bundle_from_peer_lookup("token-1")
+
+    assert result["ok"] is False
+    assert 0 < len(tried) <= prekey_mod._INVITE_LOOKUP_MAX_PUSH_PEERS
 
 
 class _StopAfter:
@@ -258,18 +351,45 @@ def test_gate_push_loop_skips_dead_peers_and_reaches_live_one(monkeypatch):
     monkeypatch.setattr(main, "_infonet_peer_requests_proxies", lambda _url: None)
     monkeypatch.setattr(main, "peer_store_priority", lambda: {})
 
-    # Pass 1: capped at 8 peers, one request each (a failure ends that peer's
-    # gates instead of waiting out the timeout once per gate).
+    # Pass 1: capped at 8 peers, and a dead peer gets one request (its
+    # failure ends its remaining gates instead of waiting out the timeout
+    # once per gate).
     monkeypatch.setattr(main, "_NODE_SYNC_STOP", _StopAfter(1))
     main._http_gate_push_loop()
-    assert len(calls) == 8
-    assert len(set(calls)) == 8
+    contacted = {url.split("/api/")[0] for url in calls}
+    assert len(contacted) == 8
+    dead_calls = [url for url in calls if not url.startswith(live)]
+    assert len(dead_calls) == len(set(dead_calls))
 
-    # Later passes skip the cooled-down peers and get to the live one.
-    calls.clear()
+    # A few more passes sweep the untried peers and reach the live one,
+    # which then gets every gate.
     monkeypatch.setattr(main, "_NODE_SYNC_STOP", _StopAfter(3))
     main._http_gate_push_loop()
-    live_calls = [url for url in calls if url.startswith(live)]
-    assert len(live_calls) == 3  # one per gate
     assert main._gate_push_last_count[live] == {f"gate{i}": 1 for i in range(3)}
-    assert not any(url.startswith(dead[0]) for url in calls)
+    assert len([url for url in calls if url.startswith(live)]) == 3
+    # Every dead peer was tried at most once: none came back from cooldown.
+    dead_calls = [url for url in calls if not url.startswith(live)]
+    assert len(dead_calls) == len(set(dead_calls))
+
+
+def test_swarm_refresh_keeps_operator_pin(tmp_path):
+    from services.mesh.mesh_peer_store import PeerStore, make_push_peer_record
+
+    store = PeerStore(tmp_path / "peers.json")
+    url = "http://pinned.onion:8000"
+    store.upsert(make_push_peer_record(peer_url=url, transport="onion", source="operator", role="relay"))
+    merged = store.upsert(make_push_peer_record(peer_url=url, transport="onion", source="swarm", role="participant"))
+    assert merged.source == "operator"
+    assert merged.role == "relay"
+
+    disabled = make_push_peer_record(peer_url=url, transport="onion", source="operator", role="relay")
+    from dataclasses import replace
+
+    store.upsert(replace(disabled, enabled=False))
+    after_swarm = store.upsert(make_push_peer_record(peer_url=url, transport="onion", source="swarm"))
+    assert after_swarm.enabled is False
+
+    # A swarm peer is still updated normally by later swarm or operator records.
+    other = "http://other.onion:8000"
+    store.upsert(make_push_peer_record(peer_url=other, transport="onion", source="swarm"))
+    assert store.upsert(make_push_peer_record(peer_url=other, transport="onion", source="operator")).source == "operator"

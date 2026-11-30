@@ -587,12 +587,14 @@ class _PeerPushTransportMixin:
 
         hints = peer_store_priority()
 
-        def _key(item: tuple[int, str]) -> tuple[int, float, int, int]:
+        def _key(item: tuple[int, str]) -> tuple[int, float, int, float]:
             index, peer_url = item
             last_ok = self._peer_last_ok_at.get(peer_url, 0.0)
             hint = hints.get(normalize_peer_url(peer_url) or peer_url, 0.0)
             tier = 0 if last_ok > 0 else (1 if hint > 0 else 2)
-            return (tier, -max(last_ok, hint), self._peer_failures.get(peer_url, 0), index)
+            # Unknown peers in random order so repeated sends sweep the list.
+            tiebreak = secrets.randbelow(1 << 30) / float(1 << 30) if tier == 2 else float(index)
+            return (tier, -max(last_ok, hint), self._peer_failures.get(peer_url, 0), tiebreak)
 
         return [peer_url for _index, peer_url in sorted(enumerate(peers), key=_key)]
 

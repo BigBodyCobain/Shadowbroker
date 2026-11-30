@@ -17,6 +17,7 @@ DEFAULT_PEER_STORE_PATH = DATA_DIR / "peer_store.json"
 PEER_STORE_VERSION = 1
 ALLOWED_PEER_BUCKETS = {"bootstrap", "sync", "push"}
 ALLOWED_PEER_SOURCES = {"bundle", "operator", "bootstrap_promoted", "runtime", "swarm"}
+_AUTOMATIC_PEER_SOURCES = {"runtime", "swarm"}
 ALLOWED_PEER_TRANSPORTS = {"clearnet", "onion"}
 ALLOWED_PEER_ROLES = {"participant", "relay", "seed"}
 
@@ -264,15 +265,19 @@ class PeerStore:
             and record.source in {"bundle", "bootstrap_promoted"}
         )
 
+        # Automatic discovery (swarm manifests, runtime) must not demote a
+        # peer the operator added or re-enable one the operator turned off.
+        keep_operator = existing.source == "operator" and record.source in _AUTOMATIC_PEER_SOURCES
+
         merged = PeerRecord(
             bucket=record.bucket,
-            source=record.source,
+            source=existing.source if keep_operator else record.source,
             peer_url=record.peer_url,
             transport=record.transport,
-            role=record.role,
+            role=existing.role if keep_operator else record.role,
             label=record.label or existing.label,
             signer_id=record.signer_id or existing.signer_id,
-            enabled=record.enabled,
+            enabled=existing.enabled if keep_operator else record.enabled,
             added_at=existing.added_at or record.added_at,
             updated_at=max(existing.updated_at, record.updated_at),
             last_seen_at=max(existing.last_seen_at, record.last_seen_at),
