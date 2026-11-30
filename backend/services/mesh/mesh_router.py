@@ -671,6 +671,12 @@ class _PeerPushTransportMixin:
                 base_evt["payload"]["sender_ref"] = sender_ref
             if epoch > 0:
                 base_evt["payload"]["epoch"] = epoch
+            # These are covered by the gate signature (and envelope check);
+            # leaving them out made the receiver reject every forwarded post.
+            for signed_field in ("envelope_hash", "gate_envelope", "transport_lock", "reply_to"):
+                value = str(payload_info.get(signed_field, "") or "").strip()
+                if value:
+                    base_evt["payload"][signed_field] = value
             for field_name in (
                 "event_id",
                 "node_id",

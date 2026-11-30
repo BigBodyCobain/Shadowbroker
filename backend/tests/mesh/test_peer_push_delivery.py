@@ -515,3 +515,143 @@ def test_manifest_merge_saves_the_store_once(monkeypatch, tmp_path):
     assert swarm.merge_manifest_into_peer_store(manifest) == 25
     assert len(saves) == 1
     assert len(mesh_peer_store.PeerStore(tmp_path / "peers.json").load()) == 50
+
+
+def test_connect_contact_runs_the_send_off_the_event_loop(monkeypatch):
+    import asyncio
+
+    import main
+    from routers import wormhole as wormhole_router
+    import services.openclaw_infonet as openclaw_infonet
+
+    seen: dict[str, object] = {}
+
+    def fake_send_contact_request(**kwargs):
+        try:
+            asyncio.get_running_loop()
+            seen["on_loop"] = True
+        except RuntimeError:
+            seen["on_loop"] = False
+        seen.update(kwargs)
+        return {"ok": True}
+
+    monkeypatch.setattr(openclaw_infonet, "send_contact_request", fake_send_contact_request)
+    request = main.Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "/api/wormhole/dm/connect-contact",
+            "headers": [],
+            "client": ("127.0.0.1", 12345),
+        }
+    )
+    body = wormhole_router.WormholeDmConnectContactRequest(
+        lookup_token="tok", lookup_peer_url="http://relay.onion:8000", note="hi"
+    )
+    result = asyncio.run(wormhole_router.api_wormhole_dm_connect_contact(request, body))
+
+    assert result == {"ok": True}
+    assert seen["on_loop"] is False
+    assert seen["lookup_peer_url"] == "http://relay.onion:8000"
+
+
+def test_router_gate_peer_push_keeps_signed_transport_lock(monkeypatch):
+    import asyncio
+    import json as _json
+
+    from routers import mesh_peer_sync
+    from services.mesh import mesh_hashchain
+
+    captured: dict = {}
+
+    class _FakeGateStore:
+        def ingest_peer_events(self, gate_id, items):
+            captured["gate_id"] = gate_id
+            captured["items"] = items
+            return {"accepted": len(items), "duplicates": 0, "rejected": 0}
+
+    monkeypatch.setattr(mesh_peer_sync, "_verify_peer_push_hmac", lambda *_a, **_k: True)
+    monkeypatch.setattr(
+        "services.mesh.mesh_fleet_defaults.infonet_fleet_join_enabled", lambda: True
+    )
+    monkeypatch.setattr(mesh_hashchain, "gate_store", _FakeGateStore(), raising=False)
+
+    body = _json.dumps(
+        {
+            "events": [
+                {
+                    "event_type": "gate_message",
+                    "timestamp": 1.0,
+                    "node_id": "!sb_peerpush123456",
+                    "sequence": 1,
+                    "signature": "deadbeef",
+                    "public_key": "dGVzdA==",
+                    "public_key_algo": "Ed25519",
+                    "protocol_version": "infonet/2",
+                    "payload": {
+                        "gate": "finance",
+                        "ciphertext": "Y3Q=",
+                        "format": "mls1",
+                        "nonce": "bm9uY2U=",
+                        "sender_ref": "ref",
+                        "transport_lock": "private_strong",
+                    },
+                }
+            ]
+        }
+    ).encode("utf-8")
+
+    import main
+
+    async def _receive():
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    request = main.Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "/api/mesh/gate/peer-push",
+            "headers": [(b"content-type", b"application/json")],
+            "client": ("127.0.0.1", 12345),
+        },
+        _receive,
+    )
+    result = asyncio.run(mesh_peer_sync.gate_peer_push(request))
+
+    assert result["ok"] is True
+    assert captured["items"][0]["payload"]["transport_lock"] == "private_strong"
+
+
+def test_immediate_gate_push_carries_every_signed_field(monkeypatch):
+    from services import config as config_mod
+    from services.mesh.mesh_router import InternetTransport, MeshEnvelope
+
+    monkeypatch.setattr(config_mod, "get_settings", lambda: _settings())
+    envelope = MeshEnvelope(
+        sender_id="!sb_sender",
+        destination="broadcast",
+        payload=json.dumps(
+            {
+                "event_type": "gate_message",
+                "timestamp": 1710000000,
+                "payload": {
+                    "gate": "finance",
+                    "ciphertext": "abc123",
+                    "format": "mls1",
+                    "envelope_hash": "eh",
+                    "gate_envelope": "ge",
+                    "transport_lock": "private_strong",
+                    "reply_to": "parent",
+                },
+            }
+        ),
+    )
+    _endpoint, build_for_peer = InternetTransport()._build_peer_push_request(envelope, "internet")
+    payload = json.loads(build_for_peer("https://peer.example").rstrip(b" ").decode("utf-8"))
+    sent = payload["events"][0]["payload"]
+
+    assert sent["transport_lock"] == "private_strong"
+    assert sent["envelope_hash"] == "eh"
+    assert sent["gate_envelope"] == "ge"
+    assert sent["reply_to"] == "parent"
+    assert "gate" not in sent
