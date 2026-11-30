@@ -290,10 +290,22 @@ async def dm_get_pubkey(request: Request, agent_id: str = "", lookup_token: str 
 
 @router.get("/api/mesh/dm/prekey-bundle")
 @limiter.limit("30/minute")
-async def dm_get_prekey_bundle(request: Request, agent_id: str = "", lookup_token: str = ""):
+async def dm_get_prekey_bundle(
+    request: Request,
+    agent_id: str = "",
+    lookup_token: str = "",
+    lookup_peer_url: str = "",
+):
     import main as _m
 
-    return await _m.dm_get_prekey_bundle(request, agent_id=agent_id, lookup_token=lookup_token)
+    # Pass the invite's owner peer through; without it the lookup fans out to
+    # every known peer and can run for minutes.
+    return await _m.dm_get_prekey_bundle(
+        request,
+        agent_id=agent_id,
+        lookup_token=lookup_token,
+        lookup_peer_url=lookup_peer_url,
+    )
 
 
 @router.post("/api/mesh/dm/prekey-peer-lookup")

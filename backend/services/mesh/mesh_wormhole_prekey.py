@@ -90,6 +90,8 @@ _INVITE_LOOKUP_MAX_ELAPSED_S = 120
 _INVITE_LOOKUP_MAX_BOOTSTRAP_PEERS = 3
 _INVITE_LOOKUP_MAX_PUSH_PEERS = 16
 _INVITE_LOOKUP_PARALLEL_WORKERS = 8
+_INVITE_LOOKUP_HINT_ATTEMPTS = 2
+_PEER_LOOKUP_UNAVAILABLE = "peer prekey lookup unavailable"
 
 
 def _invite_lookup_request_timeout(peer_url: str) -> tuple[int, int]:
@@ -399,7 +401,7 @@ def _try_public_prekey_lookup_peer(
         payload = json.loads(raw.decode("utf-8"))
     except (json.JSONDecodeError, OSError, Exception) as exc:
         logger.debug("public prekey lookup failed for %s: %s", normalized_peer_url, type(exc).__name__)
-        return {"ok": False, "detail": "peer prekey lookup unavailable"}
+        return {"ok": False, "detail": _PEER_LOOKUP_UNAVAILABLE}
     if not isinstance(payload, dict):
         return {"ok": False, "detail": "invalid peer response"}
     if payload.get("pending") or str(payload.get("status", "") or "") == "preparing_private_lane":
@@ -442,18 +444,25 @@ def _fetch_dm_prekey_bundle_from_public_lookup(
 
     encoded = urllib.parse.urlencode({"lookup_token": token})
     last_detail = ""
-    hinted_only = bool(list(extra_preferred_peer_urls or []))
-    hint_timeout = (5, 20)
+    hinted_peers = {
+        str(peer or "").strip().rstrip("/") for peer in list(extra_preferred_peer_urls or [])
+    } - {""}
+    hinted_only = bool(hinted_peers)
+    deadline = time.time() + _INVITE_LOOKUP_MAX_ELAPSED_S
     for peer_url in preferred:
-        hinted = _try_public_prekey_lookup_peer(
-            peer_url,
-            encoded,
-            timeout=hint_timeout if hinted_only else None,
-        )
-        if hinted.get("ok"):
-            return hinted
-        if isinstance(hinted, dict):
+        # Onion round trips to a busy node often take 10-30 s, so the invite
+        # owner's peer gets its transport's full timeout and one retry when
+        # the request itself failed (not when the peer answered "not found").
+        attempts = _INVITE_LOOKUP_HINT_ATTEMPTS if peer_url in hinted_peers else 1
+        for _attempt in range(attempts):
+            if time.time() >= deadline:
+                break
+            hinted = _try_public_prekey_lookup_peer(peer_url, encoded)
+            if hinted.get("ok"):
+                return hinted
             last_detail = str(hinted.get("detail", "") or last_detail)
+            if last_detail != _PEER_LOOKUP_UNAVAILABLE:
+                break
     remaining_peers = [peer for peer in peers if peer not in set(preferred)]
     if not remaining_peers:
         return {"ok": False, "detail": last_detail or "Prekey bundle not found"}

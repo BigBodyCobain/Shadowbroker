@@ -26,7 +26,12 @@ def _run_async(coro):
         asyncio.get_running_loop()
     except RuntimeError:
         return asyncio.run(coro)
-    return asyncio.run(coro)
+    # asyncio.run() refuses to start inside a running loop; run the coroutine
+    # on its own loop in a helper thread instead.
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="openclaw-run-async") as pool:
+        return pool.submit(asyncio.run, coro).result()
 
 
 def _local_agent_request(path: str, *, method: str = "POST") -> Request:

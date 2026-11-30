@@ -1176,7 +1176,10 @@ async def api_wormhole_dm_bootstrap_decrypt(request: Request, body: WormholeDmBo
 async def api_wormhole_dm_connect_contact(request: Request, body: WormholeDmConnectContactRequest):
     from services.openclaw_infonet import send_contact_request
 
-    return send_contact_request(
+    # Off the event loop: the send makes blocking HTTP calls back into this
+    # same server (sender token, dm send) that would otherwise deadlock it.
+    return await asyncio.to_thread(
+        send_contact_request,
         lookup_token=str(body.lookup_token or ""),
         peer_id=str(body.peer_id or ""),
         note=str(body.note or ""),
