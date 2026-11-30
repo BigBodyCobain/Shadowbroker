@@ -460,6 +460,7 @@ def test_lane_floor_failure_has_no_delivery_or_public_side_effects(monkeypatch, 
         "services.mesh.mesh_rns.rns_bridge.publish_gate_event",
         lambda gate_id, event: private_calls.append(("rns_gate", gate_id, copy.deepcopy(event))),
     )
+    monkeypatch.setattr("services.mesh.mesh_rns.rns_bridge.enabled", lambda: True)
     monkeypatch.setattr(
         "services.mesh.mesh_hashchain.gate_store.append",
         lambda gate_id, event: private_calls.append(("gate_store", gate_id, copy.deepcopy(event))) or dict(event),
@@ -594,6 +595,7 @@ def test_gate_release_is_tor_first_and_never_uses_rns_or_public_when_tor_succeed
         "services.mesh.mesh_rns.rns_bridge.publish_gate_event",
         lambda gate_id, event: rns_calls.append((gate_id, copy.deepcopy(event))),
     )
+    monkeypatch.setattr("services.mesh.mesh_rns.rns_bridge.enabled", lambda: True)
     monkeypatch.setattr(
         "services.mesh.mesh_router.mesh_router.route",
         lambda envelope, credentials: public_calls.append((envelope, credentials)) or [],
@@ -643,6 +645,7 @@ def test_gate_release_all_private_carriers_fail_stays_pending_not_delivered(monk
         "services.mesh.mesh_rns.rns_bridge.publish_gate_event",
         lambda _gate_id, _event: (_ for _ in ()).throw(RuntimeError("rns unavailable")),
     )
+    monkeypatch.setattr("services.mesh.mesh_rns.rns_bridge.enabled", lambda: True)
     monkeypatch.setattr(
         "services.mesh.mesh_router.mesh_router.route",
         lambda envelope, credentials: public_calls.append((envelope, credentials)) or [],

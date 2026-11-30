@@ -511,6 +511,16 @@ def _gate_publish_via_rns(gate_id: str, event: dict[str, Any]) -> dict[str, Any]
     try:
         from services.mesh.mesh_rns import rns_bridge
 
+        # publish_gate_event() returns silently when RNS is off or not ready.
+        # Without this check a node with RNS disabled reported every gate post
+        # as "published via RNS" after a Tor failure, and the post was marked
+        # delivered while nothing had left the node.
+        if not rns_bridge.enabled():
+            return {
+                "ok": False,
+                "carrier": "reticulum",
+                "detail": "RNS is not enabled or not ready",
+            }
         rns_bridge.publish_gate_event(gate_id, event)
         return {"ok": True, "carrier": "reticulum", "detail": "published via RNS"}
     except Exception as exc:

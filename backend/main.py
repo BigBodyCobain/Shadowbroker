@@ -313,6 +313,7 @@ from services.mesh.mesh_infonet_sync_support import (
     finish_solo_sync,
     should_run_sync,
 )
+from services.mesh.mesh_gate_peer_schedule import GatePeerScheduler, peer_store_priority
 from services.mesh.mesh_router import (
     authenticated_push_peer_urls,
     configured_relay_peer_urls,
@@ -2272,6 +2273,20 @@ def _swarm_manifest_pull_loop() -> None:
 # THEIR events from peers (needed when this node is behind NAT).
 
 _GATE_PULL_INTERVAL_S = 10
+# Contact live peers first, back off dead ones, and cap contacts per pass so
+# thousands of unreachable swarm peers cannot stall gate delivery.
+_gate_pull_scheduler = GatePeerScheduler()
+_gate_push_scheduler = GatePeerScheduler()
+
+
+def _normalized_gate_peers(peer_urls: list[str]) -> list[str]:
+    normalized: list[str] = []
+    for peer_url in peer_urls:
+        value = normalize_peer_url(peer_url)
+        if value:
+            normalized.append(value)
+    return normalized
+
 _gate_pull_last_count: dict[str, dict[str, int]] = {}  # peer â†’ {gate_id â†’ known count}
 
 
@@ -2293,10 +2308,12 @@ def _http_gate_pull_loop() -> None:
                 _NODE_SYNC_STOP.wait(_GATE_PULL_INTERVAL_S)
                 continue
 
-            for peer_url in peers:
-                normalized = normalize_peer_url(peer_url)
-                if not normalized:
-                    continue
+            contacted = 0
+            for normalized in _gate_pull_scheduler.order(
+                _normalized_gate_peers(peers), peer_store_priority()
+            ):
+                if contacted >= _gate_pull_scheduler.max_contacts or _NODE_SYNC_STOP.is_set():
+                    break
 
                 sender_url = _local_infonet_peer_url()
                 peer_key = resolve_peer_key_for_url(sender_url)
@@ -2304,6 +2321,7 @@ def _http_gate_pull_loop() -> None:
                     continue
 
                 peer_counts = _gate_pull_last_count.setdefault(normalized, {})
+                peer_contacted = False
 
                 try:
                     # Step 1: Ask the peer which gates it has and how many events each
@@ -2331,15 +2349,20 @@ def _http_gate_pull_loop() -> None:
                     }
                     if proxies:
                         discovery_kwargs["proxies"] = proxies
+                    peer_contacted = True
+                    contacted += 1
                     resp = _requests.post(
                         f"{normalized}/api/mesh/gate/peer-pull",
                         **discovery_kwargs,
                     )
                     if resp.status_code != 200:
+                        _gate_pull_scheduler.record_failure(normalized)
                         continue
                     discovery = resp.json()
                     if not discovery.get("ok"):
+                        _gate_pull_scheduler.record_failure(normalized)
                         continue
+                    _gate_pull_scheduler.record_success(normalized)
                     remote_gates: dict[str, int] = discovery.get("gates", {})
                     if not remote_gates:
                         continue
@@ -2400,7 +2423,15 @@ def _http_gate_pull_loop() -> None:
                         peer_counts[gate_id] = effective_cursor + len(events)
 
                 except Exception as exc:
-                    logger.warning("Gate pull from %s failed: %s", normalized[:40], exc)
+                    if not peer_contacted:
+                        # Local problem (e.g. Tor not ready yet): no cooldown.
+                        logger.warning("Gate pull from %s not attempted: %s", normalized[:40], exc)
+                        continue
+                    cooldown_s = _gate_pull_scheduler.record_failure(normalized)
+                    logger.warning(
+                        "Gate pull from %s failed (retry in %ds): %s",
+                        normalized[:40], int(cooldown_s), exc,
+                    )
 
         except Exception:
             logger.exception("HTTP gate pull loop error")
@@ -2435,10 +2466,12 @@ def _http_gate_push_loop() -> None:
             with gate_store._lock:
                 gate_ids = list(gate_store._gates.keys())
 
-            for peer_url in peers:
-                normalized = normalize_peer_url(peer_url)
-                if not normalized:
-                    continue
+            contacted = 0
+            for normalized in _gate_push_scheduler.order(
+                _normalized_gate_peers(peers), peer_store_priority()
+            ):
+                if contacted >= _gate_push_scheduler.max_contacts or _NODE_SYNC_STOP.is_set():
+                    break
 
                 sender_url = _local_infonet_peer_url()
                 peer_key = resolve_peer_key_for_url(sender_url)
@@ -2446,8 +2479,13 @@ def _http_gate_push_loop() -> None:
                     continue
 
                 peer_counts = _gate_push_last_count.setdefault(normalized, {})
+                peer_contacted = False
 
                 for gate_id in gate_ids:
+                    # Stop on the first failure: the next gate would wait out
+                    # the same timeout against the same unreachable peer.
+                    if _gate_push_scheduler.in_cooldown(normalized):
+                        break
                     with gate_store._lock:
                         all_events = list(gate_store._gates.get(gate_id, []))
                     total = len(all_events)
@@ -2484,22 +2522,37 @@ def _http_gate_push_loop() -> None:
                         }
                         if proxies:
                             request_kwargs["proxies"] = proxies
+                        peer_contacted = True
                         resp = _requests.post(
                             f"{normalized}/api/mesh/gate/peer-push",
                             **request_kwargs,
                         )
                         if resp.status_code == 200:
+                            _gate_push_scheduler.record_success(normalized)
                             peer_counts[gate_id] = last + len(batch)
                             logger.info(
                                 f"Gate push: {len(batch)} event(s) for {gate_id[:12]} "
                                 f"to {normalized[:40]}"
                             )
                         else:
+                            cooldown_s = _gate_push_scheduler.record_failure(normalized)
                             logger.warning(
-                                f"Gate push to {normalized[:40]} returned {resp.status_code}"
+                                f"Gate push to {normalized[:40]} returned {resp.status_code} "
+                                f"(retry in {int(cooldown_s)}s)"
                             )
                     except Exception as exc:
-                        logger.warning(f"Gate push to {normalized[:40]} failed: {exc}")
+                        if not peer_contacted:
+                            # Local problem (e.g. Tor not ready yet): not the
+                            # peer's fault, so no cooldown for it.
+                            logger.warning(f"Gate push to {normalized[:40]} not attempted: {exc}")
+                            break
+                        cooldown_s = _gate_push_scheduler.record_failure(normalized)
+                        logger.warning(
+                            f"Gate push to {normalized[:40]} failed (retry in {int(cooldown_s)}s): {exc}"
+                        )
+
+                if peer_contacted:
+                    contacted += 1
 
         except Exception:
             logger.exception("HTTP gate push loop error")

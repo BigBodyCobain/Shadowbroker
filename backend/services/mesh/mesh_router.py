@@ -563,11 +563,38 @@ class MeshtasticTransport:
             return TransportResult(False, self.NAME, f"MQTT error: {e}")
 
 
+# One send contacts at most this many peers, best first, so a long list of
+# unreachable peers cannot hold a message for (peers x timeout).
+MAX_PEER_CONTACTS_PER_SEND = 8
+
+
 class _PeerPushTransportMixin:
     def __init__(self):
         self._peer_failures: dict[str, int] = {}
         self._peer_cooldown_until: dict[str, float] = {}
+        self._peer_last_ok_at: dict[str, float] = {}
         self._consecutive_total_failures: int = 0
+
+    def _send_order(self, peers: list[str]) -> list[str]:
+        """Order peers for one send: recently working peers first.
+
+        Then peers the peer store vouches for (operator-added, seed, or a past
+        sync/push success), then the rest in store order. With thousands of
+        swarm peers, most unreachable, store order alone can leave the one
+        live peer behind hours of timeouts.
+        """
+        from services.mesh.mesh_gate_peer_schedule import peer_store_priority
+
+        hints = peer_store_priority()
+
+        def _key(item: tuple[int, str]) -> tuple[int, float, int, int]:
+            index, peer_url = item
+            last_ok = self._peer_last_ok_at.get(peer_url, 0.0)
+            hint = hints.get(normalize_peer_url(peer_url) or peer_url, 0.0)
+            tier = 0 if last_ok > 0 else (1 if hint > 0 else 2)
+            return (tier, -max(last_ok, hint), self._peer_failures.get(peer_url, 0), index)
+
+        return [peer_url for _index, peer_url in sorted(enumerate(peers), key=_key)]
 
     def _get_peers(self) -> list[str]:
         if getattr(self, "NAME", "") == "tor_arti":
@@ -595,6 +622,7 @@ class _PeerPushTransportMixin:
     def _reset_peer_failures(self, peer_url: str):
         self._peer_failures.pop(peer_url, None)
         self._peer_cooldown_until.pop(peer_url, None)
+        self._peer_last_ok_at[peer_url] = time.time()
 
     def _build_peer_push_request(
         self, envelope: MeshEnvelope, push_source: str
@@ -704,15 +732,26 @@ class InternetTransport(_PeerPushTransportMixin):
 
         timeout = int(settings.MESH_RELAY_PUSH_TIMEOUT_S or 10)
         try:
-            endpoint_path, padded = self._build_peer_push_request(envelope, self.NAME)
+            endpoint_path, build_for_peer = self._build_peer_push_request(envelope, self.NAME)
         except ValueError as exc:
             return TransportResult(False, self.NAME, str(exc))
 
         delivered = 0
         last_error = ""
-        for peer_url in peers:
+        contacted = 0
+        for peer_url in self._send_order(peers):
+            if contacted >= MAX_PEER_CONTACTS_PER_SEND:
+                break
             if self._is_peer_cooled_down(peer_url):
                 continue
+            try:
+                # The body is built per destination: gate pushes carry a
+                # receiver-bound gate_ref, so one shared payload is not valid.
+                padded = build_for_peer(peer_url)
+            except ValueError as exc:
+                last_error = f"{peer_url}: {exc}"
+                continue
+            contacted += 1
             try:
                 normalized_peer_url = normalize_peer_url(peer_url)
                 headers = {"Content-Type": "application/json"}
@@ -801,15 +840,26 @@ class TorArtiTransport(_PeerPushTransportMixin):
         proxies = {"http": proxy, "https": proxy}
 
         try:
-            endpoint_path, padded = self._build_peer_push_request(envelope, self.NAME)
+            endpoint_path, build_for_peer = self._build_peer_push_request(envelope, self.NAME)
         except ValueError as exc:
             return TransportResult(False, self.NAME, str(exc))
 
         delivered = 0
         last_error = ""
-        for peer_url in peers:
+        contacted = 0
+        for peer_url in self._send_order(peers):
+            if contacted >= MAX_PEER_CONTACTS_PER_SEND:
+                break
             if self._is_peer_cooled_down(peer_url):
                 continue
+            try:
+                # The body is built per destination: gate pushes carry a
+                # receiver-bound gate_ref, so one shared payload is not valid.
+                padded = build_for_peer(peer_url)
+            except ValueError as exc:
+                last_error = f"{peer_url}: {exc}"
+                continue
+            contacted += 1
             try:
                 normalized_peer_url = normalize_peer_url(peer_url)
                 headers = {"Content-Type": "application/json"}

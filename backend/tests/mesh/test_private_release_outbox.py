@@ -230,6 +230,7 @@ def test_queued_gate_releases_automatically_once_transport_upgrades_to_private_s
         "services.mesh.mesh_rns.rns_bridge.publish_gate_event",
         lambda gate_id, event: published.append((gate_id, copy.deepcopy(event))),
     )
+    monkeypatch.setattr("services.mesh.mesh_rns.rns_bridge.enabled", lambda: True)
 
     queued = main._queue_gate_release(
         current_tier="private_control_only",
@@ -280,6 +281,7 @@ def test_queued_gate_publish_failure_stays_pending_without_losing_local_event(mo
         "services.mesh.mesh_rns.rns_bridge.publish_gate_event",
         _publish_fails,
     )
+    monkeypatch.setattr("services.mesh.mesh_rns.rns_bridge.enabled", lambda: True)
 
     queued = main._queue_gate_release(
         current_tier="private_control_only",
