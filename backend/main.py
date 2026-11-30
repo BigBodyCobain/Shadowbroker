@@ -2273,6 +2273,9 @@ def _swarm_manifest_pull_loop() -> None:
 # THEIR events from peers (needed when this node is behind NAT).
 
 _GATE_PULL_INTERVAL_S = 10
+# Positions to step back on each pull; must stay below the batch size so the
+# cursor always advances.
+_GATE_PULL_REWIND = 10
 # Contact live peers first, back off dead ones, and cap contacts per pass so
 # thousands of unreachable swarm peers cannot stall gate delivery.
 _gate_pull_scheduler = GatePeerScheduler()
@@ -2370,12 +2373,15 @@ def _http_gate_pull_loop() -> None:
                     # Step 2: For each gate with new events, pull the batch
                     for gate_id, remote_total in remote_gates.items():
                         local_known = peer_counts.get(gate_id, 0)
-                        # Also account for what we already have locally
-                        with gate_store._lock:
-                            local_count = len(gate_store._gates.get(gate_id, []))
-                        effective_cursor = max(local_known, local_count)
-                        if effective_cursor >= remote_total:
+                        if local_known >= remote_total:
                             continue
+                        # The cursor is a position in THIS peer's list. Our own
+                        # event count says nothing about it: two nodes can hold
+                        # the same number of different posts, and using it made
+                        # the pull skip posts it did not have. Step back a few
+                        # places so posts that arrived late and sorted earlier
+                        # are still seen; duplicates are dropped on ingest.
+                        effective_cursor = max(0, local_known - _GATE_PULL_REWIND)
 
                         pull_body = json_mod.dumps(
                             {"gate_id": gate_id, "after_count": effective_cursor},
@@ -2420,7 +2426,7 @@ def _http_gate_pull_loop() -> None:
                                 "Gate pull: %d new event(s) for %s from %s",
                                 accepted, gate_id[:12], normalized[:40],
                             )
-                        peer_counts[gate_id] = effective_cursor + len(events)
+                        peer_counts[gate_id] = max(local_known, effective_cursor + len(events))
 
                 except Exception as exc:
                     if not peer_contacted:

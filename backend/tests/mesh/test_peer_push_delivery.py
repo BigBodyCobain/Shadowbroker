@@ -902,3 +902,106 @@ def test_fleet_default_seed_counts_as_configured(monkeypatch):
     )
 
     assert schedule_mod._configured_seed_urls() == {"http://fleet-seed.example"}
+
+
+def test_gate_pull_fetches_posts_when_both_sides_hold_the_same_count(monkeypatch):
+    """Two nodes can hold the same number of different posts. The pull must
+    use its cursor in the peer's list, not its own count, or it decides there
+    is nothing new and never fetches the other node's posts."""
+    import json as _json
+    import threading
+
+    import main
+    import requests
+    from services.mesh import mesh_hashchain
+    from services.mesh.mesh_gate_peer_schedule import GatePeerScheduler
+
+    remote_events = [{"event_id": f"remote{i}"} for i in range(5)]
+    requested_cursors: list[int] = []
+    ingested: list[str] = []
+
+    class _JsonResp(_Resp):
+        def __init__(self, payload):
+            super().__init__(200)
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    def fake_post(url, data=b"", **_kwargs):
+        body = _json.loads(data)
+        if not body.get("gate_id"):
+            return _JsonResp({"ok": True, "gates": {"general": len(remote_events)}})
+        cursor = int(body["after_count"])
+        requested_cursors.append(cursor)
+        return _JsonResp({"ok": True, "events": remote_events[cursor : cursor + 50]})
+
+    class _FakeStore:
+        _lock = threading.Lock()
+        # Same count as the peer, different posts.
+        _gates = {"general": [{"event_id": f"local{i}"} for i in range(5)]}
+
+        def ingest_peer_events(self, _gate_id, events):
+            ingested.extend(evt["event_id"] for evt in events)
+            return {"accepted": len(events), "duplicates": 0, "rejected": 0}
+
+    monkeypatch.setattr(requests, "post", fake_post)
+    monkeypatch.setattr(mesh_hashchain, "gate_store", _FakeStore())
+    monkeypatch.setattr(main, "_gate_pull_scheduler", GatePeerScheduler(max_contacts=8))
+    monkeypatch.setattr(main, "_gate_pull_last_count", {})
+    monkeypatch.setattr(main, "_participant_node_enabled", lambda: True)
+    monkeypatch.setattr(main, "authenticated_push_peer_urls", lambda *a, **k: ["https://seed.example"])
+    monkeypatch.setattr(main, "_filter_infonet_peer_urls", lambda peers: peers)
+    monkeypatch.setattr(main, "_local_infonet_peer_url", lambda: "https://self.example")
+    monkeypatch.setattr(main, "resolve_peer_key_for_url", lambda _url: b"k")
+    monkeypatch.setattr(main, "_infonet_peer_requests_proxies", lambda _url: None)
+    monkeypatch.setattr(main, "peer_store_priority", lambda: {})
+    monkeypatch.setattr(main, "_NODE_SYNC_STOP", _StopAfter(1))
+
+    main._http_gate_pull_loop()
+
+    assert requested_cursors == [0]
+    assert ingested == [f"remote{i}" for i in range(5)]
+    assert main._gate_pull_last_count["https://seed.example"]["general"] == 5
+
+    # A late post that sorts earlier in the peer's list is still picked up:
+    # the cursor steps back instead of starting exactly at the old end.
+    remote_events.insert(3, {"event_id": "late"})
+    monkeypatch.setattr(main, "_NODE_SYNC_STOP", _StopAfter(1))
+    main._http_gate_pull_loop()
+    assert requested_cursors[-1] == 0
+    assert "late" in ingested
+    assert main._gate_pull_last_count["https://seed.example"]["general"] == 6
+
+
+def test_dm_replicate_push_identifies_the_sender(monkeypatch):
+    """Receivers check X-Peer-Url against their own peer list and derive the
+    HMAC key from it, so it must be the sending node, not the destination."""
+    import hashlib as _hashlib
+    import hmac as _hmac
+
+    from services.mesh import mesh_crypto
+    from services.mesh.mesh_dm_relay import dm_relay
+    import main
+    import requests
+
+    sent: list[dict] = []
+
+    def fake_post(url, data=b"", headers=None, **_kwargs):
+        sent.append({"url": url, "data": data, "headers": dict(headers or {})})
+        return _Resp(200)
+
+    monkeypatch.setattr(main, "_infonet_peer_requests_proxies", lambda _url: None)
+    monkeypatch.setattr(main, "_local_infonet_peer_url", lambda: "http://self.example:8000")
+    monkeypatch.setattr(mesh_crypto, "resolve_peer_key_for_url", lambda url: f"key:{url}".encode())
+    monkeypatch.setattr(requests, "post", fake_post)
+
+    dm_relay._replicate_envelope_to_peers(
+        envelope={"msg_id": "m1"}, preferred_peer_urls=["http://seed.example:8000"]
+    )
+
+    assert sent, "nothing was pushed"
+    headers = sent[0]["headers"]
+    assert headers["X-Peer-Url"] == "http://self.example:8000"
+    expected = _hmac.new(b"key:http://self.example:8000", sent[0]["data"], _hashlib.sha256).hexdigest()
+    assert headers["X-Peer-HMAC"] == expected
