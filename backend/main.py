@@ -3882,43 +3882,6 @@ from services.data_fetcher import update_all_data
 _refresh_lock = threading.Lock()
 
 
-@app.get("/api/refresh", response_model=RefreshResponse, dependencies=[Depends(require_admin)])
-@limiter.limit("2/minute")
-async def force_refresh(request: Request):
-    if not _refresh_lock.acquire(blocking=False):
-        return {"status": "refresh already in progress"}
-
-    def _do_refresh():
-        try:
-            update_all_data()
-        finally:
-            _refresh_lock.release()
-
-    t = threading.Thread(target=_do_refresh)
-    t.start()
-    return {"status": "refreshing in background"}
-
-
-@app.post("/api/ais/feed", dependencies=[Depends(require_local_operator)])
-@limiter.limit("60/minute")
-async def ais_feed(request: Request):
-    """Accept AIS-catcher HTTP JSON feed (POST decoded AIS messages)."""
-    from services.ais_stream import ingest_ais_catcher
-
-    try:
-        body = await request.json()
-    except Exception:
-        return JSONResponse(status_code=422, content={"ok": False, "detail": "invalid JSON body"})
-
-    msgs = body.get("msgs", [])
-    if not msgs:
-        return {"status": "ok", "ingested": 0}
-
-    count = ingest_ais_catcher(msgs)
-    return {"status": "ok", "ingested": count}
-
-
-from pydantic import BaseModel
 
 
 class ViewportUpdate(BaseModel):
@@ -3982,153 +3945,12 @@ def _queue_viirs_change_refresh() -> None:
     threading.Thread(target=fetch_viirs_change_nodes, daemon=True).start()
 
 
-@app.post("/api/viewport")
-@limiter.limit("60/minute")
-async def update_viewport(vp: ViewportUpdate, request: Request):  # noqa: ARG001
-    """Receive frontend map bounds. AIS stream stays global so open-ocean
-    vessels are never dropped â€” the frontend worker handles viewport culling."""
-    return {"status": "ok"}
-
 
 class LayerUpdate(BaseModel):
     layers: dict[str, bool]
 
 
-@app.post("/api/layers", dependencies=[Depends(require_local_operator)])
-@limiter.limit("30/minute")
-async def update_layers(update: LayerUpdate, request: Request):
-    """Receive frontend layer toggle state. Starts/stops streams accordingly."""
-    from services.fetchers._store import active_layers, bump_active_layers_version, is_any_active
-    from services.layer_enable_refresh import refresh_newly_enabled_layers, snapshot_active_layers
 
-    layers_before = snapshot_active_layers()
-    # Snapshot old stream states before applying changes
-    old_ships = is_any_active(
-        "ships_military", "ships_cargo", "ships_civilian", "ships_passenger", "ships_tracked_yachts"
-    )
-    old_mesh = is_any_active("sigint_meshtastic")
-    old_aprs = is_any_active("sigint_aprs")
-    old_viirs = is_any_active("viirs_nightlights")
-
-    # Update only known keys
-    changed = False
-    for key, value in update.layers.items():
-        if key in active_layers:
-            if active_layers[key] != value:
-                changed = True
-            active_layers[key] = value
-
-    if changed:
-        bump_active_layers_version()
-
-    new_ships = is_any_active(
-        "ships_military", "ships_cargo", "ships_civilian", "ships_passenger", "ships_tracked_yachts"
-    )
-    new_mesh = is_any_active("sigint_meshtastic")
-    new_aprs = is_any_active("sigint_aprs")
-    new_viirs = is_any_active("viirs_nightlights")
-
-    # Start/stop AIS stream on transition
-    if old_ships and not new_ships:
-        from services.ais_stream import stop_ais_stream
-
-        stop_ais_stream()
-        logger.info("AIS stream stopped (all ship layers disabled)")
-    elif not old_ships and new_ships:
-        from services.ais_stream import start_ais_stream
-
-        start_ais_stream()
-        logger.info("AIS stream started (ship layer enabled)")
-
-    # Start/stop SIGINT bridges on transition
-    from services.sigint_bridge import sigint_grid
-    from services.aprs_is_bridge import aprs_is_bridge
-
-    if old_mesh and not new_mesh:
-        try:
-            from services.meshtastic_mqtt_settings import mqtt_bridge_enabled
-            keep_chat_running = mqtt_bridge_enabled()
-        except Exception:
-            keep_chat_running = False
-        if keep_chat_running:
-            logger.info("Meshtastic map layer disabled; MQTT bridge kept running for MeshChat")
-        else:
-            sigint_grid.mesh.stop()
-            logger.info("Meshtastic MQTT bridge stopped (layer disabled)")
-    elif not old_mesh and new_mesh:
-        # Respect the global MESH_MQTT_ENABLED gate even when the UI layer is
-        # toggled on. The layer toggle should not bypass the opt-in flag that
-        # protects the public broker from passive connection load.
-        try:
-            mqtt_enabled = bool(getattr(get_settings(), "MESH_MQTT_ENABLED", False))
-        except Exception:
-            mqtt_enabled = False
-        if mqtt_enabled:
-            sigint_grid.mesh.start()
-            logger.info("Meshtastic MQTT bridge started (layer enabled)")
-        else:
-            logger.info(
-                "Meshtastic layer enabled; MQTT bridge remains disabled "
-                "(set MESH_MQTT_ENABLED=true to participate in the public broker)"
-            )
-
-    if old_aprs and not new_aprs:
-        aprs_is_bridge.reconcile(False)
-        logger.info("Bounded APRS-IS bridge stopped (layer disabled)")
-    elif not old_aprs and new_aprs:
-        aprs_is_bridge.reconcile(True)
-        logger.info("Bounded APRS-IS bridge reconciled (layer enabled)")
-
-    if not old_viirs and new_viirs:
-        _queue_viirs_change_refresh()
-        logger.info("VIIRS change refresh queued (layer enabled)")
-
-    if old_mesh != new_mesh or old_aprs != new_aprs:
-        from services.fetchers.sigint import fetch_sigint
-
-        threading.Thread(target=fetch_sigint, daemon=True, name="sigint-layer-refresh").start()
-
-    refresh_newly_enabled_layers(layers_before)
-
-    return {"status": "ok"}
-
-
-@app.get("/api/oracle/region-intel")
-@limiter.limit("30/minute")
-async def oracle_region_intel(
-    request: Request,
-    lat: float = Query(..., ge=-90, le=90),
-    lng: float = Query(..., ge=-180, le=180),
-):
-    """Get oracle intelligence summary for a geographic region."""
-    from services.oracle_service import get_region_oracle_intel
-
-    news_items = get_latest_data().get("news", [])
-    return get_region_oracle_intel(lat, lng, news_items)
-
-
-@app.get("/api/sigint/nearest-sdr")
-@limiter.limit("30/minute")
-async def nearest_sdr(
-    request: Request,
-    lat: float = Query(..., ge=-90, le=90),
-    lng: float = Query(..., ge=-180, le=180),
-):
-    """Find the nearest KiwiSDR receivers to a given coordinate."""
-    from services.sigint_bridge import find_nearest_kiwisdr
-
-    kiwisdr_data = get_latest_data().get("kiwisdr", [])
-    return find_nearest_kiwisdr(lat, lng, kiwisdr_data)
-
-
-# â”€â”€â”€ Per-Identity Throttle State â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-# In-memory: {node_id: {"last_send": timestamp, "daily_count": int, "daily_reset": timestamp}}
-# Bounded to 10000 entries with 24hr TTL to prevent unbounded memory growth
-_node_throttle: TTLCache = TTLCache(maxsize=10000, ttl=86400)
-_gate_post_cooldown: TTLCache = TTLCache(maxsize=20000, ttl=86400)
-
-# Byte limits per payload type
-_BYTE_LIMITS = {"text": 200, "pin": 300, "emergency": 200, "command": 200}
 
 
 def _check_throttle(
@@ -8857,78 +8679,9 @@ from services.radio_intercept import (
 )
 
 
-@app.get("/api/radio/top")
-@limiter.limit("30/minute")
-async def get_top_radios(request: Request):
-    return get_top_broadcastify_feeds()
 
 
-@app.get("/api/radio/openmhz/systems")
-@limiter.limit("30/minute")
-async def api_get_openmhz_systems(request: Request):
-    return get_openmhz_systems()
 
-
-@app.get("/api/radio/nearest")
-@limiter.limit("60/minute")
-async def api_get_nearest_radio(
-    request: Request,
-    lat: float = Query(..., ge=-90, le=90),
-    lng: float = Query(..., ge=-180, le=180),
-):
-    return find_nearest_openmhz_system(lat, lng)
-
-
-from services.radio_intercept import find_nearest_openmhz_systems_list
-
-
-@app.get("/api/radio/nearest-list")
-@limiter.limit("60/minute")
-async def api_get_nearest_radios_list(
-    request: Request,
-    lat: float = Query(..., ge=-90, le=90),
-    lng: float = Query(..., ge=-180, le=180),
-    limit: int = Query(5, ge=1, le=20),
-):
-    return find_nearest_openmhz_systems_list(lat, lng, limit=limit)
-
-
-from services.network_utils import fetch_with_curl
-
-
-@app.get("/api/route/{callsign}")
-@limiter.limit("60/minute")
-async def get_flight_route(request: Request, callsign: str, lat: float = 0.0, lng: float = 0.0):
-    r = fetch_with_curl(
-        "https://api.adsb.lol/api/0/routeset",
-        method="POST",
-        json_data={"planes": [{"callsign": callsign, "lat": lat, "lng": lng}]},
-        timeout=10,
-    )
-    if r and r.status_code == 200:
-        data = r.json()
-        route_list = []
-        if isinstance(data, dict):
-            route_list = data.get("value", [])
-        elif isinstance(data, list):
-            route_list = data
-
-        if route_list and len(route_list) > 0:
-            route = route_list[0]
-            airports = route.get("_airports", [])
-            if len(airports) >= 2:
-                orig = airports[0]
-                dest = airports[-1]
-                return {
-                    "orig_loc": [orig.get("lon", 0), orig.get("lat", 0)],
-                    "dest_loc": [dest.get("lon", 0), dest.get("lat", 0)],
-                    "origin_name": f"{orig.get('iata', '') or orig.get('icao', '')}: {orig.get('name', 'Unknown')}",
-                    "dest_name": f"{dest.get('iata', '') or dest.get('icao', '')}: {dest.get('name', 'Unknown')}",
-                }
-    return {}
-
-
-from services.region_dossier import get_region_dossier
 
 
 @app.get("/api/region-dossier")
