@@ -8684,78 +8684,8 @@ from services.radio_intercept import (
 
 
 
-@app.get("/api/region-dossier")
-@limiter.limit("30/minute")
-def api_region_dossier(
-    request: Request,
-    lat: float = Query(..., ge=-90, le=90),
-    lng: float = Query(..., ge=-180, le=180),
-):
-    """Sync def so FastAPI runs it in a threadpool â€” prevents blocking the event loop."""
-    return get_region_dossier(lat, lng)
 
 
-# ---------------------------------------------------------------------------
-# Geocoding â€” proxy to Nominatim with caching and proper headers
-# ---------------------------------------------------------------------------
-from services.geocode import search_geocode, reverse_geocode
-
-
-@app.get("/api/geocode/search")
-@limiter.limit("30/minute")
-async def api_geocode_search(
-    request: Request,
-    q: str = "",
-    limit: int = 5,
-    local_only: bool = False,
-):
-    if not q or len(q.strip()) < 2:
-        return {"results": [], "query": q, "count": 0}
-    results = await asyncio.to_thread(search_geocode, q, limit, local_only)
-    return {"results": results, "query": q, "count": len(results)}
-
-
-@app.get("/api/geocode/reverse")
-@limiter.limit("60/minute")
-async def api_geocode_reverse(
-    request: Request,
-    lat: float = Query(..., ge=-90, le=90),
-    lng: float = Query(..., ge=-180, le=180),
-    local_only: bool = False,
-):
-    return await asyncio.to_thread(reverse_geocode, lat, lng, local_only)
-
-
-from services.sentinel_search import search_sentinel2_scene
-
-
-@app.get("/api/sentinel2/search")
-@limiter.limit("30/minute")
-def api_sentinel2_search(
-    request: Request,
-    lat: float = Query(..., ge=-90, le=90),
-    lng: float = Query(..., ge=-180, le=180),
-):
-    """Search for latest Sentinel-2 imagery at a point. Sync for threadpool execution."""
-    return search_sentinel2_scene(lat, lng)
-
-
-# Server-side token cache for tile requests (avoids re-auth on every tile)
-_sh_token_cache: dict = {"token": None, "expiry": 0, "client_id": ""}
-
-
-# ---------------------------------------------------------------------------
-# API Settings â€” key registry & management
-# ---------------------------------------------------------------------------
-from services.api_settings import get_api_keys, get_basemap_config, get_env_path_info
-from services.shodan_connector import (
-    ShodanConnectorError,
-    count_shodan,
-    get_shodan_connector_status,
-    lookup_shodan_host,
-    search_shodan,
-)
-from pydantic import BaseModel
 
 
 class ShodanSearchRequest(BaseModel):
@@ -8774,16 +8704,6 @@ class ShodanHostRequest(BaseModel):
     history: bool = False
 
 
-@app.get("/api/settings/api-keys", dependencies=[Depends(require_admin)])
-@limiter.limit("30/minute")
-async def api_get_keys(request: Request):
-    return get_api_keys()
-
-
-@app.get("/api/settings/api-keys/meta")
-@limiter.limit("30/minute")
-async def api_get_keys_meta(request: Request):
-    return get_env_path_info()
 
 
 @app.get("/api/basemap-config")
@@ -8792,88 +8712,12 @@ async def api_basemap_config(request: Request):
     return get_basemap_config()
 
 
-@app.get("/api/tools/shodan/status", dependencies=[Depends(require_local_operator)])
-@limiter.limit("30/minute")
-async def api_shodan_status(request: Request):
-    return get_shodan_connector_status()
 
 
-@app.post("/api/tools/shodan/search", dependencies=[Depends(require_local_operator)])
-@limiter.limit("12/minute")
-async def api_shodan_search(request: Request, body: ShodanSearchRequest):
-    try:
-        return search_shodan(body.query, page=body.page, facets=body.facets)
-    except ShodanConnectorError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
-@app.post("/api/tools/shodan/count", dependencies=[Depends(require_local_operator)])
-@limiter.limit("12/minute")
-async def api_shodan_count(request: Request, body: ShodanCountRequest):
-    try:
-        return count_shodan(body.query, facets=body.facets)
-    except ShodanConnectorError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
-@app.post("/api/tools/shodan/host", dependencies=[Depends(require_local_operator)])
-@limiter.limit("12/minute")
-async def api_shodan_host(request: Request, body: ShodanHostRequest):
-    try:
-        return lookup_shodan_host(body.ip, history=body.history)
-    except ShodanConnectorError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-
-
-# ---------------------------------------------------------------------------
-# Finnhub â€” free market intelligence (quotes, congress trades, insider txns)
-# ---------------------------------------------------------------------------
-from services.unusual_whales_connector import (
-    FinnhubConnectorError,
-    get_uw_status,
-    fetch_congress_trades,
-    fetch_insider_transactions,
-    fetch_defense_quotes,
-)
-
-
-@app.get("/api/tools/uw/status", dependencies=[Depends(require_local_operator)])
-@limiter.limit("30/minute")
-async def api_uw_status(request: Request):
-    return get_uw_status()
-
-
-@app.post("/api/tools/uw/congress", dependencies=[Depends(require_local_operator)])
-@limiter.limit("12/minute")
-async def api_uw_congress(request: Request):
-    try:
-        return fetch_congress_trades()
-    except FinnhubConnectorError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-
-
-@app.post("/api/tools/uw/darkpool", dependencies=[Depends(require_local_operator)])
-@limiter.limit("12/minute")
-async def api_uw_darkpool(request: Request):
-    try:
-        return fetch_insider_transactions()
-    except FinnhubConnectorError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-
-
-@app.post("/api/tools/uw/flow", dependencies=[Depends(require_local_operator)])
-@limiter.limit("12/minute")
-async def api_uw_flow(request: Request):
-    try:
-        return fetch_defense_quotes()
-    except FinnhubConnectorError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-
-
-# ---------------------------------------------------------------------------
-# News Feed Configuration
-# ---------------------------------------------------------------------------
-from services.news_feed_config import get_feeds, save_feeds, reset_feeds
 
 
 @app.get(
@@ -8887,52 +8731,6 @@ async def api_get_news_feeds(request: Request):
     return get_feeds()
 
 
-@app.put("/api/settings/news-feeds", dependencies=[Depends(require_admin)])
-@limiter.limit("10/minute")
-async def api_save_news_feeds(request: Request):
-    body = await request.json()
-    ok = save_feeds(body)
-    if ok:
-        return {"status": "updated", "count": len(body)}
-    return Response(
-        content=json_mod.dumps(
-            {
-                "status": "error",
-                "message": "Validation failed (max 20 feeds, each needs name/url/weight 1-5)",
-            }
-        ),
-        status_code=400,
-        media_type="application/json",
-    )
-
-
-@app.post("/api/settings/news-feeds/reset", dependencies=[Depends(require_admin)])
-@limiter.limit("10/minute")
-async def api_reset_news_feeds(request: Request):
-    ok = reset_feeds()
-    if ok:
-        return {"status": "reset", "feeds": get_feeds()}
-    return {"status": "error", "message": "Failed to reset feeds"}
-
-
-# ---------------------------------------------------------------------------
-# Wormhole Settings â€” local agent toggle
-# ---------------------------------------------------------------------------
-from services.wormhole_settings import read_wormhole_settings, write_wormhole_settings
-from services.wormhole_status import read_wormhole_status
-from services.wormhole_supervisor import (
-    connect_wormhole,
-    disconnect_wormhole,
-    get_wormhole_state,
-    restart_wormhole,
-)
-from services.mesh import mesh_wormhole_identity as _mesh_wormhole_identity
-
-bootstrap_wormhole_identity = _mesh_wormhole_identity.bootstrap_wormhole_identity
-read_wormhole_identity = _mesh_wormhole_identity.read_wormhole_identity
-register_wormhole_dm_key = _mesh_wormhole_identity.register_wormhole_dm_key
-sign_wormhole_message = _mesh_wormhole_identity.sign_wormhole_message
-sign_wormhole_event = _mesh_wormhole_identity.sign_wormhole_event
 
 
 def _wormhole_identity_unavailable(*_args, **_kwargs) -> dict[str, Any]:
@@ -9083,54 +8881,6 @@ class NodeSettingsUpdate(BaseModel):
     enabled: bool
 
 
-@app.get("/api/settings/node")
-@limiter.limit("30/minute")
-async def api_get_node_settings(request: Request):
-    """Issue #243 (tg12): node mode and participant state are
-    operational posture. Anonymous callers receive an empty stub —
-    enough for the UI to know the endpoint exists but nothing
-    fingerprintable. Authenticated callers see the full state.
-
-    Authenticated == local-operator (loopback / Docker bridge) OR an
-    admin / scoped-view token. The Tauri shell and Docker frontend
-    container both qualify via their existing transport (PR #263 +
-    PR #278), so legitimate operator UX is unchanged.
-    """
-    from services.node_settings import read_node_settings
-
-    data = await asyncio.to_thread(read_node_settings)
-    authenticated = _scoped_view_authenticated(request, "node")
-    if not authenticated:
-        return {}
-    return {
-        **data,
-        "node_mode": _current_node_mode(),
-        "node_enabled": _participant_node_enabled(),
-    }
-
-
-@app.put("/api/settings/node", dependencies=[Depends(require_local_operator)])
-@limiter.limit("10/minute")
-async def api_set_node_settings(request: Request, body: NodeSettingsUpdate):
-    _refresh_node_peer_store()
-    if bool(body.enabled):
-        if _infonet_private_transport_required() and not _ensure_infonet_private_transport_ready("operator_enable"):
-            return JSONResponse(
-                {"ok": False, "detail": _infonet_private_transport_error()},
-                status_code=503,
-            )
-        try:
-            from services.transport_lane_isolation import disable_public_mesh_lane
-
-            disable_public_mesh_lane(reason="private_node_enabled")
-        except Exception as exc:
-            logger.warning("Failed to disable public Mesh while enabling private node: %s", exc)
-    result = _set_participant_node_enabled(bool(body.enabled))
-    if bool(body.enabled):
-        _start_infonet_node_runtime("operator_enable")
-        _kick_public_sync_background("operator_enable")
-        threading.Thread(target=_swarm_bootstrap_after_transport_ready, daemon=True).start()
-    return result
 
 
 @app.post("/api/mesh/infonet/swarm/join", dependencies=[Depends(require_local_operator)])
@@ -11741,32 +11491,6 @@ async def api_set_privacy_profile(request: Request, body: PrivacyProfileUpdate):
 from pathlib import Path
 from services.updater import perform_update, schedule_restart
 
-
-@app.post("/api/system/update", dependencies=[Depends(require_admin)])
-@limiter.limit("1/minute")
-async def system_update(request: Request):
-    """Download latest release, backup current files, extract update, and restart."""
-    # In Docker, __file__ is /app/main.py so .parent.parent resolves to /
-    # which causes PermissionError. Use cwd as fallback when parent.parent
-    # doesn't contain frontend/ or backend/ (i.e. we're already at project root).
-    candidate = Path(__file__).resolve().parent.parent
-    if (candidate / "frontend").is_dir() or (candidate / "backend").is_dir():
-        project_root = str(candidate)
-    else:
-        project_root = os.getcwd()
-    result = perform_update(project_root)
-    if result.get("status") == "error":
-        return Response(
-            content=json_mod.dumps(result),
-            status_code=500,
-            media_type="application/json",
-        )
-    # Docker: skip restart â€” user must pull new images manually
-    if result.get("status") == "docker":
-        return result
-    # Schedule restart AFTER response flushes (2s delay)
-    threading.Timer(2.0, schedule_restart, args=[project_root]).start()
-    return result
 
 
 def _dev_uvicorn_bind_host() -> str:
