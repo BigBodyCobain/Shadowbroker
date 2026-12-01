@@ -244,6 +244,22 @@ def make_push_peer_record(
 # lost to a swarm refresh that had loaded the file a moment earlier).
 _SAVE_LOCK = threading.Lock()
 
+# Parsed stores keyed by path. Several loops and every DM key lookup load the
+# store; with thousands of swarm records each parse costs a large share of a
+# second, and on a one-CPU node concurrent parses starved the request workers.
+# Records are frozen, so the parsed dict can be shared until the file changes
+# (atomic saves replace the file, which changes its inode and mtime).
+_PARSE_CACHE: dict[str, tuple[tuple[int, int, int], dict[str, "PeerRecord"]]] = {}
+_PARSE_CACHE_LOCK = threading.Lock()
+
+
+def _file_signature(path: Path) -> tuple[int, int, int] | None:
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return (int(stat.st_mtime_ns), int(stat.st_size), int(stat.st_ino))
+
 
 class PeerStore:
     def __init__(self, path: str | Path = DEFAULT_PEER_STORE_PATH):
@@ -257,8 +273,20 @@ class PeerStore:
         return self.records()
 
     def _read_records(self) -> dict[str, PeerRecord]:
-        if not self.path.exists():
+        signature = _file_signature(self.path)
+        if signature is None:
             return {}
+        cache_key = str(self.path)
+        with _PARSE_CACHE_LOCK:
+            cached = _PARSE_CACHE.get(cache_key)
+        if cached is not None and cached[0] == signature:
+            return dict(cached[1])
+        records = self._parse_records()
+        with _PARSE_CACHE_LOCK:
+            _PARSE_CACHE[cache_key] = (signature, records)
+        return dict(records)
+
+    def _parse_records(self) -> dict[str, PeerRecord]:
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
         except json.JSONDecodeError as exc:
