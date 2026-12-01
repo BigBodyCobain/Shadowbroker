@@ -15,7 +15,7 @@ import { isIP } from 'net';
 import fs from 'fs';
 import path from 'path';
 import { resolveAdminSessionToken, verifyPresentedAdminKey } from '@/lib/server/adminSessionStore';
-import { isAllowedBrowserRequest } from '@/lib/requestOrigin';
+import { isAllowedBrowserRequest, requestOwnOrigin } from '@/lib/requestOrigin';
 import { readRequestBody, RequestBodyTooLarge } from '@/lib/server/requestBody';
 
 // Headers that must not be forwarded to the backend.
@@ -132,7 +132,7 @@ const LOCAL_HOST_SUFFIXES = ['.localhost', '.local', '.lan', '.internal', '.home
 function hostIsOperatorReachable(req: NextRequest): boolean {
   let host = '';
   try {
-    host = new URL(req.nextUrl.origin || 'http://' + (req.headers.get('host') || '')).hostname.toLowerCase();
+    host = new URL(requestOwnOrigin(req)).hostname.toLowerCase();
   } catch {
     return false;
   }
