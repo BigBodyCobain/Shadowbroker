@@ -174,3 +174,57 @@ def test_max_privacy_gate_posts_are_not_served_over_tor(monkeypatch):
         assert [event["event_id"] for event in wire] == ["relayed"]
     finally:
         dispatcher._withheld_gate_event_ids.clear()
+
+
+def _anon_dm_release(monkeypatch, *, rns_ready, hub_link):
+    import copy
+
+    from services.mesh import mesh_private_dispatcher as dispatcher
+    from services.mesh.mesh_private_dispatcher import attempt_private_release
+
+    direct, deposits = [], []
+    monkeypatch.setattr(dispatcher, "_max_privacy_enabled", lambda: True)
+    monkeypatch.setattr(
+        "services.mesh.mesh_rns.rns_bridge.status", lambda: {"hub_link": hub_link, "private_dm_direct_ready": rns_ready}
+    )
+    monkeypatch.setattr(
+        "services.mesh.mesh_rns.rns_bridge.send_private_dm",
+        lambda **kwargs: direct.append(copy.deepcopy(kwargs)) or True,
+    )
+    monkeypatch.setattr(
+        "services.mesh.mesh_dm_relay.dm_relay.deposit",
+        lambda **kwargs: deposits.append(kwargs) or {"ok": True, "msg_id": kwargs["msg_id"]},
+    )
+    result = attempt_private_release(
+        lane="dm",
+        current_tier="private_strong",
+        payload={
+            "msg_id": "dm-max-anon",
+            "sender_id": "alice",
+            "recipient_id": "bob",
+            "delivery_class": "request",
+            "ciphertext": "ciphertext",
+            "timestamp": 1,
+        },
+        secure_dm_enabled=lambda: True,
+        rns_private_dm_ready=lambda: rns_ready,
+        anonymous_dm_hidden_transport_enforced=lambda: True,
+        anonymous_dm_hidden_transport_requested=lambda: True,
+        apply_dm_relay_jitter=lambda: None,
+    )
+    return result, direct, deposits
+
+
+def test_max_privacy_in_anonymous_mode_sends_dms_over_reticulum_inside_tor(monkeypatch):
+    result, direct, deposits = _anon_dm_release(monkeypatch, rns_ready=True, hub_link="tor")
+    assert result["ok"] is True
+    assert result["selected_transport"] == "reticulum"
+    assert len(direct) == 1 and deposits == []
+
+
+def test_max_privacy_in_anonymous_mode_waits_instead_of_using_the_relay(monkeypatch):
+    for ready, link in ((False, "tor"), (True, "direct")):
+        result, direct, deposits = _anon_dm_release(monkeypatch, rns_ready=ready, hub_link=link)
+        assert result["ok"] is False
+        assert result["dispatch_reason"] == "max_privacy_waiting_for_reticulum"
+        assert direct == [] and deposits == []

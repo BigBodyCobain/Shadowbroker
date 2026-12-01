@@ -105,6 +105,16 @@ def _reticulum_carries_private_lanes() -> bool:
     return not bool(state.get("arti_ready")) and str(state.get("rns_hub_link", "") or "") != "tor"
 
 
+def _rns_link_inside_tor() -> bool:
+    """Whether this node's Reticulum traffic runs through Tor (or it is the hub)."""
+    try:
+        from services.mesh.mesh_rns import rns_bridge
+
+        return str(rns_bridge.status().get("hub_link", "") or "") in {"tor", "hub"}
+    except Exception:
+        return False
+
+
 def _rns_private_dm_ready() -> bool:
     try:
         from services.mesh.mesh_rns import rns_bridge
@@ -331,7 +341,12 @@ def _dispatch_dm(
             network_state="queued_private_release",
         )
 
-    if secure_dm and direct_ready and not anonymous_hidden:
+    max_privacy = _max_privacy_enabled()
+    # Anonymous mode keeps DMs off direct Reticulum because that link can show
+    # the sender's IP. In maximum privacy Reticulum runs inside Tor, so it is
+    # the hidden route and the one DMs must take.
+    rns_hidden_route = bool(max_privacy and direct_ready and _rns_link_inside_tor())
+    if secure_dm and direct_ready and (not anonymous_hidden or rns_hidden_route):
         from services.mesh.mesh_rns import rns_bridge
 
         if dm_relay.is_blocked(recipient_id, sender_id):
@@ -381,7 +396,7 @@ def _dispatch_dm(
             rns_status=rns_status,
         )
         fallback_detail = "reticulum_direct_failed_relay_fallback"
-        if _max_privacy_enabled():
+        if max_privacy:
             # Maximum privacy never falls back to the relay; retry later.
             return _dispatch_result(
                 ok=False,
@@ -431,6 +446,20 @@ def _dispatch_dm(
                 relay_approval_required=True,
                 fallback_reason=str(fallback_reason.value),
             )
+
+    if max_privacy:
+        # Maximum privacy sends DMs only over Reticulum inside Tor; never the relay.
+        return _dispatch_result(
+            ok=False,
+            lane="dm",
+            selected_transport="reticulum",
+            selected_carrier="reticulum_direct",
+            dispatch_reason="max_privacy_waiting_for_reticulum",
+            hidden_transport_effective=False,
+            no_acceptable_path=False,
+            detail="Maximum privacy: waiting for Reticulum inside Tor; the message stays queued.",
+            msg_id=msg_id,
+        )
 
     if fallback_reason is not None:
         emitted_reason = fallback_reason
