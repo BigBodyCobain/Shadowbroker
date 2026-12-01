@@ -97,6 +97,7 @@ import {
   setSessionModePreference,
 } from '@/lib/privacyBrowserStorage';
 import { useTranslation, LOCALES, type Locale } from '@/i18n';
+import ReticulumPreferencesSection from '@/components/ReticulumPreferencesSection';
 
 interface ApiEntry {
   id: string;
@@ -1929,6 +1930,7 @@ const SettingsPanel = React.memo(function SettingsPanel({
                         </div>
                       </>
                     )}
+                    <ReticulumPreferencesSection />
                     <div className="flex items-center justify-between gap-2 border border-green-900/20 bg-black/20 px-2 py-2">
                       <div>
                         <div className="text-[13px] font-mono text-[var(--text-secondary)] tracking-widest">

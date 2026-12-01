@@ -857,7 +857,7 @@ def test_private_dm_accessors_prune_expired_mailboxes(monkeypatch):
 
     monkeypatch.setattr(
         "services.mesh.mesh_rns.get_settings",
-        lambda: Settings(MESH_DM_MAILBOX_TTL_S=ttl),
+        lambda: Settings(MESH_DM_MAILBOX_TTL_S=ttl, MESH_RNS_MAILBOX_TTL_S=ttl),
     )
     monkeypatch.setattr(mesh_rns.time, "time", lambda: now[0])
 

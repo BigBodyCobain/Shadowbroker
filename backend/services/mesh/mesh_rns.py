@@ -24,6 +24,19 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from services.config import get_settings
 from services.mesh.mesh_ibf import IBLT, build_iblt, minhash_sketch, minhash_similarity
+from services.mesh.mesh_rns_transport import (
+    HUB_DIRECT_INTERFACE,
+    HUB_TOR_INTERFACE,
+    AnnounceHandler,
+    LinkSender,
+    PeerDirectory,
+    TorTunnel,
+    build_reticulum_config,
+    default_config_dir,
+    jittered,
+    parse_host_port,
+    write_reticulum_config,
+)
 from services.wormhole_settings import read_wormhole_settings
 
 logger = logging.getLogger("services.mesh_rns")
@@ -159,6 +172,18 @@ class RNSBridge:
         self._dedupe_lock = threading.Lock()
         self._dm_lock = threading.Lock()
         self._dm_mailboxes: dict[str, list[dict[str, Any]]] = {}
+        # Discovery and link transport (see mesh_rns_transport).
+        self._peer_dir = PeerDirectory()
+        self._sender: LinkSender | None = None
+        self._tunnel: TorTunnel | None = None
+        self._direct_iface: Any = None
+        self._hub_mode = False
+        self._announce_handler: AnnounceHandler | None = None
+        self._last_announce = 0.0
+        # Mailboxes this node reads (blinded) and DMs it already handed over,
+        # so DMs pulled from peers are not delivered twice.
+        self._watched_mailboxes: dict[str, float] = {}
+        self._collected_ids: dict[str, float] = {}
 
     def enabled(self) -> bool:
         return self._enabled and self._ready
@@ -171,9 +196,13 @@ class RNSBridge:
         cooldown_remaining = 0
         if self._ibf_cooldown_until:
             cooldown_remaining = max(0, int(self._ibf_cooldown_until - time.time()))
+        network_ready = self.network_ready()
         return {
             "enabled": bool(self._enabled),
-            "ready": bool(self._ready),
+            "started": bool(self._ready),
+            "ready": network_ready,
+            "hub_link": self._hub_link_state(),
+            "discovered_peers": len(self._peer_dir),
             "local_hash": self._local_hash(),
             "configured_peers": len(self._parse_peers()),
             "active_peers": len(self._active_peers),
@@ -183,8 +212,308 @@ class RNSBridge:
             "session_rotate_s": self._session_rotate_interval(),
             "destination_age_s": dest_age,
             "session_identities": len(self._destinations_extra) + (1 if self._destination else 0),
-            "private_dm_direct_ready": bool(self.enabled() and (self._active_peers or self._parse_peers())),
+            "private_dm_direct_ready": bool(network_ready),
+            "direct_hub_active": self.direct_hub_active(),
+            "send_outcomes": self._sender.outcome_counts() if self._sender is not None else {},
+            "message_outcomes": dict(self.__dict__.get("_rx_counts", {})),
         }
+
+    # ------------------------------------------------------------ network
+    def _own_hashes(self) -> set[str]:
+        hashes = {self._local_hash()}
+        for entry in self._destinations_extra:
+            try:
+                hashes.add(entry["dest"].hash.hex())
+            except Exception:
+                pass
+        hashes.discard("")
+        return hashes
+
+    def _online_interfaces(self) -> list[Any]:
+        try:
+            import RNS  # type: ignore
+
+            return [iface for iface in list(RNS.Transport.interfaces) if getattr(iface, "online", False)]
+        except Exception:
+            return []
+
+    def _hub_link_state(self) -> str:
+        """"tor", "direct", "hub" (this node is the hub), or "down"."""
+        if not self._ready:
+            return "down"
+        names = {str(getattr(iface, "name", "") or "") for iface in self._online_interfaces()}
+        if self._hub_mode and any(name.startswith("Client on") for name in names):
+            return "hub"
+        if HUB_TOR_INTERFACE in names:
+            return "tor"
+        if HUB_DIRECT_INTERFACE in names:
+            return "direct"
+        return "down"
+
+    def network_ready(self) -> bool:
+        """True when Reticulum can carry traffic: started, linked, peers known."""
+        if not self.enabled():
+            return False
+        if not self._online_interfaces():
+            return False
+        return bool(self._parse_peers())
+
+    def _network_tag(self) -> bytes:
+        try:
+            from services.mesh.mesh_hashchain import NETWORK_ID
+
+            return f"shadowbroker:{NETWORK_ID}".encode("utf-8")
+        except Exception:
+            return b"shadowbroker"
+
+    def _prepare_config_dir(self) -> str | None:
+        """Write this node's Reticulum config and start the hub tunnel."""
+        settings = get_settings()
+        configured_dir = str(getattr(settings, "MESH_RNS_CONFIG_DIR", "") or "").strip()
+        config_dir = default_config_dir() if not configured_dir else __import__("pathlib").Path(configured_dir)
+        listen_port = int(getattr(settings, "MESH_RNS_HUB_LISTEN_PORT", 0) or 0)
+        self._hub_mode = listen_port > 0
+        tunnel_port = None
+        if not self._hub_mode:
+            from services.mesh.mesh_fleet_defaults import effective_rns_hub_onion
+
+            hub = parse_host_port(effective_rns_hub_onion())
+            if hub:
+                tunnel = TorTunnel(
+                    hub[0],
+                    hub[1],
+                    socks_port=int(getattr(settings, "MESH_ARTI_SOCKS_PORT", 9050) or 9050),
+                )
+                tunnel_port = tunnel.start()
+                self._tunnel = tunnel
+        text = build_reticulum_config(
+            hub_tunnel_port=tunnel_port,
+            hub_listen_port=listen_port or None,
+            lan=bool(getattr(settings, "MESH_RNS_LAN_ENABLED", False)),
+        )
+        write_reticulum_config(config_dir, text)
+        return str(config_dir)
+
+    def _on_peer_announced(self, peer_hash: str) -> None:
+        if peer_hash in self._own_hashes():
+            return
+        is_new = self._peer_dir.note(peer_hash)
+        if is_new and len(self._peer_dir) < 8 and self._sender is not None:
+            # Few peers known yet: ask this one who else it knows.
+            threading.Thread(target=self._exchange_peers, args=(peer_hash,), daemon=True).start()
+
+    def _exchange_peers(self, peer_hash: str) -> None:
+        if self._sender is None:
+            return
+        try:
+            response = self._sender.request(peer_hash, "/peers", b"{}", timeout_s=30.0)
+            peers = json.loads(bytes(response).decode("utf-8")).get("peers", []) if response else []
+        except Exception:
+            return
+        try:
+            import RNS  # type: ignore
+        except Exception:
+            return
+        own = self._own_hashes()
+        for candidate in [str(p or "").lower() for p in peers][:64]:
+            if candidate in own or len(candidate) != 32:
+                continue
+            try:
+                # The path response carries the peer's announce; the announce
+                # handler adds it only if it is a Shadowbroker destination.
+                RNS.Transport.request_path(bytes.fromhex(candidate))
+            except Exception:
+                continue
+
+    def _peers_request(self, path, data, request_id, link_id, remote_identity, requested_at) -> bytes:
+        peers = self._peer_dir.peers(exclude=self._own_hashes())[:64]
+        return json.dumps({"peers": peers}).encode("utf-8")
+
+    def _mailbox_request(self, path, data, request_id, link_id, remote_identity, requested_at) -> bytes:
+        try:
+            keys = json.loads(bytes(data or b"{}").decode("utf-8")).get("keys", [])
+        except Exception:
+            keys = []
+        items: dict[str, list[dict[str, Any]]] = {}
+        total = 0
+        with self._dm_lock:
+            self._prune_stale_mailboxes()
+            for key in [str(k or "") for k in keys][:32]:
+                mailbox = self._dm_mailboxes.get(key) or []
+                if not mailbox:
+                    continue
+                take = mailbox[: max(0, 100 - total)]
+                if not take:
+                    break
+                items[key] = [dict(item) for item in take]
+                total += len(take)
+        return json.dumps({"items": items}).encode("utf-8")
+
+    def _pull_mailboxes(self) -> int:
+        """Ask a few peers for DMs addressed to mailboxes this node reads."""
+        if self._sender is None or not self.network_ready():
+            return 0
+        now = time.time()
+        with self._dm_lock:
+            for key, seen_at in list(self._watched().items()):
+                if now - seen_at > 86400:
+                    self._watched().pop(key, None)
+            keys = list(self._watched())[:32]
+        if not keys:
+            return 0
+        import random
+
+        peers = self._peer_dir.peers(exclude=self._own_hashes())[:16]
+        random.shuffle(peers)
+        stored = 0
+        for peer in peers[:3]:
+            try:
+                response = self._sender.request(
+                    peer, "/mailbox", json.dumps({"keys": keys}).encode("utf-8"), timeout_s=45.0
+                )
+                if not response:
+                    continue
+                items = json.loads(bytes(response).decode("utf-8")).get("items", {})
+            except Exception:
+                continue
+            if not isinstance(items, dict):
+                continue
+            for key, envelopes in items.items():
+                if key not in keys or not isinstance(envelopes, list):
+                    continue
+                for envelope in envelopes[:100]:
+                    if isinstance(envelope, dict) and self._store_private_dm(str(key), envelope):
+                        stored += 1
+        return stored
+
+    def _announce(self) -> None:
+        destination = self._destination
+        if destination is None:
+            return
+        try:
+            destination.announce(app_data=self._network_tag())
+            self._last_announce = time.time()
+        except Exception as exc:
+            logger.debug("RNS announce failed: %s", type(exc).__name__)
+
+    def _network_loop(self) -> None:
+        """Announce this node, find peers, and fetch DMs missed while away."""
+        settings = get_settings()
+        announce_every = float(getattr(settings, "MESH_RNS_ANNOUNCE_INTERVAL_S", 900) or 900)
+        pull_every = float(getattr(settings, "MESH_RNS_MAILBOX_PULL_S", 300) or 300)
+        next_announce = time.time() + 5.0
+        next_pull = time.time() + 60.0
+        was_online = False
+        last_tunnel_connect = 0.0
+        while True:
+            try:
+                online = bool(self._online_interfaces())
+                now = time.time()
+                # The hub link runs through a local Tor tunnel, so Reticulum
+                # can reconnect (after a hub restart, say) without ever looking
+                # offline here. A new upstream connection means the hub may have
+                # forgotten us: announce again shortly, or nothing reaches this
+                # node until the next timed announce.
+                tunnel_connect = float(getattr(self._tunnel, "last_connect_ok", 0.0) or 0.0)
+                if tunnel_connect > last_tunnel_connect:
+                    last_tunnel_connect = tunnel_connect
+                    soon = max(now + 5.0, float(getattr(self, "_last_announce", 0.0) or 0.0) + 30.0)
+                    next_announce = min(next_announce, soon)
+                if online and (not was_online or now >= next_announce):
+                    # Announce as soon as a link comes up, then on a jittered
+                    # timer so peers that joined later still find us.
+                    self._announce()
+                    next_announce = now + jittered(announce_every)
+                was_online = online
+                if now >= next_pull:
+                    next_pull = now + jittered(pull_every)
+                    self._pull_mailboxes()
+            except Exception as exc:
+                logger.debug("RNS network loop error: %s", type(exc).__name__)
+            time.sleep(5)
+
+    def set_direct_hub(self, active: bool) -> bool:
+        """Open or close the direct (non-Tor) link to the hub.
+
+        Only for when Tor is down and the user agreed to weaker privacy: the
+        hub then sees this node's IP address. Returns whether it is open.
+        """
+        if not self.enabled() or self._hub_mode or self._reticulum is None:
+            return False
+        if not active:
+            iface = self._direct_iface
+            self._direct_iface = None
+            if iface is not None:
+                try:
+                    import RNS  # type: ignore
+
+                    iface.detach()
+                    if iface in RNS.Transport.interfaces:
+                        RNS.Transport.interfaces.remove(iface)
+                except Exception as exc:
+                    logger.debug("RNS direct hub close failed: %s", type(exc).__name__)
+            return False
+        if self._direct_iface is not None:
+            return True
+        from services.mesh.mesh_fleet_defaults import effective_rns_hub_direct
+
+        hub = parse_host_port(effective_rns_hub_direct())
+        if not hub:
+            return False
+        try:
+            import RNS  # type: ignore
+            from RNS.Interfaces.TCPInterface import TCPClientInterface  # type: ignore
+
+            iface = TCPClientInterface(
+                RNS.Transport,
+                {"name": HUB_DIRECT_INTERFACE, "target_host": hub[0], "target_port": hub[1]},
+            )
+            self._reticulum._add_interface(iface)
+            self._direct_iface = iface
+            logger.info("RNS direct hub link opened (user chose weaker privacy while Tor is down)")
+            return True
+        except Exception as exc:
+            logger.warning("RNS direct hub link failed: %s", type(exc).__name__)
+            return False
+
+    def direct_hub_active(self) -> bool:
+        return self._direct_iface is not None
+
+    def _note_send_result(self, peer_hash: str, ok: bool) -> None:
+        with self._peer_lock:
+            stats = self._peer_stats.get(peer_hash) or {"fail": 0, "success": 0, "last_fail": 0}
+            if ok:
+                stats["success"] = float(stats.get("success", 0)) + 1
+            else:
+                stats["fail"] = float(stats.get("fail", 0)) + 1
+                stats["last_fail"] = time.time()
+            self._peer_stats[peer_hash] = stats
+
+    def _on_link_established(self, link: Any) -> None:
+        """Inbound link from a peer; the peer stays anonymous."""
+        try:
+            import RNS  # type: ignore
+
+            max_size = max(int(get_settings().MESH_RNS_MAX_PAYLOAD or 8192), 8192) * 4
+            link.set_packet_callback(lambda message, packet: self._on_packet(message, packet))
+            link.set_resource_strategy(RNS.Link.ACCEPT_APP)
+            link.set_resource_callback(lambda adv: int(adv.get_data_size()) <= max_size)
+            link.set_resource_concluded_callback(self._on_resource)
+        except Exception as exc:
+            logger.debug("RNS link setup failed: %s", type(exc).__name__)
+
+    def _on_resource(self, resource: Any) -> None:
+        try:
+            import RNS  # type: ignore
+
+            if getattr(resource, "status", None) != RNS.Resource.COMPLETE:
+                return
+            data = resource.data.read() if hasattr(resource.data, "read") else bytes(resource.data)
+        except Exception:
+            return
+        # Hand off: processing may send onward, which must not run on
+        # Reticulum's own thread.
+        threading.Thread(target=self._on_packet, args=(data, None), daemon=True).start()
 
     def start(self) -> None:
         settings = get_settings()
@@ -200,7 +529,17 @@ class RNSBridge:
             if self._ready:
                 return
             try:
-                self._reticulum = RNS.Reticulum()
+                import signal as _signal
+
+                config_dir = self._prepare_config_dir()
+                # Reticulum installs SIGINT/SIGTERM handlers that hard-exit the
+                # process; the backend has its own shutdown, so keep those.
+                original_signal = _signal.signal
+                _signal.signal = lambda *args, **kwargs: None
+                try:
+                    self._reticulum = RNS.Reticulum(configdir=config_dir)
+                finally:
+                    _signal.signal = original_signal
                 identity = None
                 if settings.MESH_RNS_IDENTITY_PATH:
                     try:
@@ -222,9 +561,22 @@ class RNSBridge:
                 self._last_identity_rotate = now
                 self._destinations_extra = []
 
+                self._sender = LinkSender(
+                    settings.MESH_RNS_APP_NAME,
+                    settings.MESH_RNS_ASPECT,
+                    on_result=self._note_send_result,
+                )
+                self._announce_handler = AnnounceHandler(
+                    f"{settings.MESH_RNS_APP_NAME}.{settings.MESH_RNS_ASPECT}",
+                    self._network_tag(),
+                    self._on_peer_announced,
+                )
+                RNS.Transport.register_announce_handler(self._announce_handler)
+
                 self._enabled = True
                 self._ready = True
                 logger.info("RNS bridge started")
+                threading.Thread(target=self._network_loop, name="rns-network", daemon=True).start()
 
                 if settings.MESH_RNS_IBF_INTERVAL_S > 0:
                     self._ibf_thread = threading.Thread(target=self._ibf_sync_loop, daemon=True)
@@ -273,6 +625,14 @@ class RNSBridge:
             callback(self._on_packet)
         else:
             logger.warning("RNS destination has no packet callback; inbound disabled")
+        link_callback = getattr(destination, "set_link_established_callback", None)
+        if callable(link_callback):
+            link_callback(self._on_link_established)
+        register = getattr(destination, "register_request_handler", None)
+        if callable(register):
+            allow_all = getattr(RNS.Destination, "ALLOW_ALL", None)
+            register("/peers", response_generator=self._peers_request, allow=allow_all)
+            register("/mailbox", response_generator=self._mailbox_request, allow=allow_all)
         return destination
 
     def _prune_rotated_destinations(self, interval: int | None = None) -> None:
@@ -321,6 +681,7 @@ class RNSBridge:
         self._last_identity_rotate = now
         self._prune_rotated_destinations(interval)
         logger.info("RNS session identity rotated")
+        self._announce()
 
     def _privacy_profile(self) -> str:
         now = time.time()
@@ -600,9 +961,14 @@ class RNSBridge:
 
     def _parse_peers(self) -> list[str]:
         settings = get_settings()
-        raw = settings.MESH_RNS_PEERS or ""
+        raw = getattr(settings, "MESH_RNS_PEERS", "") or ""
         peers = [p.strip().lower() for p in raw.split(",") if p.strip()]
-        return peers[: settings.MESH_RNS_MAX_PEERS]
+        own = self._own_hashes()
+        for peer in self._peer_dir.peers(exclude=own):
+            if peer not in peers:
+                peers.append(peer)
+        max_peers = int(getattr(settings, "MESH_RNS_MAX_PEERS", 32) or 32)
+        return [peer for peer in peers if peer not in own][:max_peers]
 
     def _peer_bucket(self, peer_hash: str) -> str:
         prefix_len = max(1, int(get_settings().MESH_RNS_PEER_BUCKET_PREFIX))
@@ -677,46 +1043,19 @@ class RNSBridge:
         return base
 
     def _send_to_peer(self, peer_hash: str, payload: bytes) -> bool:
-        settings = get_settings()
-        if not self._reticulum or not self._enabled:
+        """Queue a payload for a peer over a Reticulum link.
+
+        The link and transfer run on a sender thread (Reticulum calls our
+        receive handlers on its own threads, which a link needs to come up),
+        and the outcome lands in the peer stats there.
+        """
+        if not self._reticulum or not self._enabled or self._sender is None:
             return False
         try:
-            import RNS  # type: ignore
-
-            dest = RNS.Destination(
-                None,
-                RNS.Destination.OUT,
-                RNS.Destination.SINGLE,
-                settings.MESH_RNS_APP_NAME,
-                settings.MESH_RNS_ASPECT,
-            )
-            # Best-effort: assign destination hash directly if supported
-            try:
-                dest.hash = bytes.fromhex(peer_hash)
-            except Exception:
-                pass
-            packet = RNS.Packet(dest, payload)
-            packet.send()
-            with self._peer_lock:
-                stats = self._peer_stats.get(peer_hash) or {
-                    "fail": 0,
-                    "success": 0,
-                    "last_fail": 0,
-                }
-                stats["success"] = float(stats.get("success", 0)) + 1
-                self._peer_stats[peer_hash] = stats
-            return True
+            return bool(self._sender.send(peer_hash, payload))
         except Exception as exc:
             logger.debug(f"RNS send failed: {exc}")
-            with self._peer_lock:
-                stats = self._peer_stats.get(peer_hash) or {
-                    "fail": 0,
-                    "success": 0,
-                    "last_fail": 0,
-                }
-                stats["fail"] = float(stats.get("fail", 0)) + 1
-                stats["last_fail"] = time.time()
-                self._peer_stats[peer_hash] = stats
+            self._note_send_result(str(peer_hash or ""), False)
             return False
 
     def _local_hash(self) -> str:
@@ -1097,14 +1436,34 @@ class RNSBridge:
             self._on_packet(assembled)
 
     def _send_diffuse(self, payload: bytes, exclude: str | None = None) -> int:
+        """Send to a few random peers; each passes new messages on (gossip),
+        so a message reaches the whole network without anyone sending it to
+        everyone."""
+        import random
+
         sent = 0
-        peers = self._active_peers or self._select_peers(self._parse_peers())
-        for peer in peers:
-            if exclude and peer == exclude:
-                continue
+        peers = [p for p in (self._active_peers or self._select_peers(self._parse_peers())) if p != exclude]
+        random.shuffle(peers)
+        fanout = max(1, int(getattr(get_settings(), "MESH_RNS_GOSSIP_FANOUT", 3) or 3))
+        for peer in peers[:fanout]:
             if self._send_to_peer(peer, payload):
                 sent += 1
         return sent
+
+    def _gossip_onward(self, msg_type: str, body: dict, meta: dict) -> None:
+        """Pass on a diffuse-phase message this node had not seen before."""
+        default_ttl = int(getattr(get_settings(), "MESH_RNS_GOSSIP_TTL", 6) or 6)
+        try:
+            ttl = int(meta.get("ttl", default_ttl))
+        except (TypeError, ValueError):
+            ttl = default_ttl
+        ttl = min(ttl, default_ttl)
+        if ttl <= 0:
+            return
+        onward_meta = {key: value for key, value in meta.items() if key in ("message_id", "reply_to")}
+        onward_meta["dandelion"] = {"phase": "diffuse"}
+        onward_meta["ttl"] = ttl - 1
+        self._send_diffuse(RNSMessage(msg_type=msg_type, body=body, meta=onward_meta).encode())
 
     def _cover_auth_enabled(self) -> bool:
         return bool(getattr(get_settings(), "MESH_RNS_COVER_AUTH_MARKER_ENABLE", False))
@@ -1267,12 +1626,34 @@ class RNSBridge:
             return True
         return self._send_diffuse(payload) > 0
 
+    def _collected(self) -> dict[str, float]:
+        """DM ids already handed to this node's user (not delivered twice)."""
+        ids = self.__dict__.get("_collected_ids")
+        if ids is None:
+            ids = self.__dict__["_collected_ids"] = {}
+        return ids
+
+    def _note_rx(self, outcome: str) -> None:
+        """Count what happened to gate posts and DMs sent or received (no identifiers)."""
+        counts = self.__dict__.setdefault("_rx_counts", {})
+        counts[outcome] = int(counts.get(outcome, 0)) + 1
+
+    def _watched(self) -> dict[str, float]:
+        """Blinded mailboxes this node reads, for fetching missed DMs."""
+        keys = self.__dict__.get("_watched_mailboxes")
+        if keys is None:
+            keys = self.__dict__["_watched_mailboxes"] = {}
+        return keys
+
     def _prune_stale_mailboxes(self) -> None:
         """Remove mailbox entries older than MESH_DM_MAILBOX_TTL_S.
 
         Must be called while holding ``_dm_lock``.
         """
-        ttl = float(get_settings().MESH_DM_MAILBOX_TTL_S or 900)
+        settings = get_settings()
+        ttl = float(
+            getattr(settings, "MESH_RNS_MAILBOX_TTL_S", 0) or settings.MESH_DM_MAILBOX_TTL_S or 900
+        )
         cutoff = time.time() - ttl
         empty_keys: list[str] = []
         for key, items in self._dm_mailboxes.items():
@@ -1282,15 +1663,26 @@ class RNSBridge:
         for key in empty_keys:
             del self._dm_mailboxes[key]
 
-    def _store_private_dm(self, mailbox_key: str, envelope: dict[str, Any]) -> None:
+    def _store_private_dm(self, mailbox_key: str, envelope: dict[str, Any]) -> bool:
         msg_id = str(envelope.get("msg_id", "") or "")
         if not mailbox_key or not msg_id:
-            return
+            return False
         with self._dm_lock:
             self._prune_stale_mailboxes()
+            if msg_id in self._collected():
+                return False
             mailbox = self._dm_mailboxes.setdefault(mailbox_key, [])
             if any(str(item.get("msg_id", "") or "") == msg_id for item in mailbox):
-                return
+                return False
+            max_items = int(getattr(get_settings(), "MESH_RNS_MAILBOX_MAX_ITEMS", 5000) or 5000)
+            if sum(len(items) for items in self._dm_mailboxes.values()) >= max_items:
+                oldest_key = min(
+                    (key for key, items in self._dm_mailboxes.items() if items),
+                    key=lambda key: float(self._dm_mailboxes[key][0].get("timestamp", 0) or 0),
+                    default=None,
+                )
+                if oldest_key is not None:
+                    self._dm_mailboxes[oldest_key].pop(0)
             mailbox.append(
                 {
                     "sender_id": str(envelope.get("sender_id", "") or ""),
@@ -1302,6 +1694,7 @@ class RNSBridge:
                     "transport": "reticulum",
                 }
             )
+            return True
 
     def collect_private_dm(self, mailbox_keys: list[str], *, limit: int = 0) -> tuple[list[dict[str, Any]], bool]:
         out: list[dict[str, Any]] = []
@@ -1309,10 +1702,15 @@ class RNSBridge:
         popped: dict[str, list[dict[str, Any]]] = {}
         with self._dm_lock:
             self._prune_stale_mailboxes()
+            now = time.time()
+            for msg_id, handed_at in list(self._collected().items()):
+                if now - handed_at > 2 * 86400:
+                    self._collected().pop(msg_id, None)
             for key in mailbox_keys:
                 blinded_key = _blind_mailbox_key(key)
                 if not blinded_key:
                     continue
+                self._watched()[blinded_key] = now
                 mailbox = self._dm_mailboxes.pop(blinded_key, [])
                 popped[blinded_key] = mailbox
                 for item in mailbox:
@@ -1332,6 +1730,10 @@ class RNSBridge:
                     if remaining:
                         self._dm_mailboxes.setdefault(blinded_key, []).extend(remaining)
                 sorted_out = kept
+            for item in sorted_out:
+                msg_id = str(item.get("msg_id", "") or "")
+                if msg_id:
+                    self._collected()[msg_id] = now
         return sorted_out, has_more
 
     def count_private_dm(self, mailbox_keys: list[str]) -> int:
@@ -1442,6 +1844,12 @@ class RNSBridge:
     def publish_event(self, event: dict) -> None:
         if not self.enabled():
             return
+        # Gate posts leave only through publish_gate_event(), once the release
+        # worker allows it, and with the gate hidden behind a gate_ref. Sending
+        # the raw ledger entry here would skip the release rules, show the gate
+        # name to peers, and mark the id seen so the real send was dropped.
+        if str(event.get("event_type", "") or "").strip().lower() == "gate_message":
+            return
         self._maybe_rotate_session()
         settings = get_settings()
         message_id = event.get("event_id", "")
@@ -1496,6 +1904,7 @@ class RNSBridge:
         self._maybe_rotate_session()
         local_event_id = str(event.get("event_id", "") or "")
         if local_event_id and self._seen(local_event_id):
+            self._note_rx("gate_publish_already_seen")
             return
 
         payload_info = event.get("payload") if isinstance(event, dict) else {}
@@ -1503,32 +1912,22 @@ class RNSBridge:
             payload_info = {}
         from services.mesh.mesh_hashchain import build_gate_wire_ref
 
+        # Send the stored payload as it is (like the Tor path), minus the gate
+        # name, which gate_ref stands in for. The receiver re-adds the gate and
+        # recomputes the ledger event id over exactly these fields; rebuilding
+        # the payload from a field list dropped empty and signed-context fields
+        # and every post was rejected as an event_id mismatch.
         safe_event = {
             "event_type": "gate_message",
             "timestamp": event.get("timestamp", 0),
             "payload": {
-                "ciphertext": str(payload_info.get("ciphertext", "") or ""),
-                "format": str(payload_info.get("format", "") or ""),
+                key: value
+                for key, value in payload_info.items()
+                if not str(key).startswith("_") and key not in {"gate", "gate_ref"}
             },
         }
-        nonce = str(payload_info.get("nonce", "") or "")
-        sender_ref = str(payload_info.get("sender_ref", "") or "")
-        epoch = int(payload_info.get("epoch", 0) or 0)
-        if nonce:
-            safe_event["payload"]["nonce"] = nonce
-        if sender_ref:
-            safe_event["payload"]["sender_ref"] = sender_ref
-        if epoch > 0:
-            safe_event["payload"]["epoch"] = epoch
-        for payload_field in (
-            "envelope_hash",
-            "gate_envelope",
-            "reply_to",
-            "transport_lock",
-        ):
-            value = str(payload_info.get(payload_field, "") or "").strip()
-            if value:
-                safe_event["payload"][payload_field] = value
+        if not str(safe_event["payload"].get("ciphertext", "") or ""):
+            return
         for field_name in (
             "event_id",
             "node_id",
@@ -1541,6 +1940,19 @@ class RNSBridge:
             value = event.get(field_name, "")
             if value not in ("", None):
                 safe_event[field_name] = value
+        # Ledger link: receivers need it to check a ledger event id.
+        prev_hash = str(event.get("prev_hash", "") or "")
+        if not prev_hash and local_event_id:
+            try:
+                from services.mesh.mesh_hashchain import infonet
+
+                index = infonet.event_index.get(local_event_id)
+                if index is not None:
+                    prev_hash = str(infonet.events[index].get("prev_hash", "") or "")
+            except Exception:
+                prev_hash = ""
+        if prev_hash:
+            safe_event["prev_hash"] = prev_hash
         origin_peer_hash = self._local_hash()
         gate_ref = build_gate_wire_ref(
             str(payload_info.get("gate", "") or gate_id),
@@ -1548,6 +1960,7 @@ class RNSBridge:
             peer_url=_rns_peer_ref_url(origin_peer_hash),
         )
         if not gate_ref:
+            self._note_rx("gate_publish_no_ref")
             logger.warning(
                 "RNS private gate forwarding requires MESH_PEER_PUSH_SECRET and a local RNS identity; event not sent"
             )
@@ -1575,6 +1988,7 @@ class RNSBridge:
             return
         stem_peer = self._pick_stem_peer()
         if stem_peer:
+            self._note_rx("gate_published")
             self._send_to_peer(stem_peer, payload)
 
             def _diffuse_gate() -> None:
@@ -1588,7 +2002,8 @@ class RNSBridge:
             delay_s = max(0, get_settings().MESH_RNS_DANDELION_DELAY_MS / 1000.0)
             threading.Timer(delay_s, _diffuse_gate).start()
             return
-        self._send_diffuse(payload)
+        sent = self._send_diffuse(payload)
+        self._note_rx("gate_published" if sent else "gate_publish_no_peers")
 
     def publish_gate_event(self, gate_id: str, event: dict) -> None:
         if not self.enabled():
@@ -1664,7 +2079,7 @@ class RNSBridge:
                 diffuse = RNSMessage(
                     msg_type="private_dm",
                     body={"mailbox_key": blinded_key, "envelope": envelope_with_auth},
-                    meta={"message_id": f"private_dm:{message_id}", "dandelion": {"phase": "diffuse"}},
+                    meta={"message_id": f"private_dm:{message_id}", "dandelion": {"phase": "diffuse"}, "ttl": 1},
                 ).encode()
                 self._send_diffuse(diffuse, exclude=peer)
 
@@ -1837,12 +2252,16 @@ class RNSBridge:
             if not ciphertext:
                 return
             if self._cover_auth_enabled() and not self._private_dm_bucket_ok(envelope):
+                self._note_rx("dm_wrong_size")
                 return
             valid_transport_auth, is_cover = self._verify_transport_auth_block(envelope, packet=packet)
             if not valid_transport_auth:
+                self._note_rx("dm_bad_transport_auth")
                 return
             if is_cover:
+                self._note_rx("dm_cover")
                 return
+            self._note_rx("dm_received")
 
             dandelion = meta.get("dandelion", {}) or {}
             phase = dandelion.get("phase", "diffuse")
@@ -1869,6 +2288,8 @@ class RNSBridge:
                     meta={"message_id": message_id, "dandelion": {"phase": "diffuse"}},
                 ).encode()
                 self._send_diffuse(diffuse)
+            else:
+                self._gossip_onward("private_dm", {"mailbox_key": mailbox_key, "envelope": envelope}, meta)
 
             self._store_private_dm(mailbox_key, envelope)
             return
@@ -1903,6 +2324,8 @@ class RNSBridge:
                     meta={"message_id": message_id, "dandelion": {"phase": "diffuse"}},
                 ).encode()
                 self._send_diffuse(diffuse)
+            else:
+                self._gossip_onward("infonet_event", {"event": event}, meta)
 
             # Ingest locally
             try:
@@ -1938,6 +2361,7 @@ class RNSBridge:
                 # Non-members can still forward opaque gate events even if they
                 # cannot resolve the local gate identifier.
                 gate_id = ""
+            self._note_rx("gate_received" if gate_id else "gate_not_member")
 
             dandelion = meta.get("dandelion", {}) or {}
             phase = dandelion.get("phase", "diffuse")
@@ -1969,6 +2393,8 @@ class RNSBridge:
                     },
                 ).encode()
                 self._send_diffuse(diffuse)
+            else:
+                self._gossip_onward("gate_event", {"event": event}, meta)
 
             if gate_id:
                 try:
@@ -1978,9 +2404,16 @@ class RNSBridge:
                     payload_for_store = payload.copy()
                     payload_for_store["gate"] = gate_id
                     event_for_store["payload"] = payload_for_store
-                    gate_store.ingest_peer_events(gate_id, [event_for_store])
+                    result = gate_store.ingest_peer_events(gate_id, [event_for_store]) or {}
+                    if int(result.get("accepted", 0) or 0):
+                        self._note_rx("gate_stored")
+                    elif int(result.get("duplicates", 0) or 0):
+                        self._note_rx("gate_duplicate")
+                    else:
+                        self._note_rx("gate_rejected")
                 except Exception as exc:
-                    logger.debug("gate_store ingest_peer_events failed: %s", type(exc).__name__)
+                    self._note_rx("gate_store_error")
+                    logger.info("RNS gate event not stored: %s", type(exc).__name__)
 
 
 rns_bridge = RNSBridge()

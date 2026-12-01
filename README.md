@@ -280,6 +280,10 @@ The first decentralized intelligence communication and governance layer built di
 **Communication layer (since v0.9.6):**
 
 * **InfoNet Experimental Testnet** — A global, obfuscated message relay using Tor and Reticulum. Anyone running ShadowBroker can transmit and receive on the InfoNet. Messages pass through a Wormhole relay layer with gate personas, Ed25519 canonical payload signing, and transport obfuscation.
+* **How private each way of sending is** (most to least private; message content is end-to-end encrypted in all of them):
+  1. **Maximum privacy** (opt-in, in Settings) — DMs and gate posts go only over Reticulum inside Tor. Tor hides your IP address; Reticulum's multi-hop spreading makes it harder to match senders to recipients. It is slow, and messages wait whenever Tor or Reticulum is down.
+  2. **Normal** (default) — Tor carries everything and hides your IP address. Reticulum joins in, also inside Tor, when it is up.
+  3. **Reticulum without Tor** (only if you choose it while Tor is down) — the Shadowbroker hub can see your IP address, and anyone watching your connection can see you use Shadowbroker. The recipient still cannot see your IP address. Shadowbroker asks first, and you can tell it not to ask again.
 * **Mesh Chat Panel** — Three-tab interface: **INFONET** (gate chat with obfuscated transport), **MESH** (Meshtastic radio integration), **DEAD DROP** (peer-to-peer message exchange with token-based epoch mailboxes — strongest current lane).
 * **Gate Persona System** — Pseudonymous identities with Ed25519 signing keys, prekey bundles, SAS word contact verification, and abuse reporting.
 * **Mesh Terminal** — Built-in CLI: `send`, `dm`, market commands, gate state inspection. Draggable panel, minimizes to the top bar. Type `help` to see all commands.
@@ -887,6 +891,9 @@ If you want to modify the code or run from source:
 * **Python** 3.11.5 or newer with `pip` — [python.org](https://www.python.org/downloads/) (**check "Add to PATH"** during install)
   * ⚠️ Python 3.13+ may have compatibility issues with some dependencies. **3.11 or 3.12 is recommended.**
 * API keys for: `aisstream.io` (required), and optionally `opensky-network.org` (OAuth2), `lta.gov.sg`
+* For InfoNet DMs and gate posts (the Docker image already includes both):
+  * **Tor** (required) — install it from [torproject.org](https://www.torproject.org/) or your package manager. It hides your IP address from the nodes you talk to.
+  * **Reticulum** (`rns`, installed with the Python dependencies) — spreads messages through other nodes in several hops, so it is harder to tell who sent what to whom. It has its own license; see [License](#-license).
 
 ### Installation
 
@@ -1258,6 +1265,8 @@ This tool is built entirely on publicly available, open-source intelligence (OSI
 ## 📜 License
 
 This project is for educational and personal research purposes. See individual API provider terms of service for data usage restrictions.
+
+**Third-party components.** Some bundled components keep their own licenses. Notably, the backend includes the **Reticulum Network Stack** (`rns`), which is under the Reticulum License: MIT-style terms plus two use restrictions (not in systems built to purposefully harm people, and not in creating AI/ML training datasets). The full text is in [backend/third_party/reticulum/NOTICE.md](backend/third_party/reticulum/NOTICE.md). Other notices are in [backend/third_party/](backend/third_party/) and [DATA-ATTRIBUTION.md](DATA-ATTRIBUTION.md).
 
 ---
 

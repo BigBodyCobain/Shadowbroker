@@ -144,7 +144,7 @@ def test_pending_outbox_on_startup_resume_requests_warmup(monkeypatch):
     # RNS-enabled node: the DM floor stays private_strong.
     monkeypatch.setattr(
         "services.wormhole_supervisor.get_wormhole_state",
-        lambda: {"rns_enabled": True},
+        lambda: {"rns_enabled": True, "arti_ready": True, "max_privacy": True},
     )
 
     calls = []

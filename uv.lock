@@ -119,6 +119,7 @@ dependencies = [
     { name = "python-dotenv" },
     { name = "requests" },
     { name = "reverse-geocoder" },
+    { name = "rns" },
     { name = "sgp4" },
     { name = "slowapi" },
     { name = "soupsieve" },
@@ -181,6 +182,7 @@ requires-dist = [
     { name = "rasterio", marker = "extra == 'road-corridor'", specifier = ">=1.4.0" },
     { name = "requests", specifier = "==2.34.2" },
     { name = "reverse-geocoder", specifier = "==1.5.1" },
+    { name = "rns", specifier = "==1.6.1" },
     { name = "scikit-learn", marker = "extra == 'road-corridor'", specifier = ">=1.5.0" },
     { name = "sentinelhub", marker = "extra == 'road-corridor'", specifier = ">=3.12.0" },
     { name = "sgp4", specifier = "==2.27" },
@@ -2217,6 +2219,19 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/c0/8f/0722ca900cc807c13a6a0c696dacf35430f72e0ec571c4275d2371fca3e9/rich-15.0.0.tar.gz", hash = "sha256:edd07a4824c6b40189fb7ac9bc4c52536e9780fbbfbddf6f1e2502c31b068c36", size = 230680, upload-time = "2026-04-12T08:24:00.75Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/82/3b/64d4899d73f91ba49a8c18a8ff3f0ea8f1c1d75481760df8c68ef5235bf5/rich-15.0.0-py3-none-any.whl", hash = "sha256:33bd4ef74232fb73fe9279a257718407f169c09b78a87ad3d296f548e27de0bb", size = 310654, upload-time = "2026-04-12T08:24:02.83Z" },
+]
+
+[[package]]
+name = "rns"
+version = "1.6.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "cryptography" },
+    { name = "pyserial" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/9f/49/6e12a00bd534de00a4a41dd988b0a8115eef2bd49dc3f2e613371a252f1c/rns-1.6.1.tar.gz", hash = "sha256:7f07563a8b87dd750a5f2f310f837e42ffbeb5818469b22956fe2c60c70efb00", size = 611115, upload-time = "2026-11-18T17:55:45.551Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b1/df/c8ad51a9b2b7af893290fa06b8de272507800642808120fb8d5c3e4c3fa2/rns-1.6.1-0-py3-none-any.whl", hash = "sha256:f276cb7d818df5cfd6ecc59a8a4f3344e47d46acdfdb48e75537400309547959", size = 695348, upload-time = "2026-11-19T17:30:04.277Z" },
 ]
 
 [[package]]

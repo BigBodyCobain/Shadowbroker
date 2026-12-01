@@ -33,7 +33,13 @@ _RELAY_APPROVAL_TRIGGER_REASONS = {
     "rns_peer_offline",
     "rns_link_down",
     "rns_send_failed_unknown",
+    # Tor is down and only a direct (non-Tor) Reticulum link could carry it.
+    "dm_release_waiting_tor_down",
+    "gate_release_waiting_tor_down",
 }
+
+# These ask right away: waiting longer does not bring Tor back.
+_IMMEDIATE_APPROVAL_REASONS = {"dm_release_waiting_tor_down", "gate_release_waiting_tor_down"}
 
 
 def _background_threads_enabled() -> bool:
@@ -101,11 +107,39 @@ class PrivateReleaseWorker:
             self._wake_event.wait(timeout=2.0)
             self._wake_event.clear()
 
+    def _sync_reticulum_direct_link(self, items: list[dict]) -> None:
+        """Open the direct Reticulum hub link only while Tor is down and the
+        user agreed to it; close it as soon as Tor is back."""
+        try:
+            from services.mesh.mesh_privacy_policy import tor_down_needs_consent
+            from services.mesh.mesh_rns import rns_bridge
+            from services.wormhole_supervisor import get_wormhole_state
+
+            state = dict(get_wormhole_state() or {})
+            wanted = False
+            if tor_down_needs_consent(state) or bool(rns_bridge.direct_hub_active()):
+                tor_back = bool(state.get("arti_ready")) or bool(state.get("max_privacy"))
+                if not tor_back:
+                    if str(state.get("rns_direct_fallback", "") or "") == "always":
+                        wanted = True
+                    else:
+                        wanted = any(
+                            self._weaker_privacy_approved(str(item.get("id", "") or ""), str(item.get("lane", "") or ""))
+                            for item in items
+                            if str(item.get("lane", "") or "") in RELAY_APPROVAL_LANES
+                        )
+            if wanted != bool(rns_bridge.direct_hub_active()):
+                rns_bridge.set_direct_hub(wanted)
+        except Exception:
+            pass
+
     def run_once(self) -> None:
         from services.wormhole_supervisor import get_transport_tier
 
         current_tier = get_transport_tier()
-        for item in private_delivery_outbox.pending_items():
+        pending = list(private_delivery_outbox.pending_items())
+        self._sync_reticulum_direct_link(pending)
+        for item in pending:
             lane = str(item.get("lane", "") or "")
             item_id = str(item.get("id", "") or "")
             weaker_privacy_approved = self._weaker_privacy_approved(item_id, lane)
@@ -131,6 +165,7 @@ class PrivateReleaseWorker:
                     private_delivery_outbox.note_release_revalidation_failure(
                         item_id,
                         reason_code=decision.reason_code,
+                        immediate=decision.reason_code in _IMMEDIATE_APPROVAL_REASONS,
                     )
                 elif not weaker_privacy_approved:
                     # Keep an explicit approval across a brief transport drop
