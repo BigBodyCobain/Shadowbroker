@@ -7672,7 +7672,10 @@ async def dm_get_pubkey(
             # Invite handles are minted on the owner's node. When a remote peer
             # pastes a short address, resolve it across the private fleet before
             # failing — same path as prekey-bundle import.
-            from services.mesh.mesh_wormhole_prekey import fetch_dm_prekey_bundle
+            from services.mesh.mesh_wormhole_prekey import (
+                fetch_dm_prekey_bundle,
+                is_peer_originated_lookup,
+            )
 
             preferred_lookup_peer = str(lookup_peer_url or "").strip().rstrip("/")
             # Off the event loop: the fleet lookup makes blocking network calls.
@@ -7680,6 +7683,7 @@ async def dm_get_pubkey(
                 fetch_dm_prekey_bundle,
                 agent_id="",
                 lookup_token=resolved_lookup,
+                allow_peer_lookup=not is_peer_originated_lookup(request.headers),
                 lookup_peer_urls=[preferred_lookup_peer] if preferred_lookup_peer else None,
             )
             if remote_bundle.get("ok"):
@@ -7767,11 +7771,16 @@ async def dm_get_prekey_bundle(
         )
     resolved_id, resolved_lookup = _preferred_dm_lookup_target(agent_id, lookup_token)
     preferred_lookup_peer = str(lookup_peer_url or "").strip().rstrip("/")
+    from services.mesh.mesh_wormhole_prekey import is_peer_originated_lookup
+
+    # Another node's search gets our local answer only (see
+    # is_peer_originated_lookup); our own user's lookup may search the fleet.
     # Off the event loop: the fleet lookup makes blocking network calls.
     result = await asyncio.to_thread(
         fetch_dm_prekey_bundle,
         agent_id=resolved_id,
         lookup_token=resolved_lookup,
+        allow_peer_lookup=not is_peer_originated_lookup(request.headers),
         lookup_peer_urls=[preferred_lookup_peer] if preferred_lookup_peer else None,
     )
     return dm_lookup_response_view(

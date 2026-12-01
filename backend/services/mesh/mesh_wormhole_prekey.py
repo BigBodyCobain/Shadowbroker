@@ -86,6 +86,29 @@ def _fleet_peer_lookup_user_agent() -> str:
     return "Mozilla/5.0 (compatible; ShadowbrokerMesh/1.0)"
 
 
+# Marks a lookup one node sends to another while searching for an invite.
+PEER_LOOKUP_HEADER = "X-Shadowbroker-Peer-Lookup"
+
+
+def is_peer_originated_lookup(headers: Any) -> bool:
+    """True when another node sent this lookup as part of its own search.
+
+    A node answers such a lookup from what it holds and never searches further
+    on the asker's behalf; otherwise one lookup re-fans out at every hop and
+    floods the network. Older nodes don't send the header but do send the
+    fleet user agent.
+    """
+    try:
+        if str(headers.get(PEER_LOOKUP_HEADER, "") or "").strip():
+            return True
+        agent = str(headers.get("user-agent", "") or "")
+    except Exception:
+        return False
+    if not agent:
+        return False
+    return agent == _fleet_peer_lookup_user_agent() or "ShadowbrokerMesh/" in agent
+
+
 _INVITE_LOOKUP_MAX_ELAPSED_S = 120
 _INVITE_LOOKUP_MAX_BOOTSTRAP_PEERS = 3
 _INVITE_LOOKUP_MAX_PUSH_PEERS = 16
@@ -424,6 +447,7 @@ def _try_public_prekey_lookup_peer(
             headers={
                 "Accept": "application/json",
                 "User-Agent": _fleet_peer_lookup_user_agent(),
+                PEER_LOOKUP_HEADER: "1",
             },
             timeout=resolved_timeout,
         )
