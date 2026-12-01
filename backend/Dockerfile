@@ -23,7 +23,9 @@ FROM python:3.11-slim-bookworm
 WORKDIR /app
 
 # Install Node.js (for AIS WebSocket proxy), curl (for network fallback), and
-# Tor (for Wormhole/remote-agent .onion transport).
+# Tor (for Wormhole/remote-agent .onion transport; hides the node's IP).
+# Reticulum (rns) comes in with the Python dependencies below; it has its own
+# license, see backend/third_party/reticulum/NOTICE.md.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     curl \
