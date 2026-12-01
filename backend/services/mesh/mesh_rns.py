@@ -1925,6 +1925,19 @@ class RNSBridge:
             value = event.get(field_name, "")
             if value not in ("", None):
                 safe_event[field_name] = value
+        # Ledger link: receivers need it to check a ledger event id.
+        prev_hash = str(event.get("prev_hash", "") or "")
+        if not prev_hash and local_event_id:
+            try:
+                from services.mesh.mesh_hashchain import infonet
+
+                index = infonet.event_index.get(local_event_id)
+                if index is not None:
+                    prev_hash = str(infonet.events[index].get("prev_hash", "") or "")
+            except Exception:
+                prev_hash = ""
+        if prev_hash:
+            safe_event["prev_hash"] = prev_hash
         origin_peer_hash = self._local_hash()
         gate_ref = build_gate_wire_ref(
             str(payload_info.get("gate", "") or gate_id),

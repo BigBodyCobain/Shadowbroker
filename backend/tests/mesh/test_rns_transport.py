@@ -185,3 +185,27 @@ def test_status_ready_means_network_reachable(monkeypatch):
     assert status["private_dm_direct_ready"] is True
     monkeypatch.setattr(bridge, "_online_interfaces", lambda: [])
     assert bridge.status()["ready"] is False
+
+
+def test_rns_gate_publish_carries_the_ledger_link(monkeypatch):
+    from services.mesh import mesh_hashchain
+
+    bridge = _bridge_with_peers([])
+    sent = []
+    monkeypatch.setattr(bridge, "_seen", lambda _message_id: False)
+    monkeypatch.setattr(bridge, "_maybe_rotate_session", lambda: None)
+    monkeypatch.setattr(bridge, "_local_hash", lambda: "abcd1234")
+    monkeypatch.setattr(bridge, "_pick_stem_peer", lambda: None)
+    monkeypatch.setattr(bridge, "_send_diffuse", lambda payload, exclude=None: sent.append(payload) or 1)
+    monkeypatch.setattr(mesh_hashchain, "build_gate_wire_ref", lambda gate_id, event, peer_url="": "ref")
+    event = {
+        "event_id": "a" * 64,
+        "prev_hash": "c" * 64,
+        "timestamp": 1.0,
+        "node_id": "!sb_sender",
+        "sequence": 3,
+        "signature": "b" * 128,
+        "payload": {"gate": "general-talk", "ciphertext": "x", "format": "mls1"},
+    }
+    bridge._publish_gate_event_now("general-talk", event)
+    assert json.loads(sent[0])["body"]["event"]["prev_hash"] == "c" * 64
