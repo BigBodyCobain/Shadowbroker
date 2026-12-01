@@ -33,6 +33,22 @@ _GATE_APPROVAL_REASON = (
     "You can keep waiting, or send it now over the one that is ready, with weaker privacy."
 )
 _GATE_APPROVAL_ACTION_LABEL = "Send with weaker privacy"
+_TOR_DOWN_STATUS_LABEL = "Tor is down"
+# What a direct Reticulum link gives up, stated plainly.
+_TOR_DOWN_REASON = (
+    "Tor is down. Reticulum can send this now, but without Tor the Shadowbroker hub "
+    "can see your IP address, and anyone watching your connection can see you use "
+    "Shadowbroker. Your message stays end-to-end encrypted, and the recipient still "
+    "cannot see your IP address."
+)
+_TOR_DOWN_ALWAYS_CONFIRM = (
+    "Are you sure? From now on, whenever Tor is down, everything you send will go "
+    "over Reticulum without asking. Each time, the hub will see your IP address and "
+    "anyone watching your connection will see you use Shadowbroker. If Tor is being "
+    "blocked on purpose, whoever is blocking it will see this too. You can turn this "
+    "off in Reticulum settings."
+)
+_TOR_DOWN_REASONS = {"dm_release_waiting_tor_down", "gate_release_waiting_tor_down"}
 
 
 def read_sensitive_domain_json(_domain: str, _filename: str, default_factory):
@@ -175,7 +191,10 @@ class PrivateOutbox:
         *,
         reason_code: str,
         now: float | None = None,
+        immediate: bool = False,
     ) -> dict[str, Any]:
+        """Record a failed release check; ask the user once the item has
+        waited ``_RELAY_APPROVAL_WINDOW_S`` (or at once when ``immediate``)."""
         current_now = float(now if now is not None else _now())
         with self._lock:
             normalized_id = str(item_id or "").strip()
@@ -187,7 +206,9 @@ class PrivateOutbox:
             state["last_failure_at"] = current_now
             state["reason_code"] = str(reason_code or state["reason_code"] or "")
             if not state["approved"] and not state["wait_selected"]:
-                state["approval_required"] = (current_now - state["first_failure_at"]) >= _RELAY_APPROVAL_WINDOW_S
+                state["approval_required"] = bool(immediate) or (
+                    (current_now - state["first_failure_at"]) >= _RELAY_APPROVAL_WINDOW_S
+                )
             else:
                 state["approval_required"] = False
             self._session_release_state[normalized_id] = state
@@ -519,6 +540,30 @@ class PrivateOutbox:
         if first_failure_at <= 0 or bool(state.get("approved", False)):
             return {}
         required = bool(state.get("approval_required", False)) and not bool(state.get("wait_selected", False))
+        reason_code = str(state.get("reason_code", "") or "")
+        if reason_code in _TOR_DOWN_REASONS:
+            return {
+                "required": required,
+                "reason_code": reason_code,
+                "started_at": int(first_failure_at),
+                "window_seconds": 0,
+                "status_label": _TOR_DOWN_STATUS_LABEL,
+                "detail": _TOR_DOWN_REASON,
+                "actions": (
+                    [
+                        {"code": "wait", "label": "Wait for Tor", "emphasis": "primary"},
+                        {"code": "relay", "label": "Send over Reticulum", "emphasis": "secondary"},
+                        {
+                            "code": "relay_always",
+                            "label": "Don't ask me again",
+                            "emphasis": "",
+                            "confirm": _TOR_DOWN_ALWAYS_CONFIRM,
+                        },
+                    ]
+                    if required
+                    else []
+                ),
+            }
         approval_reason = _GATE_APPROVAL_REASON if lane == "gate" else _RELAY_APPROVAL_REASON
         relay_label = _GATE_APPROVAL_ACTION_LABEL if lane == "gate" else "Send via relay"
         return {

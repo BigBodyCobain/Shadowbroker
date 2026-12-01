@@ -2835,13 +2835,16 @@ async def lifespan(app: FastAPI):
             mesh_requested=is_any_active("sigint_meshtastic"),
         )
 
-    # Start Reticulum bridge (optional)
-    try:
-        from services.mesh.mesh_rns import rns_bridge
+    # Start the Reticulum bridge in the primary backend only: the release
+    # worker and DM polling run here, and a second stack in the Wormhole
+    # process would announce a second identity for the same node.
+    if os.environ.get("SB_WORMHOLE_CHILD") != "1":
+        try:
+            from services.mesh.mesh_rns import rns_bridge
 
-        rns_bridge.start()
-    except Exception as e:
-        logger.warning(f"RNS bridge failed to start: {e}")
+            rns_bridge.start()
+        except Exception as e:
+            logger.warning(f"RNS bridge failed to start: {e}")
 
     # Start periodic Infonet verifier
     def _verify_loop():

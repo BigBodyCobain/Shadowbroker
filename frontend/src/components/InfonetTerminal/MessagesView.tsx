@@ -110,9 +110,11 @@ import {
 } from '@/mesh/wormholeIdentityClient';
 import {
   updatePrivateDeliveryAction,
+  type PrivateDeliveryActionCode,
   type PrivateDeliveryItem,
   type PrivateDeliverySummary,
 } from '@/mesh/wormholeClient';
+import PrivateDeliveryApprovalButtons from '@/components/InfonetTerminal/PrivateDeliveryApprovalButtons';
 import {
   buildDmTrustHint,
   dmTrustPrimaryActionLabel,
@@ -1093,7 +1095,7 @@ export default function MessagesView({ onBack, onOpenDeadDrop }: MessagesViewPro
   }, [dmLaneReady, syncSecureMailRuntime]);
 
   const handlePrivateDeliveryAction = useCallback(
-    async (itemId: string, action: 'wait' | 'relay') => {
+    async (itemId: string, action: PrivateDeliveryActionCode) => {
       setPrivateDeliveryBusyId(itemId);
       setComposeError('');
       try {
@@ -3142,24 +3144,19 @@ export default function MessagesView({ onBack, onOpenDeadDrop }: MessagesViewPro
                           {detail}
                         </div>
                         {approval.required && (
-                          <div className="mt-4 flex flex-wrap gap-3">
-                            <button
-                              type="button"
-                              onClick={() => handlePrivateDeliveryAction(item.id, 'wait')}
-                              disabled={busy}
-                              className="border border-cyan-500/40 bg-cyan-950/20 px-4 py-2 text-[11px] uppercase tracking-[0.16em] text-cyan-200 disabled:opacity-60"
-                            >
-                              Keep waiting
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handlePrivateDeliveryAction(item.id, 'relay')}
-                              disabled={busy}
-                              className="border border-gray-700 bg-transparent px-4 py-2 text-[11px] uppercase tracking-[0.16em] text-gray-200 disabled:opacity-60"
-                            >
-                              Send via relay
-                            </button>
-                          </div>
+                          <PrivateDeliveryApprovalButtons
+                            tone="cyan"
+                            busy={busy}
+                            actions={
+                              approval.actions && approval.actions.length
+                                ? approval.actions
+                                : [
+                                    { code: 'wait', label: 'Keep waiting', emphasis: 'primary' },
+                                    { code: 'relay', label: 'Send via relay', emphasis: 'secondary' },
+                                  ]
+                            }
+                            onAction={(code) => void handlePrivateDeliveryAction(item.id, code)}
+                          />
                         )}
                       </div>
                     );

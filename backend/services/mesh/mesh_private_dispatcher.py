@@ -79,13 +79,62 @@ def _secure_dm_enabled() -> bool:
     return bool(get_settings().MESH_DM_SECURE_MODE)
 
 
+def _max_privacy_enabled() -> bool:
+    try:
+        from services.wormhole_settings import read_wormhole_settings
+
+        return bool(read_wormhole_settings().get("max_privacy"))
+    except Exception:
+        return False
+
+
+def _reticulum_carries_private_lanes() -> bool:
+    """Whether DMs should go over Reticulum instead of the Tor relay.
+
+    Tor is the backbone. Reticulum carries DMs in maximum privacy mode, or
+    while Tor is down (the release policy has already checked consent).
+    """
+    if _max_privacy_enabled():
+        return True
+    try:
+        from services.wormhole_supervisor import get_wormhole_state
+
+        state = dict(get_wormhole_state() or {})
+    except Exception:
+        return False
+    return not bool(state.get("arti_ready")) and str(state.get("rns_hub_link", "") or "") != "tor"
+
+
 def _rns_private_dm_ready() -> bool:
     try:
         from services.mesh.mesh_rns import rns_bridge
 
-        return bool(rns_bridge.enabled()) and bool(rns_bridge.status().get("private_dm_direct_ready"))
+        if not (bool(rns_bridge.enabled()) and bool(rns_bridge.status().get("private_dm_direct_ready"))):
+            return False
     except Exception:
         return False
+    return _reticulum_carries_private_lanes()
+
+
+# Gate posts this node wrote while in maximum privacy mode. They are sent
+# over Reticulum only; the Tor peer push and pull do not serve them, so no
+# peer can tell this node wrote them. In memory: after a restart other
+# nodes still relay them as their own copies.
+_withheld_gate_event_ids: dict[str, float] = {}
+_WITHHELD_GATE_MAX = 5000
+
+
+def withheld_gate_event_ids() -> set[str]:
+    return set(_withheld_gate_event_ids)
+
+
+def _withhold_gate_event(event_id: str) -> None:
+    if not event_id:
+        return
+    _withheld_gate_event_ids[event_id] = time.time()
+    if len(_withheld_gate_event_ids) > _WITHHELD_GATE_MAX:
+        for old in sorted(_withheld_gate_event_ids, key=_withheld_gate_event_ids.get)[:500]:
+            _withheld_gate_event_ids.pop(old, None)
 
 
 def _high_privacy_profile_enabled() -> bool:
@@ -332,6 +381,19 @@ def _dispatch_dm(
             rns_status=rns_status,
         )
         fallback_detail = "reticulum_direct_failed_relay_fallback"
+        if _max_privacy_enabled():
+            # Maximum privacy never falls back to the relay; retry later.
+            return _dispatch_result(
+                ok=False,
+                lane="dm",
+                selected_transport="reticulum",
+                selected_carrier="reticulum_direct",
+                dispatch_reason="max_privacy_reticulum_send_failed",
+                hidden_transport_effective=False,
+                no_acceptable_path=False,
+                detail="Maximum privacy: Reticulum could not take the message yet; it stays queued.",
+                msg_id=msg_id,
+            )
         if not relay_consent_granted:
             return _dispatch_result(
                 ok=False,
@@ -551,7 +613,13 @@ def _dispatch_gate(payload: dict[str, Any], *, current_tier: str) -> dict[str, A
         )
     stored = gate_store.append(gate_id, event)
     publish_attempts: list[dict[str, Any]] = []
-    tor_result = _gate_publish_via_tor(gate_id, stored, current_tier=current_tier)
+    if _max_privacy_enabled():
+        # Reticulum inside Tor only; never the Tor peer push, which tells the
+        # receiving peer which node sent the post.
+        _withhold_gate_event(str(stored.get("event_id", "") or event.get("event_id", "") or ""))
+        tor_result = {"ok": False, "carrier": "tor_arti", "detail": "skipped: maximum privacy uses Reticulum only"}
+    else:
+        tor_result = _gate_publish_via_tor(gate_id, stored, current_tier=current_tier)
     publish_attempts.append(tor_result)
     if tor_result.get("ok"):
         return _dispatch_result(

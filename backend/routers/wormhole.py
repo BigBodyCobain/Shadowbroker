@@ -1439,6 +1439,57 @@ class PrivateDeliveryActionRequest(BaseModel):
     action: str
 
 
+class ReticulumPreferencesRequest(BaseModel):
+    max_privacy: bool | None = None
+    rns_direct_fallback: str | None = None
+
+
+def _reticulum_preferences() -> dict[str, Any]:
+    settings = read_wormhole_settings()
+    try:
+        from services.mesh.mesh_rns import rns_bridge
+
+        status = dict(rns_bridge.status())
+    except Exception:
+        status = {}
+    return {
+        "ok": True,
+        "max_privacy": bool(settings.get("max_privacy")),
+        "rns_direct_fallback": str(settings.get("rns_direct_fallback", "ask") or "ask"),
+        "reticulum_enabled": bool(status.get("enabled")),
+        "reticulum_ready": bool(status.get("ready")),
+        "hub_link": str(status.get("hub_link", "down") or "down"),
+    }
+
+
+@router.get("/api/wormhole/reticulum-preferences", dependencies=[Depends(require_local_operator)])
+@limiter.limit("60/minute")
+async def api_get_reticulum_preferences(request: Request):
+    return _reticulum_preferences()
+
+
+@router.put("/api/wormhole/reticulum-preferences", dependencies=[Depends(require_local_operator)])
+@limiter.limit("30/minute")
+async def api_put_reticulum_preferences(request: Request, body: ReticulumPreferencesRequest):
+    fallback = body.rns_direct_fallback
+    if fallback is not None and str(fallback).strip().lower() not in {"ask", "always"}:
+        raise HTTPException(status_code=400, detail="rns_direct_fallback_invalid")
+    write_wormhole_settings(max_privacy=body.max_privacy, rns_direct_fallback=fallback)
+    try:
+        from services.wormhole_supervisor import invalidate_wormhole_state_cache
+
+        invalidate_wormhole_state_cache()
+    except Exception:
+        pass
+    try:
+        from services.mesh.mesh_private_release_worker import private_release_worker
+
+        private_release_worker.wake()
+    except Exception:
+        pass
+    return _reticulum_preferences()
+
+
 @router.get("/api/wormhole/status")
 @limiter.limit("240/minute")
 async def api_wormhole_status(request: Request):
@@ -1487,6 +1538,22 @@ async def api_wormhole_private_delivery_action(
             "item": current,
         }
     if action == "relay":
+        private_delivery_outbox.approve_relay_release(item_id)
+        reason_code = str(private_delivery_outbox.release_approval_state(item_id).get("reason_code", "") or "")
+        if reason_code.endswith("_release_waiting_tor_down"):
+            # One answer covers everything already waiting for Tor, so the
+            # user is not asked once per message.
+            for other in private_delivery_outbox.pending_items():
+                other_id = str(other.get("id", "") or "")
+                other_reason = str(
+                    private_delivery_outbox.release_approval_state(other_id).get("reason_code", "") or ""
+                )
+                if other_id != item_id and other_reason.endswith("_release_waiting_tor_down"):
+                    private_delivery_outbox.approve_relay_release(other_id)
+        private_release_worker.wake()
+    elif action == "relay_always":
+        # The client asked "Are you sure?" before sending this.
+        write_wormhole_settings(rns_direct_fallback="always")
         private_delivery_outbox.approve_relay_release(item_id)
         private_release_worker.wake()
     elif action == "wait":

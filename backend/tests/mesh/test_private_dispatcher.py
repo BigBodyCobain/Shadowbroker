@@ -91,7 +91,7 @@ def test_dispatcher_does_not_release_dm_below_private_transitional_when_rns_disa
 def test_dispatcher_still_requires_private_strong_when_rns_enabled(monkeypatch):
     monkeypatch.setattr(
         "services.wormhole_supervisor.get_wormhole_state",
-        lambda: {"rns_enabled": True},
+        lambda: {"rns_enabled": True, "arti_ready": True, "max_privacy": True},
     )
     result = attempt_private_release(
         lane="dm",

@@ -1,9 +1,11 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import PrivateDeliveryApprovalButtons from '@/components/InfonetTerminal/PrivateDeliveryApprovalButtons';
 import {
   fetchWormholeState,
   updatePrivateDeliveryAction,
+  type PrivateDeliveryActionCode,
   type PrivateDeliveryApprovalAction,
   type PrivateDeliveryItem,
   type PrivateDeliverySummary,
@@ -28,7 +30,7 @@ export function pendingGatePosts(summary: PrivateDeliverySummary | null | undefi
 /** Approval buttons for an item, with "Keep waiting" always first. */
 export function gateApprovalActions(item: PrivateDeliveryItem): PrivateDeliveryApprovalAction[] {
   const offered = (item.approval?.actions || []).filter(
-    (action) => action?.code === 'wait' || action?.code === 'relay',
+    (action) => action?.code === 'wait' || action?.code === 'relay' || action?.code === 'relay_always',
   );
   const actions = offered.length ? offered : DEFAULT_APPROVAL_ACTIONS;
   return [...actions].sort((a, b) => (a.code === 'wait' ? -1 : b.code === 'wait' ? 1 : 0));
@@ -89,7 +91,7 @@ export default function QueuedGatePostsPanel({ refreshSignal = 0 }: QueuedGatePo
   }, [load, refreshSignal]);
 
   const handleAction = useCallback(
-    async (itemId: string, action: 'wait' | 'relay') => {
+    async (itemId: string, action: PrivateDeliveryActionCode) => {
       setBusyId(itemId);
       setError('');
       try {
@@ -129,23 +131,12 @@ export default function QueuedGatePostsPanel({ refreshSignal = 0 }: QueuedGatePo
             </div>
             <div className="mt-1 text-[11px] leading-[1.6] text-gray-300">{detail}</div>
             {approval.required && (
-              <div className="mt-2 flex flex-wrap gap-2">
-                {gateApprovalActions(item).map((action) => (
-                  <button
-                    key={action.code}
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleAction(item.id, action.code)}
-                    className={
-                      action.code === 'wait'
-                        ? 'border border-cyan-500/40 bg-cyan-950/20 px-3 py-1 text-[11px] uppercase tracking-[0.16em] text-cyan-200 disabled:opacity-60'
-                        : 'border border-gray-700 bg-transparent px-3 py-1 text-[11px] uppercase tracking-[0.16em] text-gray-200 disabled:opacity-60'
-                    }
-                  >
-                    {action.label}
-                  </button>
-                ))}
-              </div>
+              <PrivateDeliveryApprovalButtons
+                tone="cyan"
+                busy={busy}
+                actions={gateApprovalActions(item)}
+                onAction={(code) => void handleAction(item.id, code)}
+              />
             )}
           </div>
         );

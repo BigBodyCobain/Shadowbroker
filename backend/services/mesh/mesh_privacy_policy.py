@@ -219,11 +219,40 @@ def release_lane_required_tier(lane: str, *, wormhole_state: dict[str, Any] | No
             state = get_wormhole_state()
         except Exception:
             state = {}
-    # Tor-only nodes never reach private_strong (needs Arti + RNS). Encrypted
-    # relay over Arti still preserves ciphertext privacy for offline delivery.
-    if not bool((state or {}).get("rns_enabled")):
-        return "private_transitional"
-    return required
+    # Tor is the backbone: Tor alone is enough, and Reticulum joins in when
+    # it is up. Maximum privacy (opt-in, slower) waits for Tor + Reticulum.
+    if bool((state or {}).get("max_privacy")):
+        return required
+    return "private_transitional"
+
+
+def tor_down_needs_consent(state: dict[str, Any] | None) -> bool:
+    """True when Tor is down and only a non-Tor Reticulum link could carry
+    DMs and gate posts. That link shows this node's IP address to the hub,
+    so it is used only with the user's consent. Maximum privacy never uses it.
+    """
+    state = state or {}
+    if bool(state.get("max_privacy")):
+        return False
+    if bool(state.get("arti_ready")):
+        return False
+    if str(state.get("rns_hub_link", "") or "") == "tor":
+        # Reticulum is still reaching the hub through Tor.
+        return False
+    return bool(state.get("rns_enabled"))
+
+
+def tor_down_consent_given(state: dict[str, Any] | None, *, item_approved: bool) -> bool:
+    return bool(item_approved) or str((state or {}).get("rns_direct_fallback", "") or "") == "always"
+
+
+def _release_wormhole_state() -> dict[str, Any]:
+    try:
+        from services.wormhole_supervisor import get_wormhole_state
+
+        return dict(get_wormhole_state() or {})
+    except Exception:
+        return {}
 
 
 def private_delivery_status(status_code: str, *, reason_code: str = "", plain_reason: str = "") -> dict[str, str]:
@@ -309,6 +338,7 @@ def evaluate_network_release(
     current_tier: str | None,
     *,
     relay_approved: bool = False,
+    wormhole_state: dict[str, Any] | None = None,
 ) -> PrivateReleaseDecision:
     """Decide whether a queued private item may leave the node now.
 
@@ -318,7 +348,49 @@ def evaluate_network_release(
     """
     normalized_lane = str(lane or "").strip().lower()
     normalized_tier = normalize_transport_tier(current_tier)
-    required_tier = release_lane_required_tier(normalized_lane)
+    state = _release_wormhole_state() if wormhole_state is None else wormhole_state
+    required_tier = release_lane_required_tier(normalized_lane, wormhole_state=state)
+    if normalized_lane in {"dm", "gate"} and tor_down_needs_consent(state):
+        if not tor_down_consent_given(state, item_approved=relay_approved):
+            return PrivateReleaseDecision(
+                lane=normalized_lane,
+                current_tier=normalized_tier,
+                required_tier=required_tier,
+                allowed=False,
+                should_queue=True,
+                should_bootstrap=True,
+                status_code="queued_private_delivery",
+                status_label=PRIVATE_DELIVERY_STATUS_LABELS["queued_private_delivery"],
+                reason_code=f"{normalized_lane}_release_waiting_tor_down",
+                plain_reason="Tor is down. This message is waiting for Tor.",
+            )
+        if not transport_tier_is_sufficient(normalized_tier, "private_transitional"):
+            return PrivateReleaseDecision(
+                lane=normalized_lane,
+                current_tier=normalized_tier,
+                required_tier=required_tier,
+                allowed=False,
+                should_queue=True,
+                should_bootstrap=True,
+                status_code="queued_private_delivery",
+                status_label=PRIVATE_DELIVERY_STATUS_LABELS["queued_private_delivery"],
+                reason_code=f"{normalized_lane}_release_opening_reticulum_direct",
+                plain_reason="Tor is down. Connecting to the Reticulum hub directly, as you chose.",
+            )
+        return PrivateReleaseDecision(
+            lane=normalized_lane,
+            current_tier=normalized_tier,
+            required_tier=required_tier,
+            allowed=True,
+            should_queue=False,
+            should_bootstrap=True,
+            status_code="delivered_privately",
+            status_label=PRIVATE_DELIVERY_STATUS_LABELS["delivered_privately"],
+            reason_code="released_over_reticulum_without_tor",
+            plain_reason=(
+                "Tor is down; sent over Reticulum as you chose. The hub could see this node's IP address."
+            ),
+        )
     if transport_tier_is_sufficient(normalized_tier, required_tier):
         return PrivateReleaseDecision(
             lane=normalized_lane,

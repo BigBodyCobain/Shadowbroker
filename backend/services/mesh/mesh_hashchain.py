@@ -435,8 +435,17 @@ def private_gate_wire_events(events: list[dict[str, Any]]) -> list[dict[str, Any
     the receiver can verify the ledger event id.
     """
     wire: list[dict[str, Any]] = []
+    try:
+        from services.mesh.mesh_private_dispatcher import withheld_gate_event_ids
+
+        withheld = withheld_gate_event_ids()
+    except Exception:
+        withheld = set()
     for event in events or []:
         if not isinstance(event, dict):
+            continue
+        if withheld and str(event.get("event_id", "") or "") in withheld:
+            # Written here in maximum privacy mode: Reticulum only.
             continue
         copy_evt = {k: v for k, v in event.items() if not str(k).startswith("_")}
         payload = event.get("payload")

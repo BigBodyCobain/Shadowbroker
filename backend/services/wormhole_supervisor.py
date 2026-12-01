@@ -397,6 +397,20 @@ def _probe_ready(timeout_s: float = 1.5) -> bool:
         return False
 
 
+def _local_rns_status() -> dict[str, Any] | None:
+    """Reticulum status from this process, where the bridge runs."""
+    if os.environ.get("SB_WORMHOLE_CHILD") == "1":
+        return None
+    try:
+        from services.mesh.mesh_rns import rns_bridge
+
+        if not getattr(rns_bridge, "_ready", False):
+            return None
+        return dict(rns_bridge.status())
+    except Exception:
+        return None
+
+
 def _probe_json(path: str, timeout_s: float = 1.5) -> dict[str, Any] | None:
     try:
         with urlopen(f"http://{WORMHOLE_HOST}:{WORMHOLE_PORT}{path}", timeout=timeout_s) as resp:
@@ -471,7 +485,9 @@ def _current_runtime_state() -> dict[str, Any]:
         transport_active = "tor_arti"
     if arti_ready:
         effective_transport = "tor_arti"
-    rns_data = _probe_json("/api/mesh/rns/status", timeout_s=1.0) if ready else None
+    rns_data = _local_rns_status()
+    if rns_data is None:
+        rns_data = _probe_json("/api/mesh/rns/status", timeout_s=1.0) if ready else None
     rns_enabled = bool(rns_data.get("enabled")) if rns_data else False
     rns_ready = bool(rns_data.get("ready")) if rns_data else False
     rns_configured_peers = int(rns_data.get("configured_peers", 0) or 0) if rns_data else 0
@@ -513,6 +529,10 @@ def _current_runtime_state() -> dict[str, Any]:
         "rns_configured_peers": rns_configured_peers,
         "rns_active_peers": rns_active_peers,
         "rns_private_dm_direct_ready": rns_private_dm_direct_ready,
+        "rns_hub_link": str(rns_data.get("hub_link", "down") or "down") if rns_data else "down",
+        "rns_direct_active": bool(rns_data.get("direct_hub_active")) if rns_data else False,
+        "max_privacy": bool(settings.get("max_privacy")),
+        "rns_direct_fallback": str(settings.get("rns_direct_fallback", "ask") or "ask"),
         **downgrade_warning,
     }
     snapshot["transport_tier"] = transport_tier_from_state(snapshot)

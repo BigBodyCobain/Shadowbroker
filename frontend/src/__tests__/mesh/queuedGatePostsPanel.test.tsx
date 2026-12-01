@@ -199,3 +199,57 @@ describe('QueuedGatePostsPanel', () => {
     expect(await screen.findByText('Queued for private delivery')).toBeInTheDocument();
   });
 });
+
+describe('QueuedGatePostsPanel when Tor is down', () => {
+  const torDownItem = gateItem({
+    approval: {
+      required: true,
+      reason_code: 'gate_release_waiting_tor_down',
+      status_label: 'Tor is down',
+      detail: 'Tor is down. Reticulum can send this now, but without Tor the Shadowbroker hub can see your IP address.',
+      actions: [
+        { code: 'wait', label: 'Wait for Tor', emphasis: 'primary' },
+        { code: 'relay', label: 'Send over Reticulum', emphasis: 'secondary' },
+        {
+          code: 'relay_always',
+          label: "Don't ask me again",
+          emphasis: '',
+          confirm: 'Are you sure? From now on, whenever Tor is down, everything you send will go over Reticulum.',
+        },
+      ],
+    },
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it("asks Are you sure? before don't ask me again, and sends nothing on cancel", async () => {
+    mocks.fetchWormholeState.mockResolvedValue(stateWith([torDownItem]));
+    mocks.updatePrivateDeliveryAction.mockResolvedValue({ ok: true, action: 'relay_always' });
+    render(<QueuedGatePostsPanel />);
+
+    fireEvent.click(await screen.findByRole('button', { name: "Don't ask me again" }));
+    expect(screen.getByRole('alertdialog', { name: 'Are you sure?' })).toBeInTheDocument();
+    expect(mocks.updatePrivateDeliveryAction).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(mocks.updatePrivateDeliveryAction).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Send over Reticulum' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: "Don't ask me again" }));
+    fireEvent.click(screen.getByRole('button', { name: "Yes, don't ask again" }));
+    await waitFor(() =>
+      expect(mocks.updatePrivateDeliveryAction).toHaveBeenCalledWith('outbox_gate_1', 'relay_always'),
+    );
+  });
+
+  it('sends this one over Reticulum without a second question', async () => {
+    mocks.fetchWormholeState.mockResolvedValue(stateWith([torDownItem]));
+    mocks.updatePrivateDeliveryAction.mockResolvedValue({ ok: true, action: 'relay' });
+    render(<QueuedGatePostsPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Send over Reticulum' }));
+    await waitFor(() => expect(mocks.updatePrivateDeliveryAction).toHaveBeenCalledWith('outbox_gate_1', 'relay'));
+  });
+});

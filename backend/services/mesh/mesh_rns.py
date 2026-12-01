@@ -213,6 +213,7 @@ class RNSBridge:
             "destination_age_s": dest_age,
             "session_identities": len(self._destinations_extra) + (1 if self._destination else 0),
             "private_dm_direct_ready": bool(network_ready),
+            "direct_hub_active": self.direct_hub_active(),
         }
 
     # ------------------------------------------------------------ network
@@ -352,10 +353,10 @@ class RNSBridge:
             return 0
         now = time.time()
         with self._dm_lock:
-            for key, seen_at in list(self._watched_mailboxes.items()):
+            for key, seen_at in list(self._watched().items()):
                 if now - seen_at > 86400:
-                    self._watched_mailboxes.pop(key, None)
-            keys = list(self._watched_mailboxes)[:32]
+                    self._watched().pop(key, None)
+            keys = list(self._watched())[:32]
         if not keys:
             return 0
         import random
@@ -1612,6 +1613,20 @@ class RNSBridge:
             return True
         return self._send_diffuse(payload) > 0
 
+    def _collected(self) -> dict[str, float]:
+        """DM ids already handed to this node's user (not delivered twice)."""
+        ids = self.__dict__.get("_collected_ids")
+        if ids is None:
+            ids = self.__dict__["_collected_ids"] = {}
+        return ids
+
+    def _watched(self) -> dict[str, float]:
+        """Blinded mailboxes this node reads, for fetching missed DMs."""
+        keys = self.__dict__.get("_watched_mailboxes")
+        if keys is None:
+            keys = self.__dict__["_watched_mailboxes"] = {}
+        return keys
+
     def _prune_stale_mailboxes(self) -> None:
         """Remove mailbox entries older than MESH_DM_MAILBOX_TTL_S.
 
@@ -1636,7 +1651,7 @@ class RNSBridge:
             return False
         with self._dm_lock:
             self._prune_stale_mailboxes()
-            if msg_id in self._collected_ids:
+            if msg_id in self._collected():
                 return False
             mailbox = self._dm_mailboxes.setdefault(mailbox_key, [])
             if any(str(item.get("msg_id", "") or "") == msg_id for item in mailbox):
@@ -1670,14 +1685,14 @@ class RNSBridge:
         with self._dm_lock:
             self._prune_stale_mailboxes()
             now = time.time()
-            for msg_id, handed_at in list(self._collected_ids.items()):
+            for msg_id, handed_at in list(self._collected().items()):
                 if now - handed_at > 2 * 86400:
-                    self._collected_ids.pop(msg_id, None)
+                    self._collected().pop(msg_id, None)
             for key in mailbox_keys:
                 blinded_key = _blind_mailbox_key(key)
                 if not blinded_key:
                     continue
-                self._watched_mailboxes[blinded_key] = now
+                self._watched()[blinded_key] = now
                 mailbox = self._dm_mailboxes.pop(blinded_key, [])
                 popped[blinded_key] = mailbox
                 for item in mailbox:
@@ -1700,7 +1715,7 @@ class RNSBridge:
             for item in sorted_out:
                 msg_id = str(item.get("msg_id", "") or "")
                 if msg_id:
-                    self._collected_ids[msg_id] = now
+                    self._collected()[msg_id] = now
         return sorted_out, has_more
 
     def count_private_dm(self, mailbox_keys: list[str]) -> int:

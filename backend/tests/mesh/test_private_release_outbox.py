@@ -107,7 +107,7 @@ def test_private_dm_compose_queues_when_strong_transport_unavailable(monkeypatch
 def test_gate_compose_queues_when_transitional_transport_unavailable(monkeypatch, rns_enabled, expected_tier):
     monkeypatch.setattr(
         "services.wormhole_supervisor.get_wormhole_state",
-        lambda: {"rns_enabled": rns_enabled},
+        lambda: {"rns_enabled": rns_enabled, "max_privacy": rns_enabled},
     )
     response = main._queue_gate_release(
         current_tier="private_control_only",
@@ -889,7 +889,7 @@ def _queue_gate_below_strong_floor(monkeypatch, *, suffix: str, now: dict, publi
     monkeypatch.setattr(mesh_private_outbox, "_now", lambda: now["value"])
     monkeypatch.setattr(
         "services.wormhole_supervisor.get_wormhole_state",
-        lambda: {"rns_enabled": True, "rns_ready": False, "arti_ready": True},
+        lambda: {"rns_enabled": True, "rns_ready": False, "arti_ready": True, "max_privacy": True},
     )
     monkeypatch.setattr(
         "services.wormhole_supervisor.get_transport_tier",
@@ -1043,7 +1043,7 @@ def test_dm_below_strong_floor_releases_only_after_explicit_approval(monkeypatch
     monkeypatch.setattr(mesh_private_outbox, "_now", lambda: now["value"])
     monkeypatch.setattr(
         "services.wormhole_supervisor.get_wormhole_state",
-        lambda: {"rns_enabled": True, "rns_ready": False, "arti_ready": True},
+        lambda: {"rns_enabled": True, "rns_ready": False, "arti_ready": True, "max_privacy": True},
     )
     monkeypatch.setattr("services.wormhole_supervisor.get_transport_tier", lambda: "private_transitional")
     monkeypatch.setattr(mesh_private_release_worker, "_secure_dm_enabled", lambda: False)
@@ -1085,7 +1085,7 @@ def test_dm_below_strong_floor_releases_only_after_explicit_approval(monkeypatch
 def test_evaluate_network_release_approval_lowers_floor_only_to_transitional(monkeypatch, lane):
     monkeypatch.setattr(
         "services.wormhole_supervisor.get_wormhole_state",
-        lambda: {"rns_enabled": True},
+        lambda: {"rns_enabled": True, "arti_ready": True, "max_privacy": True},
     )
 
     unapproved = evaluate_network_release(lane, "private_transitional")
