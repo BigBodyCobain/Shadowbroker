@@ -404,10 +404,21 @@ class RNSBridge:
         next_announce = time.time() + 5.0
         next_pull = time.time() + 60.0
         was_online = False
+        last_tunnel_connect = 0.0
         while True:
             try:
                 online = bool(self._online_interfaces())
                 now = time.time()
+                # The hub link runs through a local Tor tunnel, so Reticulum
+                # can reconnect (after a hub restart, say) without ever looking
+                # offline here. A new upstream connection means the hub may have
+                # forgotten us: announce again shortly, or nothing reaches this
+                # node until the next timed announce.
+                tunnel_connect = float(getattr(self._tunnel, "last_connect_ok", 0.0) or 0.0)
+                if tunnel_connect > last_tunnel_connect:
+                    last_tunnel_connect = tunnel_connect
+                    soon = max(now + 5.0, float(getattr(self, "_last_announce", 0.0) or 0.0) + 30.0)
+                    next_announce = min(next_announce, soon)
                 if online and (not was_online or now >= next_announce):
                     # Announce as soon as a link comes up, then on a jittered
                     # timer so peers that joined later still find us.
@@ -1901,32 +1912,22 @@ class RNSBridge:
             payload_info = {}
         from services.mesh.mesh_hashchain import build_gate_wire_ref
 
+        # Send the stored payload as it is (like the Tor path), minus the gate
+        # name, which gate_ref stands in for. The receiver re-adds the gate and
+        # recomputes the ledger event id over exactly these fields; rebuilding
+        # the payload from a field list dropped empty and signed-context fields
+        # and every post was rejected as an event_id mismatch.
         safe_event = {
             "event_type": "gate_message",
             "timestamp": event.get("timestamp", 0),
             "payload": {
-                "ciphertext": str(payload_info.get("ciphertext", "") or ""),
-                "format": str(payload_info.get("format", "") or ""),
+                key: value
+                for key, value in payload_info.items()
+                if not str(key).startswith("_") and key not in {"gate", "gate_ref"}
             },
         }
-        nonce = str(payload_info.get("nonce", "") or "")
-        sender_ref = str(payload_info.get("sender_ref", "") or "")
-        epoch = int(payload_info.get("epoch", 0) or 0)
-        if nonce:
-            safe_event["payload"]["nonce"] = nonce
-        if sender_ref:
-            safe_event["payload"]["sender_ref"] = sender_ref
-        if epoch > 0:
-            safe_event["payload"]["epoch"] = epoch
-        for payload_field in (
-            "envelope_hash",
-            "gate_envelope",
-            "reply_to",
-            "transport_lock",
-        ):
-            value = str(payload_info.get(payload_field, "") or "").strip()
-            if value:
-                safe_event["payload"][payload_field] = value
+        if not str(safe_event["payload"].get("ciphertext", "") or ""):
+            return
         for field_name in (
             "event_id",
             "node_id",

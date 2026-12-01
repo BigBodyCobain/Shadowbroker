@@ -418,7 +418,11 @@ def _private_gate_chain_event_id(event: dict[str, Any]) -> str:
             prev_hash=prev_hash,
             event_type="gate_message",
             node_id=str(event.get("node_id", "") or ""),
-            payload={k: v for k, v in payload.items() if not str(k).startswith("_")},
+            # gate_ref names the gate on the Reticulum wire; it was never part
+            # of the ledger entry.
+            payload={
+                k: v for k, v in payload.items() if not str(k).startswith("_") and k != "gate_ref"
+            },
             timestamp=float(event.get("timestamp", 0) or 0),
             sequence=_safe_int(event.get("sequence", 0) or 0, 0),
             network_id=NETWORK_ID,

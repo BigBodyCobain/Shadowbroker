@@ -223,3 +223,89 @@ def test_ledger_append_does_not_send_or_consume_a_gate_post(monkeypatch):
     assert bridge._seen("e" * 64) is False
     bridge.publish_event({"event_id": "f" * 64, "event_type": "message", "payload": {}})
     assert sent
+
+
+def test_rns_gate_post_keeps_the_ledger_event_id_checkable(monkeypatch):
+    from services.mesh import mesh_hashchain
+    from services.mesh.mesh_hashchain import ChainEvent, NETWORK_ID, _private_gate_chain_event_id
+    from services.mesh.mesh_protocol import normalize_payload
+
+    payload = normalize_payload(
+        "gate_message",
+        {"gate": "general-talk", "ciphertext": "c1", "format": "mls1", "transport_lock": "private_strong"},
+    )
+    assert payload["nonce"] == "" and payload["sender_ref"] == ""  # empty fields are hashed too
+    ledger = ChainEvent(
+        prev_hash="c" * 64,
+        event_type="gate_message",
+        node_id="!sb_sender",
+        payload=payload,
+        timestamp=1700000000.0,
+        sequence=4,
+        network_id=NETWORK_ID,
+    )
+    event = {**ledger.to_dict(), "payload": {**payload, "_local_plaintext": "secret"}}
+
+    bridge = _bridge_with_peers([])
+    sent = []
+    monkeypatch.setattr(bridge, "_seen", lambda _message_id: False)
+    monkeypatch.setattr(bridge, "_maybe_rotate_session", lambda: None)
+    monkeypatch.setattr(bridge, "_local_hash", lambda: "abcd1234")
+    monkeypatch.setattr(bridge, "_pick_stem_peer", lambda: None)
+    monkeypatch.setattr(bridge, "_send_diffuse", lambda payload, exclude=None: sent.append(payload) or 1)
+    monkeypatch.setattr(mesh_hashchain, "build_gate_wire_ref", lambda gate_id, event, peer_url="": "ref")
+    bridge._publish_gate_event_now("general-talk", event)
+
+    wire = json.loads(sent[0])["body"]["event"]
+    assert "gate" not in wire["payload"] and "_local_plaintext" not in wire["payload"]
+    # What the receiver rebuilds before storing (see _on_packet); it keeps
+    # gate_ref, which the ledger id check ignores.
+    received = dict(wire)
+    received_payload = dict(wire["payload"])
+    assert received_payload["gate_ref"] == "ref"
+    received_payload["gate"] = "general-talk"
+    received["payload"] = received_payload
+    assert _private_gate_chain_event_id(received) == ledger.event_id
+
+
+def test_new_hub_tunnel_connection_triggers_a_fresh_announce(monkeypatch):
+    from types import SimpleNamespace
+
+    from services.mesh import mesh_rns
+
+    bridge = _bridge_with_peers([])
+    clock = {"now": 1000.0}
+    announces = []
+    sleeps = {"n": 0}
+
+    class _Stop(Exception):
+        pass
+
+    def _sleep(_seconds):
+        sleeps["n"] += 1
+        clock["now"] += 5.0
+        if sleeps["n"] == 3:
+            # The hub restarted: the tunnel reconnects while the interface
+            # never looked offline to the loop.
+            bridge._tunnel.last_connect_ok = clock["now"]
+        if sleeps["n"] > 20:
+            raise _Stop()
+
+    def _announce():
+        announces.append(clock["now"])
+        bridge._last_announce = clock["now"]
+
+    bridge._tunnel = SimpleNamespace(last_connect_ok=900.0)
+    monkeypatch.setattr(mesh_rns.time, "time", lambda: clock["now"])
+    monkeypatch.setattr(mesh_rns.time, "sleep", _sleep)
+    monkeypatch.setattr(bridge, "_online_interfaces", lambda: [object()])
+    monkeypatch.setattr(bridge, "_announce", _announce)
+    monkeypatch.setattr(bridge, "_pull_mailboxes", lambda: 0)
+    try:
+        bridge._network_loop()
+    except _Stop:
+        pass
+    # One announce when the link first came up, one after the reconnect
+    # (held to the 30 s floor), none in between from the 900 s timer.
+    assert len(announces) == 2
+    assert announces[1] - announces[0] >= 30.0
