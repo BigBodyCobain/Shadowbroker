@@ -214,6 +214,8 @@ class RNSBridge:
             "session_identities": len(self._destinations_extra) + (1 if self._destination else 0),
             "private_dm_direct_ready": bool(network_ready),
             "direct_hub_active": self.direct_hub_active(),
+            "send_outcomes": self._sender.outcome_counts() if self._sender is not None else {},
+            "message_outcomes": dict(self.__dict__.get("_rx_counts", {})),
         }
 
     # ------------------------------------------------------------ network
@@ -1620,6 +1622,11 @@ class RNSBridge:
             ids = self.__dict__["_collected_ids"] = {}
         return ids
 
+    def _note_rx(self, outcome: str) -> None:
+        """Count what happened to gate posts and DMs sent or received (no identifiers)."""
+        counts = self.__dict__.setdefault("_rx_counts", {})
+        counts[outcome] = int(counts.get(outcome, 0)) + 1
+
     def _watched(self) -> dict[str, float]:
         """Blinded mailboxes this node reads, for fetching missed DMs."""
         keys = self.__dict__.get("_watched_mailboxes")
@@ -1826,6 +1833,12 @@ class RNSBridge:
     def publish_event(self, event: dict) -> None:
         if not self.enabled():
             return
+        # Gate posts leave only through publish_gate_event(), once the release
+        # worker allows it, and with the gate hidden behind a gate_ref. Sending
+        # the raw ledger entry here would skip the release rules, show the gate
+        # name to peers, and mark the id seen so the real send was dropped.
+        if str(event.get("event_type", "") or "").strip().lower() == "gate_message":
+            return
         self._maybe_rotate_session()
         settings = get_settings()
         message_id = event.get("event_id", "")
@@ -1880,6 +1893,7 @@ class RNSBridge:
         self._maybe_rotate_session()
         local_event_id = str(event.get("event_id", "") or "")
         if local_event_id and self._seen(local_event_id):
+            self._note_rx("gate_publish_already_seen")
             return
 
         payload_info = event.get("payload") if isinstance(event, dict) else {}
@@ -1945,6 +1959,7 @@ class RNSBridge:
             peer_url=_rns_peer_ref_url(origin_peer_hash),
         )
         if not gate_ref:
+            self._note_rx("gate_publish_no_ref")
             logger.warning(
                 "RNS private gate forwarding requires MESH_PEER_PUSH_SECRET and a local RNS identity; event not sent"
             )
@@ -1972,6 +1987,7 @@ class RNSBridge:
             return
         stem_peer = self._pick_stem_peer()
         if stem_peer:
+            self._note_rx("gate_published")
             self._send_to_peer(stem_peer, payload)
 
             def _diffuse_gate() -> None:
@@ -1985,7 +2001,8 @@ class RNSBridge:
             delay_s = max(0, get_settings().MESH_RNS_DANDELION_DELAY_MS / 1000.0)
             threading.Timer(delay_s, _diffuse_gate).start()
             return
-        self._send_diffuse(payload)
+        sent = self._send_diffuse(payload)
+        self._note_rx("gate_published" if sent else "gate_publish_no_peers")
 
     def publish_gate_event(self, gate_id: str, event: dict) -> None:
         if not self.enabled():
@@ -2234,12 +2251,16 @@ class RNSBridge:
             if not ciphertext:
                 return
             if self._cover_auth_enabled() and not self._private_dm_bucket_ok(envelope):
+                self._note_rx("dm_wrong_size")
                 return
             valid_transport_auth, is_cover = self._verify_transport_auth_block(envelope, packet=packet)
             if not valid_transport_auth:
+                self._note_rx("dm_bad_transport_auth")
                 return
             if is_cover:
+                self._note_rx("dm_cover")
                 return
+            self._note_rx("dm_received")
 
             dandelion = meta.get("dandelion", {}) or {}
             phase = dandelion.get("phase", "diffuse")
@@ -2339,6 +2360,7 @@ class RNSBridge:
                 # Non-members can still forward opaque gate events even if they
                 # cannot resolve the local gate identifier.
                 gate_id = ""
+            self._note_rx("gate_received" if gate_id else "gate_not_member")
 
             dandelion = meta.get("dandelion", {}) or {}
             phase = dandelion.get("phase", "diffuse")
@@ -2381,9 +2403,16 @@ class RNSBridge:
                     payload_for_store = payload.copy()
                     payload_for_store["gate"] = gate_id
                     event_for_store["payload"] = payload_for_store
-                    gate_store.ingest_peer_events(gate_id, [event_for_store])
+                    result = gate_store.ingest_peer_events(gate_id, [event_for_store]) or {}
+                    if int(result.get("accepted", 0) or 0):
+                        self._note_rx("gate_stored")
+                    elif int(result.get("duplicates", 0) or 0):
+                        self._note_rx("gate_duplicate")
+                    else:
+                        self._note_rx("gate_rejected")
                 except Exception as exc:
-                    logger.debug("gate_store ingest_peer_events failed: %s", type(exc).__name__)
+                    self._note_rx("gate_store_error")
+                    logger.info("RNS gate event not stored: %s", type(exc).__name__)
 
 
 rns_bridge = RNSBridge()

@@ -347,6 +347,14 @@ class LinkSender:
         self._pool.submit(self._send_job, peer, bytes(payload))
         return True
 
+    def _count(self, outcome: str) -> None:
+        counts = self.__dict__.setdefault("_outcomes", {})
+        counts[outcome] = int(counts.get(outcome, 0)) + 1
+
+    def outcome_counts(self) -> dict[str, int]:
+        """How sends ended, by kind (no peer identities), for the status view."""
+        return dict(self.__dict__.get("_outcomes", {}))
+
     def send_now(self, peer_hash: str, payload: bytes) -> bool:
         """Blocking send; only for threads Reticulum does not own."""
         return self._deliver(str(peer_hash or "").strip().lower(), bytes(payload))
@@ -356,7 +364,8 @@ class LinkSender:
         try:
             ok = self._deliver(peer, payload)
         except Exception as exc:
-            logger.debug("RNS link send failed: %s", type(exc).__name__)
+            self._count("error")
+            logger.info("RNS link send failed: %s", type(exc).__name__)
         if self._on_result is not None:
             try:
                 self._on_result(peer, ok)
@@ -385,6 +394,7 @@ class LinkSender:
             dest_hash = bytes.fromhex(peer)
             identity = self._recall(dest_hash)
             if identity is None:
+                self._count("no_path")
                 return None
             destination = RNS.Destination(
                 identity,
@@ -394,6 +404,7 @@ class LinkSender:
                 self.aspect,
             )
             if destination.hash != dest_hash:
+                self._count("wrong_destination")
                 return None
             established = threading.Event()
             link = RNS.Link(
@@ -403,6 +414,7 @@ class LinkSender:
             )
             established.wait(self.link_timeout_s)
             if getattr(link, "status", None) != RNS.Link.ACTIVE:
+                self._count("link_failed")
                 try:
                     link.teardown()
                 except Exception:
@@ -420,11 +432,14 @@ class LinkSender:
         mdu = int(getattr(link, "mdu", 0) or RNS.Link.MDU)
         if len(payload) <= mdu:
             RNS.Packet(link, payload).send()
+            self._count("sent_packet")
             return True
         done = threading.Event()
         resource = RNS.Resource(payload, link, callback=lambda _res: done.set())
         done.wait(self.transfer_timeout_s)
-        return getattr(resource, "status", None) == RNS.Resource.COMPLETE
+        ok = getattr(resource, "status", None) == RNS.Resource.COMPLETE
+        self._count("sent_resource" if ok else "resource_failed")
+        return ok
 
     def request(self, peer_hash: str, path: str, data: bytes, *, timeout_s: float = 30.0) -> Any:
         """Blocking request over a link; returns the response or None.

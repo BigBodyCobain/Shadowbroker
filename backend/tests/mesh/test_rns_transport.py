@@ -209,3 +209,17 @@ def test_rns_gate_publish_carries_the_ledger_link(monkeypatch):
     }
     bridge._publish_gate_event_now("general-talk", event)
     assert json.loads(sent[0])["body"]["event"]["prev_hash"] == "c" * 64
+
+
+def test_ledger_append_does_not_send_or_consume_a_gate_post(monkeypatch):
+    bridge = _bridge_with_peers(["aa" * 16])
+    sent = []
+    monkeypatch.setattr(bridge, "_publish_now", lambda event, message_id: sent.append(message_id))
+    monkeypatch.setattr(bridge, "_queue_event", lambda event: sent.append(event.get("event_id")))
+    gate_event = {"event_id": "e" * 64, "event_type": "gate_message", "payload": {"gate": "g"}}
+    bridge.publish_event(gate_event)
+    assert sent == []
+    # The release worker's later gate publish is not mistaken for a duplicate.
+    assert bridge._seen("e" * 64) is False
+    bridge.publish_event({"event_id": "f" * 64, "event_type": "message", "payload": {}})
+    assert sent
