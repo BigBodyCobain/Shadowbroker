@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 import time
 import zipfile
+import base64
 import hashlib
 from urllib.parse import urlparse
 from datetime import datetime
@@ -42,6 +43,16 @@ _RELEASE_DIGESTS_FILE = (
 # authorize executable source replacement.
 _SOURCE_ASSET_PATTERN = re.compile(r"^ShadowBroker_v\d", re.IGNORECASE)
 _SHA256SUMS_ASSET_NAME = "SHA256SUMS.txt"
+# Release signing key (minisign, as written by ``cargo tauri signer``). This is
+# the same key the desktop updater trusts (``tauri.conf.json`` ->
+# ``plugins.updater.pubkey``). Its private half never touches the release
+# channel, so a ``ShadowBroker_vX.Y.Z.zip.sig`` that verifies against it is an
+# independent trust source for releases newer than this install.
+_RELEASE_SIGNING_PUBLIC_KEY = (
+    "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDVEMTFERDdCNjhBRTk3MDcKUldRSGw2NW9lOTBSWGRjS1ZobFN5TkZsd3NkZ2g2L09WZzU4aytTR2FtN3ZtR0ZKejlNNldTbFUK"
+)
+_SIGNATURE_SUFFIX = ".sig"
+_MAX_SIGNATURE_BYTES = 4096
 
 
 def _is_docker() -> bool:
@@ -138,8 +149,8 @@ def _download_release(temp_dir: str) -> tuple:
     stable filename can be matched against a pre-pinned digest.
 
     Returns (zip_path, version_tag, download_url, release_url, asset_name,
-    sha256sums_url) — the last two are empty strings when the release does not
-    publish a named asset.
+    sha256sums_url, signature_url) — the last three are empty strings when the
+    release does not publish them.
     """
     logger.info("Fetching latest release info from GitHub...")
     _validate_update_url(GITHUB_RELEASES_URL)
@@ -156,6 +167,7 @@ def _download_release(temp_dir: str) -> tuple:
     asset_name = ""
     asset_url = ""
     sha256sums_url = ""
+    signature_urls: dict[str, str] = {}
     for a in assets:
         name = str(a.get("name") or "").strip()
         download = str(a.get("browser_download_url") or "").strip()
@@ -166,13 +178,17 @@ def _download_release(temp_dir: str) -> tuple:
             asset_url = download
         elif name == _SHA256SUMS_ASSET_NAME:
             sha256sums_url = download
+        elif name.lower().endswith(_SIGNATURE_SUFFIX):
+            signature_urls[name] = download
+    signature_url = signature_urls.get(f"{asset_name}{_SIGNATURE_SUFFIX}", "") if asset_name else ""
 
     if asset_url:
         zip_url = asset_url
         logger.info(
-            "Using release asset %s (sha256sums=%s)",
+            "Using release asset %s (sha256sums=%s, signature=%s)",
             asset_name,
             "yes" if sha256sums_url else "no",
+            "yes" if signature_url else "no",
         )
     else:
         zip_url = str(release.get("zipball_url") or "").strip()
@@ -201,7 +217,7 @@ def _download_release(temp_dir: str) -> tuple:
 
     size_mb = os.path.getsize(zip_path) / (1024 * 1024)
     logger.info(f"Downloaded {size_mb:.1f} MB — ZIP validated OK")
-    return zip_path, tag, zip_url, release_url, asset_name, sha256sums_url
+    return zip_path, tag, zip_url, release_url, asset_name, sha256sums_url, signature_url
 
 
 def _compute_sha256(zip_path: str) -> str:
@@ -236,6 +252,91 @@ def _load_baked_in_release_digests() -> dict:
             if entries:
                 cleaned[k] = entries
     return cleaned
+
+
+def _decode_minisign_public_key(encoded: str) -> tuple[bytes, bytes]:
+    """Return (key_id, ed25519_public_key) from a Tauri/minisign public key."""
+    text = base64.b64decode(encoded).decode("utf-8")
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    raw = base64.b64decode(lines[-1])
+    if len(raw) != 42 or raw[:2] != b"Ed":
+        raise ValueError("unsupported release signing public key")
+    return raw[2:10], raw[10:42]
+
+
+def _verify_release_signature(zip_path: str, signature: str, asset_name: str) -> str:
+    """Verify a ``cargo tauri signer`` signature over the downloaded archive.
+
+    ``signature`` is the content of the release's ``<asset>.sig`` file: a
+    base64-wrapped minisign signature. Both the archive signature and the
+    signed trusted comment must verify, and the trusted comment must name
+    this asset, so a signature made for another file cannot be reused.
+    Raises RuntimeError on any failure; returns the signed file name.
+    """
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+    try:
+        key_id, public_key = _decode_minisign_public_key(_RELEASE_SIGNING_PUBLIC_KEY)
+        text = base64.b64decode(signature.strip(), validate=True).decode("utf-8")
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        if len(lines) < 4 or not lines[2].startswith("trusted comment: "):
+            raise ValueError("malformed signature")
+        sig_raw = base64.b64decode(lines[1], validate=True)
+        global_sig = base64.b64decode(lines[3], validate=True)
+        trusted_comment = lines[2][len("trusted comment: "):]
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise RuntimeError(f"Update signature is malformed: {exc}") from exc
+    if len(sig_raw) != 74 or sig_raw[:2] not in (b"Ed", b"ED") or len(global_sig) != 64:
+        raise RuntimeError("Update signature is malformed")
+    if sig_raw[2:10] != key_id:
+        raise RuntimeError("Update signature was made with an unknown key")
+
+    if sig_raw[:2] == b"ED":
+        digest = hashlib.blake2b(digest_size=64)
+        with open(zip_path, "rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 128), b""):
+                digest.update(chunk)
+        message = digest.digest()
+    else:
+        with open(zip_path, "rb") as handle:
+            message = handle.read()
+
+    verifier = Ed25519PublicKey.from_public_bytes(public_key)
+    try:
+        verifier.verify(sig_raw[10:], message)
+        verifier.verify(global_sig, sig_raw[10:] + trusted_comment.encode("utf-8"))
+    except InvalidSignature as exc:
+        raise RuntimeError("Update signature does not match the archive") from exc
+
+    signed_name = ""
+    for field in trusted_comment.split("	"):
+        if field.startswith("file:"):
+            signed_name = field[len("file:"):].strip()
+    if not asset_name or signed_name != asset_name:
+        raise RuntimeError(
+            f"Update signature names {signed_name or 'no file'}, not {asset_name or 'this archive'}"
+        )
+    return signed_name
+
+
+def _fetch_release_signature(signature_url: str) -> str:
+    """Download a small ``.sig`` release asset; '' when it cannot be fetched."""
+    if not signature_url:
+        return ""
+    try:
+        _validate_update_url(signature_url)
+        resp = requests.get(signature_url, timeout=15)
+        resp.raise_for_status()
+        _validate_update_url(resp.url)
+    except Exception as exc:
+        logger.warning("Release signature fetch failed: %s", exc)
+        return ""
+    body = resp.content[: _MAX_SIGNATURE_BYTES + 1]
+    if len(body) > _MAX_SIGNATURE_BYTES:
+        logger.warning("Release signature is larger than %d bytes; ignoring it", _MAX_SIGNATURE_BYTES)
+        return ""
+    return body.decode("utf-8", errors="replace")
 
 
 def _fetch_sha256sums(sha256sums_url: str) -> dict[str, str]:
@@ -277,13 +378,17 @@ def _validate_zip_hash(
     asset_name: str = "",
     sha256sums_url: str = "",
     release_tag: str = "",
+    signature: str = "",
 ) -> str:
     """Verify an executable source update against an independent trust source.
 
     Authorization order:
 
       1. ``MESH_UPDATE_SHA256`` — explicit operator pin.
-      2. ``backend/data/release_digests.json`` — a digest already shipped in
+      2. The release's ``<asset>.sig``, signed with the release key whose
+         public half ships in this install. A signature that is present but
+         does not verify refuses the update.
+      3. ``backend/data/release_digests.json`` — a digest already shipped in
          the installed application.
 
     A release ``SHA256SUMS.txt`` is fetched only as a consistency diagnostic.
@@ -304,6 +409,10 @@ def _validate_zip_hash(
             f"Update SHA-256 mismatch vs MESH_UPDATE_SHA256: archive={actual[:16]}..., "
             f"expected={override[:16]}..."
         )
+
+    if signature:
+        signed_name = _verify_release_signature(zip_path, signature, asset_name)
+        return f"verified via release signature for {signed_name} ({actual[:16]}...)"
 
     baked = _load_baked_in_release_digests()
     baked_expected = ""
@@ -331,8 +440,8 @@ def _validate_zip_hash(
     raise RuntimeError(
         "Update refused: no independent archive digest is trusted for "
         f"release={release_tag or 'unknown'} asset={asset_name or 'unknown'}."
-        f"{release_checksum_note} Pin MESH_UPDATE_SHA256 or ship a matching "
-        "backend/data/release_digests.json entry before enabling in-place installation."
+        f"{release_checksum_note} The release needs a signed {asset_name or 'archive'}.sig, "
+        "or pin MESH_UPDATE_SHA256."
     )
 
 
@@ -504,7 +613,9 @@ def perform_update(project_root: str) -> dict:
     temp_dir = tempfile.mkdtemp(prefix="sb_update_")
     manual_url = GITHUB_RELEASES_PAGE_URL
     try:
-        zip_path, version, url, release_url, asset_name, sha256sums_url = _download_release(temp_dir)
+        downloaded = _download_release(temp_dir)
+        zip_path, version, url, release_url, asset_name, sha256sums_url = downloaded[:6]
+        signature_url = downloaded[6] if len(downloaded) > 6 else ""
         manual_url = release_url or manual_url
 
         if in_docker:
@@ -541,6 +652,7 @@ def perform_update(project_root: str) -> dict:
             asset_name=asset_name,
             sha256sums_url=sha256sums_url,
             release_tag=version,
+            signature=_fetch_release_signature(signature_url),
         )
         logger.info("Update archive %s", verification_note)
         backup_path = _backup_current(project_root, temp_dir)
