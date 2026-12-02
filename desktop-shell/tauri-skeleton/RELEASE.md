@@ -81,6 +81,13 @@ of `python-3.11.9-embed-amd64.zip`; the pinned SHA-256 is still enforced. Set
 `SHADOWBROKER_BACKEND_PYTHON` only when the production backend interpreter is
 outside the normal `backend/venv` location.
 
+Only git-tracked backend files (plus the installed `backend/node_modules`)
+are staged, so local leftovers such as old venvs, `graphify-out/` or caches
+never ship. Rust builds (the desktop shell, `privacy_core`, the browser wasm)
+run with `--remap-path-prefix` for the home folder and the checkout, and
+`scripts/build-privacy.cjs check` fails the build if the staged backend,
+`companion-www` or the shell binary still names either path.
+
 When an installed runtime layout changes, the desktop updater removes legacy
 virtualenv directories and their marker after copying the new bundle. The
 operator's `.env`, `data/`, and unrelated runtime files remain preserved.

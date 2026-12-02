@@ -29,9 +29,11 @@ export interface InitOutput {
     readonly privacy_core_decrypt_group_message: (a: number, b: bigint, c: number, d: number) => void;
     readonly privacy_core_dm_decrypt: (a: bigint, b: number, c: number, d: number, e: number) => bigint;
     readonly privacy_core_dm_encrypt: (a: bigint, b: number, c: number, d: number, e: number) => bigint;
+    readonly privacy_core_dm_session_fingerprint: (a: bigint, b: number, c: number) => bigint;
     readonly privacy_core_dm_session_welcome: (a: bigint, b: number, c: number) => bigint;
     readonly privacy_core_encrypt_group_message: (a: number, b: bigint, c: number, d: number) => void;
     readonly privacy_core_export_dm_state: (a: number, b: number) => bigint;
+    readonly privacy_core_export_dm_state_with_identities: (a: number, b: number, c: number, d: number) => bigint;
     readonly privacy_core_export_gate_state: (a: number, b: number, c: number, d: number, e: number, f: number) => bigint;
     readonly privacy_core_export_key_package: (a: number, b: bigint) => void;
     readonly privacy_core_export_public_bundle: (a: number, b: bigint) => void;
