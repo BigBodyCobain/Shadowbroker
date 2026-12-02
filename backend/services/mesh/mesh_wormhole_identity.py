@@ -13,6 +13,7 @@ import hashlib
 import json
 import logging
 import secrets
+import threading
 import time
 from typing import Any
 
@@ -1530,6 +1531,168 @@ def verify_wormhole_dm_invite(invite: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _invite_lookup_peer_url_hint(payload: dict[str, Any]) -> str:
+    """The invite owner's lookup node, if it is a well-formed peer URL."""
+    raw = str((payload or {}).get("lookup_peer_url", "") or "").strip()
+    if not raw:
+        return ""
+    try:
+        from urllib.parse import urlparse
+
+        from services.mesh.mesh_crypto import normalize_peer_url
+
+        normalized = str(normalize_peer_url(raw) or "").strip().rstrip("/")
+        parsed = urlparse(normalized)
+    except Exception:
+        return ""
+    # A bare http(s) origin only: the lookup appends its own path.
+    if parsed.scheme not in {"http", "https"} or parsed.path or parsed.query:
+        return ""
+    return normalized
+
+
+# A contact saved while its owner's node was unreachable has no keys, so it
+# can neither open the shared mailbox nor be written to. Its signed invite is
+# kept here and imported again in the background until the keys arrive.
+_PENDING_INVITE_RETRY_S = (30, 60, 120, 300, 600)
+_PENDING_INVITE_MAX_AGE_S = 7 * 24 * 3600
+_PENDING_INVITE_LOCK = threading.Lock()
+_PENDING_INVITE_PASS = threading.Lock()
+
+
+def _pending_invites_file():
+    from services.mesh.mesh_wormhole_contacts import DATA_DIR
+
+    return DATA_DIR / "wormhole_dm_pending_invites.json"
+
+
+def _read_pending_invites() -> dict[str, dict[str, Any]]:
+    from services.mesh.mesh_secure_storage import read_secure_json
+
+    path = _pending_invites_file()
+    if not path.exists():
+        return {}
+    try:
+        raw = read_secure_json(path, lambda: {})
+    except Exception:
+        logger.warning("Pending DM invites could not be read; starting empty")
+        return {}
+    return {str(k): dict(v) for k, v in raw.items() if isinstance(v, dict)} if isinstance(raw, dict) else {}
+
+
+def _write_pending_invites(entries: dict[str, dict[str, Any]]) -> None:
+    from services.mesh.mesh_secure_storage import write_secure_json
+
+    path = _pending_invites_file()
+    if not entries:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_secure_json(path, entries)
+
+
+def _remember_pending_invite(peer_id: str, envelope: dict[str, Any], alias: str) -> None:
+    key = str(peer_id or "").strip()
+    if not key or not isinstance(envelope, dict):
+        return
+    with _PENDING_INVITE_LOCK:
+        entries = _read_pending_invites()
+        now = int(time.time())
+        previous = entries.get(key) or {}
+        attempts = int(previous.get("attempts", 0) or 0)
+        entries[key] = {
+            "invite": envelope,
+            "alias": str(alias or ""),
+            "saved_at": int(previous.get("saved_at", 0) or now),
+            "attempts": attempts,
+            "next_try": now + _PENDING_INVITE_RETRY_S[min(attempts, len(_PENDING_INVITE_RETRY_S) - 1)],
+        }
+        _write_pending_invites(entries)
+
+
+def _forget_pending_invite(*peer_ids: str) -> None:
+    keys = {str(p or "").strip() for p in peer_ids} - {""}
+    if not keys:
+        return
+    with _PENDING_INVITE_LOCK:
+        entries = _read_pending_invites()
+        if keys & set(entries):
+            _write_pending_invites({k: v for k, v in entries.items() if k not in keys})
+
+
+def _replace_pending_contact(pending_peer_id: str, resolved_peer_id: str) -> None:
+    # The pending contact is keyed by the invite's id; the finished one by the
+    # id its keys are published under. Keep one contact, and let the UI move
+    # mail it queued for the old id over to the new one.
+    if not resolved_peer_id or not pending_peer_id or resolved_peer_id == pending_peer_id:
+        return
+    from services.mesh.mesh_wormhole_contacts import (
+        delete_wormhole_dm_contact,
+        list_wormhole_dm_contacts,
+        upsert_wormhole_dm_contact_internal,
+    )
+
+    pending = list_wormhole_dm_contacts().get(pending_peer_id)
+    if pending is None or str(pending.get("dhPubKey", "") or "").strip():
+        return
+    upsert_wormhole_dm_contact_internal(resolved_peer_id, {"replacesPendingPeerId": pending_peer_id})
+    delete_wormhole_dm_contact(pending_peer_id)
+
+
+def complete_pending_wormhole_dm_invites(*, now: float | None = None) -> int:
+    """Import again every saved invite whose retry time has come.
+
+    Returns how many contacts got their keys. Safe to call often: each
+    invite waits out its own backoff, and one pass runs at a time.
+    """
+    if not _PENDING_INVITE_PASS.acquire(blocking=False):
+        return 0
+    try:
+        current = float(now if now is not None else time.time())
+        with _PENDING_INVITE_LOCK:
+            due = {
+                k: v
+                for k, v in _read_pending_invites().items()
+                if float(v.get("next_try", 0) or 0) <= current
+            }
+        completed = 0
+        for peer_id, entry in due.items():
+            if current - float(entry.get("saved_at", 0) or 0) > _PENDING_INVITE_MAX_AGE_S:
+                _forget_pending_invite(peer_id)
+                continue
+            with _PENDING_INVITE_LOCK:
+                entries = _read_pending_invites()
+                if peer_id in entries:
+                    entries[peer_id]["attempts"] = int(entries[peer_id].get("attempts", 0) or 0) + 1
+                    _write_pending_invites(entries)
+            try:
+                result = import_wormhole_dm_invite(dict(entry.get("invite") or {}), alias=str(entry.get("alias", "") or ""))
+            except Exception:
+                logger.warning("Pending DM invite import failed", exc_info=True)
+                continue
+            if result.get("ok") and not result.get("pending_prekey"):
+                completed += 1
+                logger.info("DM contact keys arrived; pending invite completed")
+            elif not result.get("ok"):
+                # A refusal, not a timeout (bad signature, commitment
+                # mismatch, ...): trying again cannot help.
+                _forget_pending_invite(peer_id)
+        return completed
+    finally:
+        _PENDING_INVITE_PASS.release()
+
+
+def schedule_pending_wormhole_dm_invites() -> None:
+    """Finish pending invites off the request path, if any are due."""
+    if _PENDING_INVITE_PASS.locked() or not _pending_invites_file().exists():
+        return
+    threading.Thread(
+        target=complete_pending_wormhole_dm_invites,
+        name="dm-pending-invites",
+        daemon=True,
+    ).start()
+
+
 def import_wormhole_dm_invite(invite: dict[str, Any], *, alias: str = "") -> dict[str, Any]:
     verified = verify_wormhole_dm_invite(invite)
     if not verified.get("ok"):
@@ -1575,6 +1738,10 @@ def import_wormhole_dm_invite(invite: dict[str, Any], *, alias: str = "") -> dic
     lookup_handle = str(payload.get("prekey_lookup_handle", "") or "").strip()
     if not lookup_handle:
         return {"ok": False, "detail": "invite prekey lookup handle required"}
+    # The invite names the node that holds the owner's keys. Ask it first;
+    # without the hint a fresh node searches every peer it knows and usually
+    # gives up before it reaches the owner.
+    lookup_peer_url = _invite_lookup_peer_url_hint(payload)
     if invite_version == DM_INVITE_VERSION_COMPAT and not allow_compat_import:
         return {
             "ok": False,
@@ -1626,6 +1793,7 @@ def import_wormhole_dm_invite(invite: dict[str, Any], *, alias: str = "") -> dic
                 "identity_dh_pub_key": "",
                 "dh_algo": "X25519",
                 "prekey_lookup_handle": lookup_handle,
+                "lookup_peer_url": lookup_peer_url,
                 "issued_at": int(payload.get("issued_at", 0) or 0),
                 "expires_at": int(payload.get("expires_at", 0) or 0),
                 "label": str(payload.get("label", "") or ""),
@@ -1655,6 +1823,9 @@ def import_wormhole_dm_invite(invite: dict[str, Any], *, alias: str = "") -> dic
             alias=resolved_alias,
             attested=True,
         )
+        # The contact has no keys yet. Keep the signed invite so the import
+        # can finish on its own once the owner's node answers.
+        _remember_pending_invite(pending_peer_id, envelope, resolved_alias)
         return {
             "ok": True,
             "peer_id": pending_peer_id,
@@ -1670,7 +1841,10 @@ def import_wormhole_dm_invite(invite: dict[str, Any], *, alias: str = "") -> dic
 
     from services.mesh.mesh_wormhole_prekey import fetch_dm_prekey_bundle
 
-    fetched = fetch_dm_prekey_bundle(lookup_token=lookup_handle)
+    fetched = fetch_dm_prekey_bundle(
+        lookup_token=lookup_handle,
+        lookup_peer_urls=[lookup_peer_url] if lookup_peer_url else None,
+    )
     if not fetched.get("ok"):
         fetch_detail = str(fetched.get("detail", "") or "invite prekey bundle not found")
         if _prekey_missing_or_pending(fetch_detail):
@@ -1787,6 +1961,7 @@ def import_wormhole_dm_invite(invite: dict[str, Any], *, alias: str = "") -> dic
             "identity_dh_pub_key": str(fetched.get("identity_dh_pub_key", "") or ""),
             "dh_algo": str(fetched.get("dh_algo", "X25519") or "X25519"),
             "prekey_lookup_handle": lookup_handle,
+            "lookup_peer_url": lookup_peer_url,
             "issued_at": int(payload.get("issued_at", 0) or 0),
             "expires_at": int(payload.get("expires_at", 0) or 0),
             "label": str(payload.get("label", "") or ""),
@@ -1808,6 +1983,8 @@ def import_wormhole_dm_invite(invite: dict[str, Any], *, alias: str = "") -> dic
         attested=invite_version >= DM_INVITE_VERSION,
     )
     invite_attested = invite_version >= DM_INVITE_VERSION
+    _forget_pending_invite(resolved_peer_id, str(verified.get("peer_id", "") or ""))
+    _replace_pending_contact(str(verified.get("peer_id", "") or ""), resolved_peer_id)
     return {
         "ok": True,
         "peer_id": resolved_peer_id,

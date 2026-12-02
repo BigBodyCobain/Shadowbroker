@@ -620,6 +620,42 @@ def test_open_sender_seal_verifies_in_wormhole(tmp_path, monkeypatch):
     assert opened["seal_verified"] is True
 
 
+def test_seal_to_the_dm_identity_opens_when_the_client_names_the_transport_identity(tmp_path, monkeypatch):
+    # Senders seal to the DM identity from this node's prekey bundle, but the
+    # browser only knows the node's transport identity and opened with that.
+    # Every mail from a new contact then arrived as an unreadable item.
+    _relay, identity_mod = _fresh_mesh_state(tmp_path, monkeypatch)
+    identity = identity_mod.bootstrap_wormhole_identity(force=True)
+
+    from services.mesh.mesh_wormhole_seal import build_sender_seal, open_sender_seal
+
+    built = build_sender_seal(
+        recipient_id=identity["node_id"],
+        recipient_dh_pub=identity["dh_pub_key"],
+        msg_id="dm_test_2",
+        timestamp=1234567890,
+    )
+    assert built["ok"]
+
+    opened = open_sender_seal(
+        sender_seal=built["sender_seal"],
+        candidate_dh_pub=identity["dh_pub_key"],
+        recipient_id="!sb_transport_identity",
+        expected_msg_id="dm_test_2",
+    )
+    assert opened["ok"]
+    assert opened["sender_id"] == identity["node_id"]
+    assert opened["seal_verified"] is True
+
+    wrong_msg = open_sender_seal(
+        sender_seal=built["sender_seal"],
+        candidate_dh_pub=identity["dh_pub_key"],
+        recipient_id="!sb_transport_identity",
+        expected_msg_id="dm_other",
+    )
+    assert wrong_msg["ok"] is False
+
+
 def test_build_sender_seal_uses_saved_contact_dh_key(tmp_path, monkeypatch):
     _relay, identity_mod = _fresh_mesh_state(tmp_path, monkeypatch)
     identity = identity_mod.bootstrap_wormhole_identity(force=True)

@@ -236,27 +236,51 @@ def open_sender_seal(
     if not my_private:
         return {"ok": False, "detail": "Missing Wormhole DH private key"}
 
+    # Senders seal to the DM identity they found in this node's prekey
+    # bundle. The browser knows only the node's transport identity (the DM
+    # identity is kept from it), so a seal addressed to the DM identity is
+    # also tried under that id. The key and the signature still bind the id.
+    own_dm_id = str(identity.get("node_id", "") or "").strip()
+    recipient_candidates = [recipient_id]
+    if own_dm_id and own_dm_id != recipient_id:
+        recipient_candidates.append(own_dm_id)
+
     try:
         seal_version, ephemeral_pub, encoded = _seal_payload_version(sender_seal)
-        if seal_version == "v3":
-            key = _derive_seal_key_v3(my_private, ephemeral_pub, recipient_id, expected_msg_id, ephemeral_pub)
-        elif seal_version == "v2":
-            if not candidate_dh_pub:
-                return {"ok": False, "detail": "candidate_dh_pub required for v2 sender seals"}
-            key = _derive_seal_key_v2(my_private, candidate_dh_pub, recipient_id, expected_msg_id)
-        else:
+        if seal_version == "v2" and not candidate_dh_pub:
+            return {"ok": False, "detail": "candidate_dh_pub required for v2 sender seals"}
+        if seal_version not in ("v2", "v3"):
             if not _legacy_seal_allowed():
                 return {"ok": False, "detail": "Legacy sender seals are disabled in hardened modes"}
             if not candidate_dh_pub:
                 return {"ok": False, "detail": "candidate_dh_pub required for legacy sender seals"}
-            key = _derive_aes_key(my_private, candidate_dh_pub)
+            recipient_candidates = [recipient_id]
         combined = _unb64(encoded)
         iv = combined[:12]
         ciphertext = combined[12:]
-        plaintext = AESGCM(key).decrypt(iv, ciphertext, None).decode("utf-8")
-        seal = json.loads(plaintext)
     except Exception as exc:
         return {"ok": False, "detail": str(exc) or "sender_seal_decrypt_failed"}
+
+    seal: dict[str, Any] | None = None
+    last_error = "sender_seal_decrypt_failed"
+    for candidate_recipient in recipient_candidates:
+        try:
+            if seal_version == "v3":
+                key = _derive_seal_key_v3(
+                    my_private, ephemeral_pub, candidate_recipient, expected_msg_id, ephemeral_pub
+                )
+            elif seal_version == "v2":
+                key = _derive_seal_key_v2(my_private, candidate_dh_pub, candidate_recipient, expected_msg_id)
+            else:
+                key = _derive_aes_key(my_private, candidate_dh_pub)
+            plaintext = AESGCM(key).decrypt(iv, ciphertext, None).decode("utf-8")
+            seal = json.loads(plaintext)
+            recipient_id = candidate_recipient
+            break
+        except Exception as exc:
+            last_error = str(exc) or "sender_seal_decrypt_failed"
+    if not isinstance(seal, dict):
+        return {"ok": False, "detail": last_error}
 
     sender_id = str(seal.get("sender_id", "") or "")
     public_key = str(seal.get("public_key", "") or "")

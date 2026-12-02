@@ -25,7 +25,9 @@ vi.mock('@/mesh/meshIdentity', () => ({
   getDHAlgo: vi.fn(() => 'X25519'),
   getNodeIdentity: vi.fn(() => ({ nodeId: '!sb_self', publicKey: 'pub' })),
   getPublicKeyAlgo: vi.fn(() => 'Ed25519'),
+  getSequence: vi.fn(() => 42),
   nextSequence,
+  setSequence: vi.fn(),
   verifyNodeIdBindingFromPublicKey: vi.fn(async () => true),
 }));
 
@@ -121,5 +123,26 @@ describe('DM transport lock signing', () => {
     const countBody = JSON.parse(fetchMock.mock.calls[1][1].body as string);
     expect(pollBody.transport_lock).toBe('private_strong');
     expect(countBody.transport_lock).toBe('private_strong');
+  });
+
+  it('builds DM sends in normalized order so the real validator accepts them', async () => {
+    const { normalizePayload } = await import('@/mesh/meshProtocol');
+    const mod = await import('@/mesh/meshDmClient');
+
+    await mod.sendDmMessage({
+      apiBase: 'http://localhost:8000',
+      identity,
+      recipientId: '!sb_peer',
+      ciphertext: 'sealed',
+      msgId: 'dm-test-2',
+      timestamp: 123,
+      deliveryClass: 'shared',
+      sessionWelcome: 'welcome',
+    });
+
+    const sent = (validateEventPayload.mock.calls.at(-1) as unknown[] | undefined)?.[1] as Record<string, unknown>;
+    expect(sent.session_welcome).toBe('welcome');
+    // The validator compares JSON text, so key order matters.
+    expect(JSON.stringify(normalizePayload('dm_message', sent as never))).toBe(JSON.stringify(sent));
   });
 });

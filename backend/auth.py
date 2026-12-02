@@ -461,6 +461,13 @@ def _presents_operator_client_token(request: Request) -> bool:
     return hmac.compare_digest(presented.encode(), expected.encode())
 
 
+def is_operator_client(request: Request) -> bool:
+    """True for the operator's own web UI (via its proxy). Status views use
+    it so the UI can tell when the private DM route is ready without an
+    admin-key login; it never unlocks controls."""
+    return operator_origin_allowed(request) and _presents_operator_client_token(request)
+
+
 def require_operator_client(request: Request):
     """The operator's own client: the admin key, or the token the web UI's
     proxy presents (``operator_client_token``). Guards participation routes

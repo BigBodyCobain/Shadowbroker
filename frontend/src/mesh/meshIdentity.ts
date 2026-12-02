@@ -1351,6 +1351,7 @@ export interface Contact {
   invitePinnedDhAlgo?: string;
   invitePinnedPrekeyLookupHandle?: string;
   invitePinnedLookupPeerUrl?: string;
+  replacesPendingPeerId?: string;
   invitePinnedRootFingerprint?: string;
   invitePinnedRootManifestFingerprint?: string;
   invitePinnedRootWitnessPolicyFingerprint?: string;
@@ -1443,6 +1444,7 @@ function sanitizeContact(contact: Partial<Contact> | undefined): Contact {
     invitePinnedDhAlgo: String(contact?.invitePinnedDhAlgo || ''),
     invitePinnedPrekeyLookupHandle: String(contact?.invitePinnedPrekeyLookupHandle || ''),
     invitePinnedLookupPeerUrl: String(contact?.invitePinnedLookupPeerUrl || ''),
+    replacesPendingPeerId: String(contact?.replacesPendingPeerId || ''),
     invitePinnedRootFingerprint: String(contact?.invitePinnedRootFingerprint || ''),
     invitePinnedRootManifestFingerprint: String(contact?.invitePinnedRootManifestFingerprint || ''),
     invitePinnedRootWitnessPolicyFingerprint: String(

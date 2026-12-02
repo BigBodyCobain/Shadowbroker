@@ -216,6 +216,31 @@ describe('gateSessionStream manager', () => {
     });
   });
 
+  it('waits a minute before trying again when there is no admin session', async () => {
+    // Without an admin session every attempt failed at once and was retried
+    // within a second, restarting the open room's long-poll each time.
+    vi.useFakeTimers();
+    try {
+      controlPlaneFetch.mockRejectedValue(new Error('admin_session_required'));
+      const mod = await import('@/mesh/gateSessionStream');
+      const release = mod.retainGateSessionStreamGate('alpha');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(controlPlaneFetch).toHaveBeenCalledTimes(1);
+      expect(mod.getGateSessionStreamStatus()).toMatchObject({
+        phase: 'error',
+        detail: 'admin_session_required',
+      });
+
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(controlPlaneFetch).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(controlPlaneFetch).toHaveBeenCalledTimes(2);
+      release();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('reconnects with retained subscriptions after the stream closes', async () => {
     vi.useFakeTimers();
     try {

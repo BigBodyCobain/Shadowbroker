@@ -76,6 +76,8 @@ export interface DMMessage {
   sender_recovery_state?: SenderRecoveryState;
   plaintext?: string;
   sender_seal?: string;
+  format?: string;
+  session_welcome?: string;
   seal_verified?: boolean;
   seal_resolution_failed?: boolean;
 }

@@ -53,6 +53,10 @@ const gateSessionStreamSubscriptions = new Set<string>();
 const gateSessionStreamGateAccess = new Map<string, GateSessionStreamAccess>();
 const gateSessionStreamGateKeyStatus = new Map<string, GateSessionStreamKeyStatus>();
 const GATE_SESSION_STREAM_RECONNECT_DELAYS_MS = [1_000, 2_000, 4_000, 8_000] as const;
+// The stream needs the operator's admin session. Without one every attempt
+// fails at once, and each attempt restarts the open room's long-poll, so the
+// room keeps its ordinary polling and the stream is retried only now and then.
+const GATE_SESSION_STREAM_NO_SESSION_RETRY_MS = 60_000;
 
 let gateSessionStreamAbort: AbortController | null = null;
 let gateSessionStreamTask: Promise<void> | null = null;
@@ -228,7 +232,7 @@ function handleGateSessionStreamEvent(event: string, payload: unknown): void {
   });
 }
 
-function scheduleGateSessionStreamReconnect(): void {
+function scheduleGateSessionStreamReconnect(minimumDelayMs: number = 0): void {
   syncGateSessionStreamSubscriptionsFromRetains();
   if (!gateSessionStreamSubscriptionSignature()) {
     return;
@@ -236,10 +240,12 @@ function scheduleGateSessionStreamReconnect(): void {
   if (gateSessionStreamStatus.phase === 'disabled' || gateSessionStreamReconnectTimer) {
     return;
   }
-  const delayMs =
+  const delayMs = Math.max(
+    minimumDelayMs,
     GATE_SESSION_STREAM_RECONNECT_DELAYS_MS[
       Math.min(gateSessionStreamReconnectAttempt, GATE_SESSION_STREAM_RECONNECT_DELAYS_MS.length - 1)
-    ];
+    ],
+  );
   gateSessionStreamReconnectAttempt += 1;
   gateSessionStreamReconnectTimer = setTimeout(() => {
     gateSessionStreamReconnectTimer = null;
@@ -471,15 +477,16 @@ export function connectGateSessionStream(options: { enabled?: boolean } = {}): G
       if (controller.signal.aborted) {
         return;
       }
+      const detail =
+        error instanceof Error && error.message ? error.message : 'gate_session_stream_failed';
       updateGateSessionStreamStatus({
         enabled: false,
         phase: 'error',
-        detail:
-          error instanceof Error && error.message
-            ? error.message
-            : 'gate_session_stream_failed',
+        detail,
       });
-      scheduleGateSessionStreamReconnect();
+      scheduleGateSessionStreamReconnect(
+        detail === 'admin_session_required' ? GATE_SESSION_STREAM_NO_SESSION_RETRY_MS : 0,
+      );
     } finally {
       if (gateSessionStreamAbort === controller) {
         gateSessionStreamAbort = null;

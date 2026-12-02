@@ -20,6 +20,91 @@ export function canonicalJson(obj: Record<string, JsonValue>): string {
   return stableStringify(obj);
 }
 
+// Mirrors backend services/mesh/mesh_protocol.py. Private signed writes
+// (DM send, poll, count) must carry a signed_context binding the signature to
+// its endpoint, sequence and payload; the backend rejects them without it.
+export const SIGNED_CONTEXT_FIELD = 'signed_context';
+const SIGNED_CONTEXT_PROTOCOL = 'shadowbroker';
+const SIGNED_CONTEXT_VERSION = 1;
+
+function toInt(value: JsonValue | undefined): number {
+  const num = Number(value ?? 0);
+  return Number.isFinite(num) ? Math.trunc(num) : 0;
+}
+
+export function normalizeSignedContext(value: JsonValue | undefined): Record<string, JsonValue> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const ctx = value as Record<string, JsonValue>;
+  const normalized: Record<string, JsonValue> = {
+    protocol: String(ctx.protocol ?? ''),
+    version: toInt(ctx.version),
+    event_type: String(ctx.event_type ?? ''),
+    kind: String(ctx.kind ?? ''),
+    endpoint: String(ctx.endpoint ?? ''),
+    lane_floor: String(ctx.lane_floor ?? '').trim().toLowerCase(),
+    sequence_domain: String(ctx.sequence_domain ?? ''),
+    node_id: String(ctx.node_id ?? ''),
+    sequence: toInt(ctx.sequence),
+    body_hash: String(ctx.body_hash ?? '').trim().toLowerCase(),
+  };
+  const gateId = String(ctx.gate_id ?? '').trim().toLowerCase();
+  if (gateId) normalized.gate_id = gateId;
+  const recipientId = String(ctx.recipient_id ?? '').trim();
+  if (recipientId) normalized.recipient_id = recipientId;
+  const targetId = String(ctx.target_id ?? '').trim();
+  if (targetId) normalized.target_id = targetId;
+  return normalized;
+}
+
+function copySignedContext(normalized: Record<string, JsonValue>, payload: Record<string, JsonValue>) {
+  const ctx = normalizeSignedContext(payload[SIGNED_CONTEXT_FIELD]);
+  if (ctx) normalized[SIGNED_CONTEXT_FIELD] = ctx;
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+export async function payloadBodyHash(eventType: string, payload: Record<string, JsonValue>): Promise<string> {
+  const base: Record<string, JsonValue> = { ...payload };
+  delete base[SIGNED_CONTEXT_FIELD];
+  const normalized = normalizePayload(eventType, base) as Record<string, JsonValue>;
+  delete normalized[SIGNED_CONTEXT_FIELD];
+  return sha256Hex(canonicalJson(normalized));
+}
+
+export async function buildSignedContext(opts: {
+  eventType: string;
+  kind: string;
+  endpoint: string;
+  sequenceDomain: string;
+  nodeId: string;
+  sequence: number;
+  payload: Record<string, JsonValue>;
+  laneFloor?: string;
+  recipientId?: string;
+  targetId?: string;
+}): Promise<Record<string, JsonValue>> {
+  const context: Record<string, JsonValue> = {
+    protocol: SIGNED_CONTEXT_PROTOCOL,
+    version: SIGNED_CONTEXT_VERSION,
+    event_type: opts.eventType,
+    kind: opts.kind,
+    endpoint: opts.endpoint,
+    lane_floor: String(opts.laneFloor || 'private_strong').trim().toLowerCase(),
+    sequence_domain: opts.sequenceDomain,
+    node_id: opts.nodeId,
+    sequence: Math.trunc(opts.sequence),
+    body_hash: await payloadBodyHash(opts.eventType, opts.payload),
+  };
+  if (opts.recipientId) context.recipient_id = String(opts.recipientId).trim();
+  if (opts.targetId) context.target_id = String(opts.targetId).trim();
+  return context;
+}
+
 export function normalizeMessagePayload(payload: Record<string, JsonValue>) {
   const normalized: Record<string, JsonValue> = {
     message: String(payload.message ?? ''),
@@ -90,6 +175,7 @@ export function normalizeDmKeyPayload(payload: Record<string, JsonValue>) {
   };
   const transportLock = String(payload.transport_lock ?? '').trim().toLowerCase();
   if (transportLock) normalized.transport_lock = transportLock;
+  copySignedContext(normalized, payload);
   return normalized;
 }
 
@@ -119,6 +205,7 @@ export function normalizeDmMessagePayload(payload: Record<string, JsonValue>) {
   if (transportLock) {
     normalized.transport_lock = transportLock;
   }
+  copySignedContext(normalized, payload);
   return normalized;
 }
 
@@ -146,6 +233,7 @@ export function normalizeDmPollPayload(payload: Record<string, JsonValue>) {
   if (transportLock) {
     normalized.transport_lock = transportLock;
   }
+  copySignedContext(normalized, payload);
   return normalized;
 }
 
@@ -162,6 +250,7 @@ export function normalizeDmBlockPayload(payload: Record<string, JsonValue>) {
   if (transportLock) {
     normalized.transport_lock = transportLock;
   }
+  copySignedContext(normalized, payload);
   return normalized;
 }
 

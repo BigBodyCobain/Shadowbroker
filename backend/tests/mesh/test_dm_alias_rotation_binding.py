@@ -129,7 +129,10 @@ def _upsert_root_witnessed_invite_contact(
     )
 
 
-def test_missing_alias_is_issued_lazily_for_verified_contact(tmp_path, monkeypatch):
+def test_missing_alias_is_not_made_up_on_compose(tmp_path, monkeypatch):
+    # An alias only reaches the peer inside a contact accept. One issued
+    # here was never sent, so the peer could not derive the mailbox and every
+    # message to it was lost. Without an agreed alias, mail uses node ids.
     contacts, dead_drop, persona, _metrics = _configure_alias_rotation_runtime(tmp_path, monkeypatch)
 
     _upsert_verified_contact(
@@ -147,12 +150,11 @@ def test_missing_alias_is_issued_lazily_for_verified_contact(tmp_path, monkeypat
     contact = contacts.list_wormhole_dm_contacts()["peer_lazy_issue"]
 
     assert result["ok"] is True
-    assert result["shared_alias"].startswith("dmx_")
-    assert contact["sharedAlias"] == result["shared_alias"]
-    assert int(contact["sharedAliasCounter"]) >= 1
+    assert result["rotated"] is False
+    assert contact["sharedAlias"] == ""
 
 
-def test_local_quorum_contact_still_issues_alias_when_finality_flag_is_off(tmp_path, monkeypatch):
+def test_local_quorum_contact_issues_no_alias_on_compose_when_finality_flag_is_off(tmp_path, monkeypatch):
     contacts, dead_drop, persona, _metrics = _configure_alias_rotation_runtime(tmp_path, monkeypatch)
 
     _upsert_root_witnessed_invite_contact(
@@ -172,7 +174,7 @@ def test_local_quorum_contact_still_issues_alias_when_finality_flag_is_off(tmp_p
     assert contact["trustSummary"]["rootWitnessFinalityMet"] is False
     assert contact["trustSummary"]["verifiedFirstContact"] is True
     assert result["ok"] is True
-    assert result["shared_alias"].startswith("dmx_")
+    assert result["rotated"] is False
 
 
 def test_local_quorum_contact_blocks_alias_issue_when_finality_flag_is_on(tmp_path, monkeypatch):
@@ -200,7 +202,7 @@ def test_local_quorum_contact_blocks_alias_issue_when_finality_flag_is_on(tmp_pa
     assert contact["sharedAlias"] == ""
 
 
-def test_independent_quorum_contact_still_issues_alias_when_finality_flag_is_on(tmp_path, monkeypatch):
+def test_independent_quorum_contact_issues_no_alias_on_compose_when_finality_flag_is_on(tmp_path, monkeypatch):
     contacts, dead_drop, persona, _metrics = _configure_alias_rotation_runtime(tmp_path, monkeypatch)
     monkeypatch.setenv("WORMHOLE_ROOT_WITNESS_FINALITY_ENFORCE", "true")
 
@@ -221,7 +223,7 @@ def test_independent_quorum_contact_still_issues_alias_when_finality_flag_is_on(
     assert contact["trustSummary"]["rootWitnessFinalityMet"] is True
     assert contact["trustSummary"]["verifiedFirstContact"] is True
     assert result["ok"] is True
-    assert result["shared_alias"].startswith("dmx_")
+    assert result["rotated"] is False
 
 
 @pytest.mark.parametrize(

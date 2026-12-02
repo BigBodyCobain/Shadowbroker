@@ -195,6 +195,9 @@ class _SessionBinding:
     session_handle: int
     created_at: int
     restored: bool = False
+    # The initiator's peer has answered on this session, so it joined from
+    # the welcome and later mail no longer needs to carry one.
+    peer_confirmed: bool = False
 
 
 _ALIAS_IDENTITIES: dict[str, int] = {}
@@ -291,6 +294,7 @@ def _serialize_session(binding: _SessionBinding) -> dict[str, Any]:
         "role": binding.role,
         "session_handle": int(binding.session_handle),
         "created_at": int(binding.created_at),
+        "peer_confirmed": bool(binding.peer_confirmed),
     }
 
 
@@ -389,6 +393,7 @@ def _load_state() -> None:
                 role=str(payload.get("role", "initiator") or "initiator"),
                 session_handle=int(payload.get("session_handle", 0) or 0),
                 created_at=int(payload.get("created_at", 0) or 0),
+                peer_confirmed=bool(payload.get("peer_confirmed", False)),
             )
             if (
                 binding.session_id
@@ -786,6 +791,27 @@ def _session_binding(local_alias: str, remote_alias: str) -> _SessionBinding:
     return binding
 
 
+def pending_session_welcome(local_alias: str, remote_alias: str, responder_dh_pub: str) -> str:
+    """The sealed welcome to send again with mail on a session we started,
+    until the peer answers on it. The welcome goes out only with the first
+    message; if that send fails after sealing (offline peer, refused relay),
+    every later message would reach a peer that can never join the session.
+    Empty once the peer has answered, or when it cannot be produced."""
+    _load_state()
+    binding = _SESSIONS.get(_session_id(local_alias, remote_alias))
+    if binding is None or binding.role != "initiator" or binding.peer_confirmed:
+        return ""
+    dh_pub = str(responder_dh_pub or "").strip()
+    if not dh_pub:
+        return ""
+    try:
+        welcome = _privacy_client().dm_session_welcome(binding.session_handle)
+        return _b64(_seal_welcome_for_public_key(welcome, dh_pub))
+    except Exception as exc:
+        logger.debug("pending DM welcome unavailable: %s", type(exc).__name__)
+        return ""
+
+
 def initiate_dm_session(
     local_alias: str,
     remote_alias: str,
@@ -1012,6 +1038,10 @@ def decrypt_dm(local_alias: str, remote_alias: str, ciphertext_b64: str, nonce_b
         raw_plaintext = _privacy_client().dm_decrypt(binding.session_handle, _unb64(ciphertext_b64))
         plaintext = _unpad_plaintext(raw_plaintext)
         _lock_dm_format(local_alias, remote_alias, MLS_DM_FORMAT)
+        if not binding.peer_confirmed:
+            with _STATE_LOCK:
+                binding.peer_confirmed = True
+                _save_state()
         return {
             "ok": True,
             "plaintext": plaintext.decode("utf-8"),

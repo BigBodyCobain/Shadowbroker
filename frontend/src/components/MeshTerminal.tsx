@@ -34,7 +34,7 @@ import {
   migrateLegacyNodeIds,
   type NodeIdentity,
 } from '@/mesh/meshIdentity';
-import { ratchetEncryptDM, ratchetDecryptDM } from '@/mesh/meshDmWorkerClient';
+import { ratchetEncryptDMEnvelope, ratchetDecryptDM } from '@/mesh/meshDmWorkerClient';
 import {
   buildMailboxClaims,
   countDmMailboxes,
@@ -1046,7 +1046,10 @@ export default function MeshTerminal({ isOpen, launchToken = 0, onClose, onDmCou
             }
             let plaintext = '';
             try {
-              plaintext = await ratchetDecryptDM(message.sender_id, message.ciphertext);
+              plaintext = await ratchetDecryptDM(message.sender_id, message.ciphertext, {
+                format: message.format,
+                sessionWelcome: message.session_welcome,
+              });
             } catch {
               const sharedKey = await deriveSharedKey(senderDH);
               plaintext = await decryptDM(message.ciphertext, sharedKey);
@@ -2637,7 +2640,7 @@ export default function MeshTerminal({ isOpen, launchToken = 0, onClose, onDmCou
 
           await ensureRegisteredDmKey(API, nodeIdentity, { force: false });
         // 2. Encrypt via the shared worker ratchet path
-        const ciphertext = await ratchetEncryptDM(recipientId, theirDHPub!, plaintext);
+        const sealed = await ratchetEncryptDMEnvelope(recipientId, theirDHPub!, plaintext);
 
         // 3. Send encrypted blob to server
         const msgId = `dm_${Date.now()}_${nodeIdentity.nodeId.slice(-4)}`;
@@ -2647,7 +2650,9 @@ export default function MeshTerminal({ isOpen, launchToken = 0, onClose, onDmCou
           apiBase: API,
           identity: nodeIdentity,
           recipientId,
-          ciphertext,
+          ciphertext: sealed.ciphertext,
+          format: sealed.format,
+          sessionWelcome: sealed.sessionWelcome,
           msgId,
           timestamp,
           deliveryClass: 'shared',
@@ -4595,7 +4600,10 @@ export default function MeshTerminal({ isOpen, launchToken = 0, onClose, onDmCou
                   }
                   let plaintext = '';
                   try {
-                    plaintext = await ratchetDecryptDM(m.sender_id, m.ciphertext);
+                    plaintext = await ratchetDecryptDM(m.sender_id, m.ciphertext, {
+                      format: m.format,
+                      sessionWelcome: m.session_welcome,
+                    });
                   } catch {
                     const sharedKey = await deriveSharedKey(senderDH);
                     plaintext = await decryptDM(m.ciphertext, sharedKey);
