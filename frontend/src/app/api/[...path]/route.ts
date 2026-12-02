@@ -129,7 +129,16 @@ const LOCAL_HOST_SUFFIXES = ['.localhost', '.local', '.lan', '.internal', '.home
  * localhost, single-label or LAN names, a Tailscale name, or a reverse-proxy
  * name they configured. Only those get the operator-client token.
  */
+function lanModeEnabled(): boolean {
+  return ['1', 'true', 'yes', 'on'].includes(
+    String(process.env.SHADOWBROKER_LAN_MODE || '').trim().toLowerCase(),
+  );
+}
+
 function hostIsOperatorReachable(req: NextRequest): boolean {
+  // LAN mode shares the dashboard with other devices, which can send any
+  // Host header; there every browser signs in with the admin key instead.
+  if (lanModeEnabled()) return false;
   let host = '';
   try {
     host = new URL(requestOwnOrigin(req)).hostname.toLowerCase();

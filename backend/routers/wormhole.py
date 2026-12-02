@@ -14,6 +14,7 @@ from auth import (
     require_admin,
     require_local_operator,
     require_operator_client,
+    require_operator_client_or_admin,
 )
 from limiter import limiter
 
@@ -680,7 +681,7 @@ async def api_wormhole_join(request: Request):
     }
 
 
-@router.post("/api/wormhole/leave", dependencies=[Depends(require_local_operator)])
+@router.post("/api/wormhole/leave", dependencies=[Depends(require_operator_client)])
 @limiter.limit("10/minute")
 async def api_wormhole_leave(request: Request):
     updated = write_wormhole_settings(enabled=False)
@@ -697,7 +698,7 @@ async def api_wormhole_leave(request: Request):
     }
 
 
-@router.get("/api/wormhole/identity", dependencies=[Depends(require_local_operator)])
+@router.get("/api/wormhole/identity", dependencies=[Depends(require_operator_client)])
 @limiter.limit("240/minute")
 async def api_wormhole_identity(request: Request):
     try:
@@ -708,7 +709,7 @@ async def api_wormhole_identity(request: Request):
         raise HTTPException(status_code=500, detail="wormhole_identity_failed") from exc
 
 
-@router.post("/api/wormhole/identity/bootstrap", dependencies=[Depends(require_local_operator)])
+@router.post("/api/wormhole/identity/bootstrap", dependencies=[Depends(require_operator_client)])
 @limiter.limit("10/minute")
 async def api_wormhole_identity_bootstrap(request: Request):
     bootstrap_wormhole_identity()
@@ -747,7 +748,7 @@ async def api_wormhole_dm_invite(
     return export_wormhole_dm_invite(label=label, expires_in_s=expires_in_s)
 
 
-@router.get("/api/wormhole/dm/invite/handles", dependencies=[Depends(require_local_operator)])
+@router.get("/api/wormhole/dm/invite/handles", dependencies=[Depends(require_operator_client)])
 @limiter.limit("240/minute")
 async def api_wormhole_dm_invite_handles(request: Request):
     return list_prekey_lookup_handle_records_for_ui()
@@ -763,13 +764,13 @@ async def api_wormhole_dm_invite_handle_update(
     return rename_prekey_lookup_handle(handle, str(body.label or "").strip())
 
 
-@router.delete("/api/wormhole/dm/invite/handles/{handle}", dependencies=[Depends(require_local_operator)])
+@router.delete("/api/wormhole/dm/invite/handles/{handle}", dependencies=[Depends(require_operator_client)])
 @limiter.limit("30/minute")
 async def api_wormhole_dm_invite_handle_revoke(request: Request, handle: str):
     return revoke_prekey_lookup_handle(handle)
 
 
-@router.post("/api/wormhole/dm/invite/import", dependencies=[Depends(require_local_operator)])
+@router.post("/api/wormhole/dm/invite/import", dependencies=[Depends(require_operator_client)])
 @limiter.limit("30/minute")
 async def api_wormhole_dm_invite_import(request: Request, body: WormholeDmInviteImportRequest):
     return import_wormhole_dm_invite(
@@ -778,7 +779,7 @@ async def api_wormhole_dm_invite_import(request: Request, body: WormholeDmInvite
     )
 
 
-@router.post("/api/wormhole/sign", dependencies=[Depends(require_local_operator)])
+@router.post("/api/wormhole/sign", dependencies=[Depends(require_operator_client)])
 @limiter.limit("30/minute")
 async def api_wormhole_sign(request: Request, body: WormholeSignRequest):
     event_type = str(body.event_type or "")
@@ -807,7 +808,7 @@ async def api_wormhole_sign(request: Request, body: WormholeSignRequest):
     )
 
 
-@router.post("/api/wormhole/gate/enter", dependencies=[Depends(require_local_operator)])
+@router.post("/api/wormhole/gate/enter", dependencies=[Depends(require_operator_client)])
 @limiter.limit("20/minute")
 async def api_wormhole_gate_enter(request: Request, body: WormholeGateRequest):
     gate_id = str(body.gate_id or "")
@@ -821,7 +822,7 @@ async def api_wormhole_gate_enter(request: Request, body: WormholeGateRequest):
     return result
 
 
-@router.post("/api/wormhole/gate/leave", dependencies=[Depends(require_local_operator)])
+@router.post("/api/wormhole/gate/leave", dependencies=[Depends(require_operator_client)])
 @limiter.limit("20/minute")
 async def api_wormhole_gate_leave(request: Request, body: WormholeGateRequest):
     return leave_gate(str(body.gate_id or ""))
@@ -833,20 +834,20 @@ async def api_wormhole_gate_identity(request: Request, gate_id: str):
     return get_active_gate_identity(gate_id)
 
 
-@router.get("/api/wormhole/gate/{gate_id}/personas", dependencies=[Depends(require_local_operator)])
+@router.get("/api/wormhole/gate/{gate_id}/personas", dependencies=[Depends(require_operator_client)])
 @limiter.limit("30/minute")
 async def api_wormhole_gate_personas(request: Request, gate_id: str):
     return list_gate_personas(gate_id)
 
 
-@router.get("/api/wormhole/gate/{gate_id}/key", dependencies=[Depends(require_local_operator)])
+@router.get("/api/wormhole/gate/{gate_id}/key", dependencies=[Depends(require_operator_client)])
 @limiter.limit("30/minute")
 async def api_wormhole_gate_key_status(request: Request, gate_id: str):
     import main as _m
     return await _m.api_wormhole_gate_key_status(request, gate_id)
 
 
-@router.post("/api/wormhole/gate/key/rotate", dependencies=[Depends(require_local_operator)])
+@router.post("/api/wormhole/gate/key/rotate", dependencies=[Depends(require_operator_client)])
 @limiter.limit("10/minute")
 async def api_wormhole_gate_key_rotate(request: Request, body: WormholeGateRotateRequest):
     gate_id = str(body.gate_id or "")
@@ -863,7 +864,7 @@ async def api_wormhole_gate_key_rotate(request: Request, body: WormholeGateRotat
     return result
 
 
-@router.post("/api/wormhole/gate/persona/create", dependencies=[Depends(require_local_operator)])
+@router.post("/api/wormhole/gate/persona/create", dependencies=[Depends(require_operator_client)])
 @limiter.limit("20/minute")
 async def api_wormhole_gate_persona_create(
     request: Request, body: WormholeGatePersonaCreateRequest
@@ -879,7 +880,7 @@ async def api_wormhole_gate_persona_create(
     return result
 
 
-@router.post("/api/wormhole/gate/persona/activate", dependencies=[Depends(require_local_operator)])
+@router.post("/api/wormhole/gate/persona/activate", dependencies=[Depends(require_operator_client)])
 @limiter.limit("20/minute")
 async def api_wormhole_gate_persona_activate(
     request: Request, body: WormholeGatePersonaActivateRequest
@@ -895,7 +896,7 @@ async def api_wormhole_gate_persona_activate(
     return result
 
 
-@router.post("/api/wormhole/gate/persona/clear", dependencies=[Depends(require_local_operator)])
+@router.post("/api/wormhole/gate/persona/clear", dependencies=[Depends(require_operator_client)])
 @limiter.limit("20/minute")
 async def api_wormhole_gate_persona_clear(request: Request, body: WormholeGateRequest):
     gate_id = str(body.gate_id or "")
@@ -909,7 +910,7 @@ async def api_wormhole_gate_persona_clear(request: Request, body: WormholeGateRe
     return result
 
 
-@router.post("/api/wormhole/gate/persona/retire", dependencies=[Depends(require_local_operator)])
+@router.post("/api/wormhole/gate/persona/retire", dependencies=[Depends(require_operator_client)])
 @limiter.limit("20/minute")
 async def api_wormhole_gate_persona_retire(
     request: Request, body: WormholeGatePersonaActivateRequest
@@ -940,7 +941,7 @@ async def api_wormhole_gate_key_grant(request: Request, body: WormholeGateKeyGra
     )
 
 
-@router.post("/api/wormhole/gate/invite", dependencies=[Depends(require_local_operator)])
+@router.post("/api/wormhole/gate/invite", dependencies=[Depends(require_operator_client)])
 @limiter.limit("20/minute")
 async def api_wormhole_gate_invite(request: Request, body: WormholeGateInviteRequest):
     from services.mesh.mesh_gate_invites import send_gate_invite
@@ -953,7 +954,7 @@ async def api_wormhole_gate_invite(request: Request, body: WormholeGateInviteReq
     )
 
 
-@router.get("/api/wormhole/gate/invites", dependencies=[Depends(require_local_operator)])
+@router.get("/api/wormhole/gate/invites", dependencies=[Depends(require_operator_client)])
 @limiter.limit("60/minute")
 async def api_wormhole_gate_invites(request: Request):
     from services.mesh.mesh_gate_invites import list_pending_gate_invites
@@ -961,7 +962,7 @@ async def api_wormhole_gate_invites(request: Request):
     return list_pending_gate_invites()
 
 
-@router.post("/api/wormhole/gate/invite/accept", dependencies=[Depends(require_local_operator)])
+@router.post("/api/wormhole/gate/invite/accept", dependencies=[Depends(require_operator_client)])
 @limiter.limit("20/minute")
 async def api_wormhole_gate_invite_accept(request: Request, body: WormholeGateInviteDecisionRequest):
     from services.mesh.mesh_gate_invites import accept_gate_invite
@@ -969,7 +970,7 @@ async def api_wormhole_gate_invite_accept(request: Request, body: WormholeGateIn
     return await asyncio.to_thread(accept_gate_invite, str(body.invite_id or ""))
 
 
-@router.post("/api/wormhole/gate/invite/decline", dependencies=[Depends(require_local_operator)])
+@router.post("/api/wormhole/gate/invite/decline", dependencies=[Depends(require_operator_client)])
 @limiter.limit("20/minute")
 async def api_wormhole_gate_invite_decline(request: Request, body: WormholeGateInviteDecisionRequest):
     from services.mesh.mesh_gate_invites import decline_gate_invite
@@ -977,7 +978,7 @@ async def api_wormhole_gate_invite_decline(request: Request, body: WormholeGateI
     return decline_gate_invite(str(body.invite_id or ""))
 
 
-@router.post("/api/wormhole/gate/key/rekey", dependencies=[Depends(require_local_operator)])
+@router.post("/api/wormhole/gate/key/rekey", dependencies=[Depends(require_operator_client)])
 @limiter.limit("10/minute")
 async def api_wormhole_gate_key_rekey(request: Request, body: WormholeGateKeyRekeyRequest):
     from services.mesh.mesh_gate_invites import rotate_gate_key
@@ -990,7 +991,7 @@ async def api_wormhole_gate_key_rekey(request: Request, body: WormholeGateKeyRek
     )
 
 
-@router.get("/api/wormhole/gate/{gate_id}/key/sharing", dependencies=[Depends(require_local_operator)])
+@router.get("/api/wormhole/gate/{gate_id}/key/sharing", dependencies=[Depends(require_operator_client)])
 @limiter.limit("60/minute")
 async def api_wormhole_gate_key_sharing(request: Request, gate_id: str):
     from services.mesh.mesh_gate_invites import gate_key_status
@@ -1029,14 +1030,14 @@ def _backend_gate_encrypted_reply_to_guard(
     }
 
 
-@router.post("/api/wormhole/gate/message/compose", dependencies=[Depends(require_local_operator)])
+@router.post("/api/wormhole/gate/message/compose", dependencies=[Depends(require_operator_client)])
 @limiter.limit("30/minute")
 async def api_wormhole_gate_message_compose(request: Request, body: WormholeGateComposeRequest):
     import main as _m
     return await _m.api_wormhole_gate_message_compose(request, body)
 
 
-@router.post("/api/wormhole/gate/message/sign-encrypted", dependencies=[Depends(require_local_operator)])
+@router.post("/api/wormhole/gate/message/sign-encrypted", dependencies=[Depends(require_operator_client)])
 @limiter.limit("30/minute")
 async def api_wormhole_gate_message_sign_encrypted(
     request: Request,
@@ -1056,7 +1057,7 @@ async def api_wormhole_gate_message_post_encrypted(
     return await _m.api_wormhole_gate_message_post_encrypted(request, body)
 
 
-@router.post("/api/wormhole/gate/message/post", dependencies=[Depends(require_local_operator)])
+@router.post("/api/wormhole/gate/message/post", dependencies=[Depends(require_operator_client)])
 @limiter.limit("30/minute")
 async def api_wormhole_gate_message_post(request: Request, body: WormholeGateComposeRequest):
     import main as _m
@@ -1082,28 +1083,28 @@ def _backend_gate_decrypt_guard(
     }
 
 
-@router.post("/api/wormhole/gate/message/decrypt", dependencies=[Depends(require_local_operator)])
+@router.post("/api/wormhole/gate/message/decrypt", dependencies=[Depends(require_operator_client)])
 @limiter.limit("60/minute")
 async def api_wormhole_gate_message_decrypt(request: Request, body: WormholeGateDecryptRequest):
     import main as _m
     return await _m.api_wormhole_gate_message_decrypt(request, body)
 
 
-@router.post("/api/wormhole/gate/messages/decrypt", dependencies=[Depends(require_local_operator)])
+@router.post("/api/wormhole/gate/messages/decrypt", dependencies=[Depends(require_operator_client)])
 @limiter.limit("60/minute")
 async def api_wormhole_gate_messages_decrypt(request: Request, body: WormholeGateDecryptBatchRequest):
     import main as _m
     return await _m.api_wormhole_gate_messages_decrypt(request, body)
 
 
-@router.post("/api/wormhole/gate/state/export", dependencies=[Depends(require_local_operator)])
+@router.post("/api/wormhole/gate/state/export", dependencies=[Depends(require_operator_client)])
 @limiter.limit("30/minute")
 async def api_wormhole_gate_state_export(request: Request, body: WormholeGateRequest):
     import main as _m
     return await _m.api_wormhole_gate_state_export(request, body)
 
 
-@router.post("/api/wormhole/gate/proof", dependencies=[Depends(require_local_operator)])
+@router.post("/api/wormhole/gate/proof", dependencies=[Depends(require_operator_client)])
 @limiter.limit("30/minute")
 async def api_wormhole_gate_proof(request: Request, body: WormholeGateRequest):
     proof = _sign_gate_access_proof(str(body.gate_id or ""))
@@ -1112,13 +1113,13 @@ async def api_wormhole_gate_proof(request: Request, body: WormholeGateRequest):
     return proof
 
 
-@router.post("/api/wormhole/sign-raw", dependencies=[Depends(require_local_operator)])
+@router.post("/api/wormhole/sign-raw", dependencies=[Depends(require_operator_client)])
 @limiter.limit("30/minute")
 async def api_wormhole_sign_raw(request: Request, body: WormholeSignRawRequest):
     return sign_wormhole_message(str(body.message or ""))
 
 
-@router.post("/api/wormhole/dm/register-key", dependencies=[Depends(require_admin)])
+@router.post("/api/wormhole/dm/register-key", dependencies=[Depends(require_operator_client_or_admin)])
 @limiter.limit("10/minute")
 async def api_wormhole_dm_register_key(request: Request):
     result = register_wormhole_dm_key()
@@ -1154,7 +1155,7 @@ async def api_wormhole_dm_prekey_register(request: Request):
     return response
 
 
-@router.post("/api/wormhole/dm/bootstrap-encrypt", dependencies=[Depends(require_admin)])
+@router.post("/api/wormhole/dm/bootstrap-encrypt", dependencies=[Depends(require_operator_client_or_admin)])
 @limiter.limit("30/minute")
 async def api_wormhole_dm_bootstrap_encrypt(request: Request, body: WormholeDmBootstrapEncryptRequest):
     return bootstrap_encrypt_for_peer(
@@ -1163,7 +1164,7 @@ async def api_wormhole_dm_bootstrap_encrypt(request: Request, body: WormholeDmBo
     )
 
 
-@router.post("/api/wormhole/dm/bootstrap-decrypt", dependencies=[Depends(require_admin)])
+@router.post("/api/wormhole/dm/bootstrap-decrypt", dependencies=[Depends(require_operator_client_or_admin)])
 @limiter.limit("60/minute")
 async def api_wormhole_dm_bootstrap_decrypt(request: Request, body: WormholeDmBootstrapDecryptRequest):
     return bootstrap_decrypt_from_sender(
@@ -1190,7 +1191,7 @@ async def api_wormhole_dm_connect_contact(request: Request, body: WormholeDmConn
     )
 
 
-@router.post("/api/wormhole/dm/sender-token", dependencies=[Depends(require_local_operator)])
+@router.post("/api/wormhole/dm/sender-token", dependencies=[Depends(require_operator_client)])
 @limiter.limit("60/minute")
 async def api_wormhole_dm_sender_token(request: Request, body: WormholeDmSenderTokenRequest):
     if _safe_int(body.count or 1, 1) > 1:
@@ -1207,7 +1208,7 @@ async def api_wormhole_dm_sender_token(request: Request, body: WormholeDmSenderT
     )
 
 
-@router.post("/api/wormhole/dm/open-seal", dependencies=[Depends(require_admin)])
+@router.post("/api/wormhole/dm/open-seal", dependencies=[Depends(require_operator_client_or_admin)])
 @limiter.limit("120/minute")
 async def api_wormhole_dm_open_seal(request: Request, body: WormholeOpenSealRequest):
     return open_sender_seal(
@@ -1218,7 +1219,7 @@ async def api_wormhole_dm_open_seal(request: Request, body: WormholeOpenSealRequ
     )
 
 
-@router.post("/api/wormhole/dm/build-seal", dependencies=[Depends(require_admin)])
+@router.post("/api/wormhole/dm/build-seal", dependencies=[Depends(require_operator_client_or_admin)])
 @limiter.limit("60/minute")
 async def api_wormhole_dm_build_seal(request: Request, body: WormholeBuildSealRequest):
     return build_sender_seal(
@@ -1229,7 +1230,7 @@ async def api_wormhole_dm_build_seal(request: Request, body: WormholeBuildSealRe
     )
 
 
-@router.post("/api/wormhole/dm/dead-drop-token", dependencies=[Depends(require_admin)])
+@router.post("/api/wormhole/dm/dead-drop-token", dependencies=[Depends(require_operator_client_or_admin)])
 @limiter.limit("60/minute")
 async def api_wormhole_dm_dead_drop_token(request: Request, body: WormholeDeadDropTokenRequest):
     try:
@@ -1243,7 +1244,7 @@ async def api_wormhole_dm_dead_drop_token(request: Request, body: WormholeDeadDr
         return {"ok": False, "detail": str(exc) or "dead_drop_token_failed"}
 
 
-@router.post("/api/wormhole/dm/pairwise-alias", dependencies=[Depends(require_admin)])
+@router.post("/api/wormhole/dm/pairwise-alias", dependencies=[Depends(require_operator_client_or_admin)])
 @limiter.limit("30/minute")
 async def api_wormhole_dm_pairwise_alias(request: Request, body: WormholePairwiseAliasRequest):
     return issue_pairwise_dm_alias(
@@ -1252,7 +1253,7 @@ async def api_wormhole_dm_pairwise_alias(request: Request, body: WormholePairwis
     )
 
 
-@router.post("/api/wormhole/dm/pairwise-alias/rotate", dependencies=[Depends(require_admin)])
+@router.post("/api/wormhole/dm/pairwise-alias/rotate", dependencies=[Depends(require_operator_client_or_admin)])
 @limiter.limit("30/minute")
 async def api_wormhole_dm_pairwise_alias_rotate(
     request: Request, body: WormholePairwiseAliasRotateRequest
@@ -1264,7 +1265,7 @@ async def api_wormhole_dm_pairwise_alias_rotate(
     )
 
 
-@router.post("/api/wormhole/dm/dead-drop-tokens", dependencies=[Depends(require_admin)])
+@router.post("/api/wormhole/dm/dead-drop-tokens", dependencies=[Depends(require_operator_client_or_admin)])
 @limiter.limit("30/minute")
 async def api_wormhole_dm_dead_drop_tokens(request: Request, body: WormholeDeadDropContactsRequest):
     try:
@@ -1277,7 +1278,7 @@ async def api_wormhole_dm_dead_drop_tokens(request: Request, body: WormholeDeadD
         return {"ok": False, "detail": str(exc) or "dead_drop_tokens_failed", "tokens": []}
 
 
-@router.post("/api/wormhole/dm/sas", dependencies=[Depends(require_admin)])
+@router.post("/api/wormhole/dm/sas", dependencies=[Depends(require_operator_client_or_admin)])
 @limiter.limit("60/minute")
 async def api_wormhole_dm_sas(request: Request, body: WormholeSasRequest):
     return derive_sas_phrase(
@@ -1288,7 +1289,7 @@ async def api_wormhole_dm_sas(request: Request, body: WormholeSasRequest):
     )
 
 
-@router.post("/api/wormhole/dm/encrypt", dependencies=[Depends(require_admin)])
+@router.post("/api/wormhole/dm/encrypt", dependencies=[Depends(require_operator_client_or_admin)])
 @limiter.limit("60/minute")
 async def api_wormhole_dm_encrypt(request: Request, body: WormholeDmEncryptRequest):
     return compose_wormhole_dm(
@@ -1319,7 +1320,7 @@ async def api_wormhole_dm_compose(request: Request, body: WormholeDmComposeReque
     )
 
 
-@router.post("/api/wormhole/dm/decrypt", dependencies=[Depends(require_admin)])
+@router.post("/api/wormhole/dm/decrypt", dependencies=[Depends(require_operator_client_or_admin)])
 @limiter.limit("120/minute")
 async def api_wormhole_dm_decrypt(request: Request, body: WormholeDmDecryptRequest):
     return decrypt_wormhole_dm_envelope(
@@ -1350,7 +1351,7 @@ async def api_wormhole_dm_mls_reset(request: Request):
     return {"ok": True}
 
 
-@router.post("/api/wormhole/dm/reset", dependencies=[Depends(require_admin)])
+@router.post("/api/wormhole/dm/reset", dependencies=[Depends(require_operator_client_or_admin)])
 @limiter.limit("30/minute")
 async def api_wormhole_dm_reset(request: Request, body: WormholeDmResetRequest):
     return reset_wormhole_dm_ratchet(
@@ -1358,7 +1359,7 @@ async def api_wormhole_dm_reset(request: Request, body: WormholeDmResetRequest):
     )
 
 
-@router.post("/api/wormhole/dm/selftest", dependencies=[Depends(require_local_operator)])
+@router.post("/api/wormhole/dm/selftest", dependencies=[Depends(require_operator_client)])
 @limiter.limit("10/minute")
 async def api_wormhole_dm_selftest(request: Request, body: WormholeDmSelftestRequest):
     presented = str(request.headers.get("X-Admin-Key", "") or "").strip()
@@ -1369,7 +1370,7 @@ async def api_wormhole_dm_selftest(request: Request, body: WormholeDmSelftestReq
     return run_dm_selftest(message=str(body.message or ""))
 
 
-@router.get("/api/wormhole/dm/contacts", dependencies=[Depends(require_admin)])
+@router.get("/api/wormhole/dm/contacts", dependencies=[Depends(require_operator_client_or_admin)])
 @limiter.limit("60/minute")
 async def api_wormhole_dm_contacts(request: Request):
     from services.mesh.mesh_wormhole_contacts import list_wormhole_dm_contacts
@@ -1381,7 +1382,7 @@ async def api_wormhole_dm_contacts(request: Request):
         raise HTTPException(status_code=500, detail="wormhole_dm_contacts_failed") from exc
 
 
-@router.put("/api/wormhole/dm/contact", dependencies=[Depends(require_admin)])
+@router.put("/api/wormhole/dm/contact", dependencies=[Depends(require_operator_client_or_admin)])
 @limiter.limit("60/minute")
 async def api_wormhole_dm_contact_put(request: Request):
     body = await request.json()
@@ -1400,7 +1401,7 @@ async def api_wormhole_dm_contact_put(request: Request):
     return {"ok": True, "peer_id": peer_id, "contact": contact}
 
 
-@router.delete("/api/wormhole/dm/contact/{peer_id}", dependencies=[Depends(require_admin)])
+@router.delete("/api/wormhole/dm/contact/{peer_id}", dependencies=[Depends(require_operator_client_or_admin)])
 @limiter.limit("60/minute")
 async def api_wormhole_dm_contact_delete(request: Request, peer_id: str):
     from services.mesh.mesh_wormhole_contacts import delete_wormhole_dm_contact
@@ -1409,7 +1410,7 @@ async def api_wormhole_dm_contact_delete(request: Request, peer_id: str):
     return {"ok": True, "peer_id": peer_id, "deleted": deleted}
 
 
-@router.post("/api/wormhole/dm/contact/{peer_id}/sever", dependencies=[Depends(require_admin)])
+@router.post("/api/wormhole/dm/contact/{peer_id}/sever", dependencies=[Depends(require_operator_client_or_admin)])
 @limiter.limit("60/minute")
 async def api_wormhole_dm_contact_sever(request: Request, peer_id: str):
     from services.mesh.mesh_wormhole_contacts import sever_wormhole_dm_contact
@@ -1463,13 +1464,13 @@ def _reticulum_preferences() -> dict[str, Any]:
     }
 
 
-@router.get("/api/wormhole/reticulum-preferences", dependencies=[Depends(require_local_operator)])
+@router.get("/api/wormhole/reticulum-preferences", dependencies=[Depends(require_operator_client)])
 @limiter.limit("60/minute")
 async def api_get_reticulum_preferences(request: Request):
     return _reticulum_preferences()
 
 
-@router.put("/api/wormhole/reticulum-preferences", dependencies=[Depends(require_local_operator)])
+@router.put("/api/wormhole/reticulum-preferences", dependencies=[Depends(require_operator_client)])
 @limiter.limit("30/minute")
 async def api_put_reticulum_preferences(request: Request, body: ReticulumPreferencesRequest):
     fallback = body.rns_direct_fallback
@@ -1501,7 +1502,7 @@ async def api_wormhole_status(request: Request):
 
 @router.get(
     "/api/wormhole/private-delivery/{item_id}",
-    dependencies=[Depends(require_local_operator)],
+    dependencies=[Depends(require_operator_client)],
 )
 @limiter.limit("120/minute")
 async def api_wormhole_private_delivery_item(request: Request, item_id: str):
@@ -1518,7 +1519,7 @@ async def api_wormhole_private_delivery_item(request: Request, item_id: str):
     return {"ok": True, "item": item}
 
 
-@router.post("/api/wormhole/private-delivery/{item_id}/action", dependencies=[Depends(require_local_operator)])
+@router.post("/api/wormhole/private-delivery/{item_id}/action", dependencies=[Depends(require_operator_client)])
 @limiter.limit("30/minute")
 async def api_wormhole_private_delivery_action(
     request: Request,
@@ -1591,7 +1592,7 @@ async def api_wormhole_health(request: Request):
     return _redact_wormhole_status(full_state, authenticated=ok)
 
 
-@router.post("/api/wormhole/connect", dependencies=[Depends(require_local_operator)])
+@router.post("/api/wormhole/connect", dependencies=[Depends(require_operator_client)])
 @limiter.limit("10/minute")
 async def api_wormhole_connect(request: Request):
     settings = read_wormhole_settings()
@@ -1600,7 +1601,7 @@ async def api_wormhole_connect(request: Request):
     return connect_wormhole(reason="api_connect")
 
 
-@router.post("/api/wormhole/disconnect", dependencies=[Depends(require_admin)])
+@router.post("/api/wormhole/disconnect", dependencies=[Depends(require_operator_client_or_admin)])
 @limiter.limit("10/minute")
 async def api_wormhole_disconnect(request: Request):
     settings = read_wormhole_settings()

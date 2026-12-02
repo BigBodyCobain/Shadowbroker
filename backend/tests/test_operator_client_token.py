@@ -59,16 +59,24 @@ def test_admin_key_still_works(client):
     assert client.post("/join", headers={"X-Admin-Key": ADMIN_KEY}).status_code == 200
 
 
-def test_token_is_refused_from_a_foreign_origin(client):
+def test_foreign_origin_without_the_token_is_refused(client):
     resp = client.post(
         "/join",
-        headers={
-            auth.OPERATOR_CLIENT_HEADER: _expected_token(),
-            "Origin": "https://evil.example",
-            "Sec-Fetch-Site": "cross-site",
-        },
+        headers={"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"},
     )
     assert resp.status_code == 403
+
+
+def test_token_stands_for_the_proxys_origin_check(client):
+    # The proxy attaches the token only after its own same-origin check
+    # (frontend requestOrigin.ts) passed, for the page's real origin on any
+    # port. The browser's Origin header then need not be on the backend's
+    # fixed localhost:3000 list.
+    resp = client.post(
+        "/join",
+        headers={auth.OPERATOR_CLIENT_HEADER: _expected_token(), "Origin": "http://localhost:3301"},
+    )
+    assert resp.status_code == 200
 
 
 def test_token_does_not_unlock_admin_routes(client):

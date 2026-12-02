@@ -120,8 +120,16 @@ ShadowBroker includes an optional **Shodan connector** for operator-supplied API
 ```bash
 git clone https://github.com/bigbodycobain/Shadowbroker.git
 cd Shadowbroker
+echo "ADMIN_KEY=$(openssl rand -hex 32)" > .env   # first time only: your private admin key
 docker compose pull
 docker compose up -d
+```
+
+On Windows PowerShell, create the key with:
+
+```powershell
+$bytes = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+"ADMIN_KEY=" + (-join ($bytes | ForEach-Object { $_.ToString('x2') })) | Set-Content -Encoding ascii .env
 ```
 
 ### From GitLab (uses GitLab Container Registry)
@@ -129,6 +137,7 @@ docker compose up -d
 ```bash
 git clone https://gitlab.com/bigbodycobain/Shadowbroker.git
 cd Shadowbroker
+echo "ADMIN_KEY=$(openssl rand -hex 32)" > .env   # first time only: your private admin key
 docker compose -f docker-compose.yml -f docker-compose.gitlab.yml pull
 docker compose -f docker-compose.yml -f docker-compose.gitlab.yml up -d
 ```
@@ -136,6 +145,8 @@ docker compose -f docker-compose.yml -f docker-compose.gitlab.yml up -d
 Both paths produce identical containers — same source, same CI, same images byte-for-byte. Pick whichever ecosystem you already use.
 
 Open `http://localhost:3000` to view the dashboard! *(Requires [Docker Desktop](https://www.docker.com/products/docker-desktop/) or Docker Engine)*
+
+> **What the admin key is for:** `docker compose` refuses to start without `ADMIN_KEY` in `.env`. It unlocks Settings, API keys and other operator tools in the dashboard, so keep it private. Joining InfoNet, gates and DMs work without it from the browser on the same computer. In LAN mode (`SHADOWBROKER_LAN_MODE=true`) every browser signs in with the admin key first.
 
 > **Join the private InfoNet swarm (sb-testnet-0):** Click **NODE** in the dashboard, or run `./meshnode.sh` for a headless participant. No manual peer list — fleet defaults discover the seed and pull the signed manifest automatically. Set `MESH_INFONET_FLEET_JOIN=false` in `.env` for a private solo node.
 
@@ -195,6 +206,8 @@ cd ..
 rm -rf Shadowbroker
 git clone https://github.com/bigbodycobain/Shadowbroker.git
 cd Shadowbroker
+# put your backed-up .env back here (it holds ADMIN_KEY), or create a new key:
+echo "ADMIN_KEY=$(openssl rand -hex 32)" > .env   # first time only: your private admin key
 docker compose pull
 docker compose up -d
 ```

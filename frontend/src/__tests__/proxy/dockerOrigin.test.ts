@@ -52,6 +52,11 @@ describe('operator-client token behind a 0.0.0.0 bind', () => {
     expect(await forwardedToken('localhost:3000')).toMatch(/^[0-9a-f]{64}$/);
   });
 
+  it('is not sent in LAN mode, where every browser signs in', async () => {
+    vi.stubEnv('SHADOWBROKER_LAN_MODE', 'true');
+    expect(await forwardedToken('localhost:3000')).toBeNull();
+  });
+
   it('is not sent for a public DNS name pointed at the node', async () => {
     expect(await forwardedToken('rebind.attacker.example:3000')).toBeNull();
   });

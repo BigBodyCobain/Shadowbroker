@@ -373,6 +373,12 @@ def _is_trusted_local_runtime_host(host: str) -> bool:
 
 def operator_origin_allowed(request: Request) -> bool:
     """Browser provenance is checked independently of credentials and source IP."""
+    # The web UI's proxy presents the operator-client token only after its
+    # own same-origin check passed (frontend requestOrigin.ts), so the token
+    # proves the origin; without it the browser's Origin header would have
+    # to match a fixed list, and a UI on any port other than 3000 failed.
+    if _presents_operator_client_token(request):
+        return True
     origin = str(request.headers.get("origin", "") or "").strip()
     site = str(request.headers.get("sec-fetch-site", "") or "").lower()
     if not origin:
@@ -444,6 +450,10 @@ def operator_client_token(admin_key: str | None = None) -> str:
 
 
 def _presents_operator_client_token(request: Request) -> bool:
+    # In LAN mode other devices can reach the frontend and claim any Host,
+    # so no browser is implicitly the operator's own: everyone signs in.
+    if _lan_mode_enabled():
+        return False
     expected = operator_client_token()
     presented = str(request.headers.get(OPERATOR_CLIENT_HEADER, "") or "").strip()
     if not expected or not presented:
@@ -460,6 +470,14 @@ def require_operator_client(request: Request):
     if operator_origin_allowed(request) and _presents_operator_client_token(request):
         return
     require_local_operator(request)
+
+
+def require_operator_client_or_admin(request: Request):
+    """Like ``require_operator_client`` for routes that also take scoped
+    admin tokens: the web UI's operator-client token, or ``require_admin``."""
+    if operator_origin_allowed(request) and _presents_operator_client_token(request):
+        return
+    require_admin(request)
 
 
 # ---------------------------------------------------------------------------
