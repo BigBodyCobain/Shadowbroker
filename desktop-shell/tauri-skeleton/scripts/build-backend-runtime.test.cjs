@@ -106,3 +106,58 @@ test('bundle validation rejects pyvenv.cfg and developer home paths', () => {
     fs.rmSync(temp, { recursive: true, force: true });
   }
 });
+
+test('only git-tracked backend files and node_modules are staged', () => {
+  const tracked = new Set(['services', path.join('services', 'config.py'), 'main.py']);
+  const copies = (rel) =>
+    shouldCopyBackendPath(path.join(backendDir, rel), 'linux', 'venv', tracked);
+
+  assert.equal(copies('main.py'), true);
+  assert.equal(copies(path.join('services', 'config.py')), true);
+  assert.equal(copies(path.join('node_modules', 'ws', 'index.js')), true);
+  // Local leftovers that are not in git never ship.
+  assert.equal(copies(path.join('graphify-out', 'graph.json')), false);
+  assert.equal(copies(path.join('venv-nov13', 'pyvenv.cfg')), false);
+  assert.equal(copies(path.join('services', 'ais_cache.json')), false);
+  assert.equal(copies('notes.md'), false);
+});
+
+test('graphify output is never staged even if it were tracked', () => {
+  const tracked = new Set(['graphify-out', path.join('graphify-out', 'graph.json')]);
+  assert.equal(
+    shouldCopyBackendPath(path.join(backendDir, 'graphify-out', 'graph.json'), 'linux', 'venv', tracked),
+    false,
+  );
+});
+
+test('the leak check also finds escaped, binary and large-file paths', () => {
+  const { findBuildMachinePaths, buildMachinePaths } = require('./build-privacy.cjs');
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-privacy-scan-test-'));
+  const home = path.win32.join('C:', 'Users', 'developer');
+  const needles = buildMachinePaths([], path.win32.join('D:', 'src', 'Shadowbroker'), home);
+  const write = (name, data) => fs.writeFileSync(path.join(temp, name), data);
+  try {
+    write('clean.txt', 'nothing here\n');
+    write('json.json', JSON.stringify({ path: path.win32.join(home, 'Shadowbroker', 'main.py') }));
+    write('slash.js', 'x("c:/users/developer/.cargo/registry/src/lib.rs")');
+    write('binary.dll', Buffer.concat([Buffer.from([0, 1, 2]), Buffer.from(path.win32.join(home, 'lib.rs'))]));
+    write('wide.exe', Buffer.from(path.win32.join(home, 'tool'), 'utf16le'));
+    write('big.bin', Buffer.concat([Buffer.alloc(3 * 1024 * 1024), Buffer.from(home)]));
+
+    const leaks = findBuildMachinePaths([temp], needles).map((file) => path.basename(file)).sort();
+    assert.deepEqual(leaks, ['big.bin', 'binary.dll', 'json.json', 'slash.js', 'wide.exe']);
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test('Rust builds remap the home folder and checkout out of binaries', () => {
+  const { remapRustEnv } = require('./build-privacy.cjs');
+  const env = remapRustEnv({ RUSTFLAGS: '-C target-cpu=native' }, '/home/dev/Shadowbroker', '/home/dev');
+  const flags = env.CARGO_ENCODED_RUSTFLAGS.split('\x1f');
+  assert.equal(env.RUSTFLAGS, undefined);
+  assert.deepEqual(flags.slice(0, 2), ['-C', 'target-cpu=native']);
+  assert.ok(flags.includes(`--remap-path-prefix=${path.resolve('/home/dev')}=~`));
+  // The checkout is inside home, so its remap must come last to win.
+  assert.equal(flags.at(-1), `--remap-path-prefix=${path.resolve('/home/dev/Shadowbroker')}=shadowbroker`);
+});

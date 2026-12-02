@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { assertNoBuildMachinePaths, buildMachinePaths, remapRustEnv } = require('./build-privacy.cjs');
 
 const scriptDir = __dirname;
 const tauriDir = path.resolve(scriptDir, '..');
@@ -37,6 +38,7 @@ const excludedNames = new Set([
   'backend.egg-info',
   'build',
   'data',
+  'graphify-out',
   'tests',
   'timemachine',
 ]);
@@ -79,15 +81,40 @@ function backendPythonPath() {
   return path.join(backendDir, venvDir, 'bin', 'python3');
 }
 
+let trackedBackendCache = null;
+
+// Only files committed to git ship, plus the installed node_modules the AIS
+// proxy needs. Local leftovers (old venvs, caches, notes, graphs) never do.
+function trackedBackendPaths() {
+  if (trackedBackendCache) return trackedBackendCache;
+  const result = spawnSync('git', ['ls-files', '-z'], { cwd: backendDir, encoding: 'utf8' });
+  if (result.error || result.status !== 0) {
+    throw new Error('Desktop packaging needs a git checkout to know which backend files ship.');
+  }
+  const tracked = new Set();
+  for (const file of result.stdout.split('\0').filter(Boolean)) {
+    const parts = file.split('/');
+    for (let index = 1; index <= parts.length; index += 1) {
+      tracked.add(parts.slice(0, index).join(path.sep));
+    }
+  }
+  trackedBackendCache = tracked;
+  return tracked;
+}
+
 function shouldCopyBackendPath(
   srcPath,
   platform = process.platform,
   venvDirName = selectedVenvDirName(),
+  tracked = trackedBackendPaths(),
 ) {
   const relativePath = path.relative(backendDir, srcPath);
   if (!relativePath) return true;
 
   const parts = relativePath.split(path.sep);
+  if (parts[0] !== 'node_modules' && !tracked.has(relativePath)) {
+    return false;
+  }
   if (
     platform === 'win32' &&
     (parts[0] === venvDirName || conventionalVenvNames.has(parts[0]))
@@ -165,17 +192,16 @@ function privacyCoreArtifactPath() {
 }
 
 function ensurePrivacyCoreArtifact() {
+  // Always (re)build: cargo skips the work when nothing changed, and an older
+  // library may have been built without the path remapping.
   const artifact = privacyCoreArtifactPath();
-  if (fs.existsSync(artifact)) {
-    return artifact;
-  }
-  console.log('privacy-core release library missing; building it for desktop packaging...');
+  console.log('Building privacy-core release library for desktop packaging...');
   const result = spawnSync(
     'cargo',
     ['build', '--release', '--manifest-path', path.join(privacyCoreDir, 'Cargo.toml')],
     {
       cwd: repoRoot,
-      env: process.env,
+      env: remapRustEnv(),
       stdio: 'inherit',
     },
   );
@@ -344,27 +370,17 @@ function walkFiles(root) {
   return files;
 }
 
-function assertPortableWindowsBundle(root, buildInfo) {
-  const forbiddenPaths = [repoRoot, backendDir, buildInfo.prefix, buildInfo.base_prefix]
-    .filter(Boolean)
-    .map((value) => path.resolve(value).toLowerCase());
-
+// Every staged file, binaries and large files included, must be free of the
+// build machine's home folder, checkout and Python paths.
+function assertPortableBundle(root, buildInfo) {
   for (const filePath of walkFiles(root)) {
     const leaf = path.basename(filePath).toLowerCase();
     if (leaf === 'pyvenv.cfg' || /\.(?:egg-link|pth)$/i.test(leaf)) {
       throw new Error(`Non-portable virtualenv metadata was staged: ${filePath}`);
     }
-
-    const stat = fs.statSync(filePath);
-    if (stat.size > 2 * 1024 * 1024) continue;
-    const bytes = fs.readFileSync(filePath);
-    if (bytes.includes(0)) continue;
-    const text = bytes.toString('utf8').toLowerCase();
-    const leakedPath = forbiddenPaths.find((value) => text.includes(value));
-    if (leakedPath) {
-      throw new Error(`Build-machine path leaked into staged runtime: ${filePath}`);
-    }
   }
+  const extra = buildInfo ? [backendDir, buildInfo.prefix, buildInfo.base_prefix] : [backendDir];
+  assertNoBuildMachinePaths([root], buildMachinePaths(extra));
 }
 
 function verifyRelocatableWindowsRuntime() {
@@ -418,8 +434,8 @@ async function stageBackendRuntime() {
   stageReleaseAttestation();
   stageStartScripts();
 
+  assertPortableBundle(outputDir, buildInfo);
   if (process.platform === 'win32') {
-    assertPortableWindowsBundle(outputDir, buildInfo);
     verifyRelocatableWindowsRuntime();
   }
 }
@@ -499,7 +515,9 @@ if (require.main === module) {
 }
 
 module.exports = {
-  assertPortableWindowsBundle,
+  assertPortableBundle,
+  // Older name, kept for callers.
+  assertPortableWindowsBundle: assertPortableBundle,
   configureEmbeddedPythonPath,
   shouldCopyBackendPath,
   shouldCopySitePackagePath,

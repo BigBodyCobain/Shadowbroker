@@ -44,6 +44,7 @@ ICON_SCRIPT="$SCRIPT_DIR/scripts/generate-icons.cjs"
 EXPORT_SCRIPT="$SCRIPT_DIR/scripts/build-frontend-export.cjs"
 BACKEND_RUNTIME_SCRIPT="$SCRIPT_DIR/scripts/build-backend-runtime.cjs"
 MANIFEST_SCRIPT="$SCRIPT_DIR/scripts/write-release-manifest.cjs"
+PRIVACY_SCRIPT="$SCRIPT_DIR/scripts/build-privacy.cjs"
 LOCAL_UPDATER_KEY="$REPO_ROOT/release-secrets/shadowbroker-updater.key"
 LOCAL_UPDATER_KEY_PASSWORD="$REPO_ROOT/release-secrets/shadowbroker-updater.key.pass"
 CLEAN=0
@@ -150,7 +151,12 @@ else
 fi
 echo ""
 
-cargo tauri build
+# Nothing that ships may name this machine (home folder, checkout path).
+node "$PRIVACY_SCRIPT" check "$SCRIPT_DIR/src-tauri/companion-www" "$SCRIPT_DIR/src-tauri/backend-runtime"
+
+# Remaps build paths out of the Rust binary.
+node "$PRIVACY_SCRIPT" run cargo tauri build
+node "$PRIVACY_SCRIPT" check "$SCRIPT_DIR/src-tauri/target/release/shadowbroker-tauri-shell"
 
 BUNDLE_DIR="$SCRIPT_DIR/src-tauri/target/release/bundle"
 if [ -d "$BUNDLE_DIR" ]; then
