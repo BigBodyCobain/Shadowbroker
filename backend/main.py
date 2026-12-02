@@ -9422,12 +9422,17 @@ except Exception:
     }
 from services.mesh.mesh_dm_mls import (
     decrypt_dm as decrypt_mls_dm,
+    drop_dm_session as drop_mls_dm_session,
     encrypt_dm as encrypt_mls_dm,
     ensure_dm_session as ensure_mls_dm_session,
     has_dm_session as has_mls_dm_session,
     initiate_dm_session as initiate_mls_dm_session,
+    initiator_session_needs_rekey as mls_initiator_session_needs_rekey,
     is_dm_locked_to_mls,
     pending_session_welcome as pending_mls_session_welcome,
+    rejoin_dm_session_from_welcome as rejoin_mls_dm_session_from_welcome,
+    rekey_check_due as mls_rekey_check_due,
+    session_awaiting_peer as mls_session_awaiting_peer,
 )
 from services.mesh.mesh_wormhole_ratchet import (
     decrypt_wormhole_dm,
@@ -9908,6 +9913,31 @@ def compose_wormhole_dm(
     has_session = has_mls_dm_session(resolved_local, resolved_remote)
     if not has_session.get("ok"):
         return has_session
+    if (
+        has_session.get("exists")
+        and str(peer_id or "").strip()
+        and mls_session_awaiting_peer(resolved_local, resolved_remote)
+        and mls_rekey_check_due(resolved_local, resolved_remote)
+    ):
+        # The peer never answered the session we started. If it now
+        # publishes a different key package it may have lost the one our
+        # welcome needs, so start over from the current one.
+        current_bundle = dict(remote_prekey_bundle or {})
+        if not current_bundle:
+            try:
+                fetched_current = fetch_dm_prekey_bundle(str(peer_id or "").strip())
+                if fetched_current.get("ok"):
+                    current_bundle = fetched_current
+            except Exception as exc:
+                logger.debug("peer bundle lookup for DM re-key failed: %s", type(exc).__name__)
+        if current_bundle and mls_initiator_session_needs_rekey(
+            resolved_local,
+            resolved_remote,
+            str(current_bundle.get("mls_key_package", "") or ""),
+        ):
+            drop_mls_dm_session(resolved_local, resolved_remote)
+            remote_prekey_bundle = current_bundle
+            has_session = {"ok": True, "exists": False}
     if has_session.get("exists"):
         encrypted = encrypt_mls_dm(resolved_local, resolved_remote, outgoing_plaintext)
         if encrypted.get("ok"):
@@ -10136,21 +10166,20 @@ def decrypt_wormhole_dm_envelope(
         has_session = has_mls_dm_session(resolved_local, resolved_remote)
         if not has_session.get("ok"):
             return has_session
-        if not has_session.get("exists"):
-            # The sender built this session from the key package in our
-            # published bundle (our DM identity) and sealed the welcome to the
-            # DH key it pinned for us (also the DM identity's), so join as
-            # that identity first; a session set up under its own alias
-            # still joins under the alias.
+        # The sender built its session from the key package in our published
+        # bundle (our DM identity) and sealed the welcome to the DH key it
+        # pinned for us (also the DM identity's), so join as that identity
+        # first; a session set up under its own alias still joins under it.
+        local_dh_secret = ""
+        local_identity_alias = ""
+        try:
+            local_identity = read_wormhole_identity()
+            local_dh_secret = str(local_identity.get("dh_private_key", "") or "")
+            local_identity_alias = str(local_identity.get("node_id", "") or "")
+        except Exception:
             local_dh_secret = ""
             local_identity_alias = ""
-            try:
-                local_identity = read_wormhole_identity()
-                local_dh_secret = str(local_identity.get("dh_private_key", "") or "")
-                local_identity_alias = str(local_identity.get("node_id", "") or "")
-            except Exception:
-                local_dh_secret = ""
-                local_identity_alias = ""
+        if not has_session.get("exists"):
             ensured: dict[str, Any] = {"ok": False}
             if local_identity_alias:
                 ensured = ensure_mls_dm_session(
@@ -10175,6 +10204,28 @@ def decrypt_wormhole_dm_envelope(
             str(ciphertext or ""),
             str(nonce or ""),
         )
+        if not decrypted.get("ok") and str(session_welcome or "").strip():
+            # The sender started over (it could not tell whether we kept the
+            # key package its first welcome needed), so the session we hold
+            # cannot read this. Join the new one it sent along.
+            for identity_alias, dh_secret in (
+                (local_identity_alias, local_dh_secret),
+                (resolved_local, ""),
+            ):
+                if not identity_alias:
+                    continue
+                rejoined = rejoin_mls_dm_session_from_welcome(
+                    resolved_local,
+                    resolved_remote,
+                    str(session_welcome or ""),
+                    str(ciphertext or ""),
+                    str(nonce or ""),
+                    local_dh_secret=dh_secret,
+                    identity_alias=identity_alias,
+                )
+                if rejoined.get("ok"):
+                    decrypted = rejoined
+                    break
         if not decrypted.get("ok"):
             return decrypted
         plain_text, alias_update = _unwrap_pairwise_alias_payload(str(decrypted.get("plaintext", "") or ""))
@@ -11776,9 +11827,30 @@ async def api_wormhole_dm_decrypt(request: Request, body: WormholeDmDecryptReque
 @app.post("/api/wormhole/dm/reset", dependencies=[Depends(require_operator_client_or_admin)])
 @limiter.limit("30/minute")
 async def api_wormhole_dm_reset(request: Request, body: WormholeDmResetRequest):
-    return reset_wormhole_dm_ratchet(
-        peer_id=str(body.peer_id or "").strip() or None,
-    )
+    return _reset_wormhole_dm_contact(str(body.peer_id or "").strip())
+
+
+def _reset_wormhole_dm_contact(peer_id: str) -> dict[str, Any]:
+    """Reset secure mail with one contact (or every legacy ratchet when no
+    contact is named). Mail runs on MLS, so a contact reset also drops the
+    MLS session; clearing only the legacy ratchet left a stuck one in place.
+    The next message starts a fresh session the contact joins from its
+    welcome."""
+    peer_id = str(peer_id or "").strip()
+    result = reset_wormhole_dm_ratchet(peer_id=peer_id or None)
+    if not peer_id:
+        return result
+    mls_cleared = False
+    try:
+        local_alias, remote_alias = _resolve_dm_aliases(
+            peer_id=peer_id, local_alias=None, remote_alias=None
+        )
+        mls_cleared = drop_mls_dm_session(local_alias, remote_alias)
+    except Exception as exc:
+        logger.warning("MLS DM session reset failed: %s", type(exc).__name__)
+    if isinstance(result, dict):
+        return {**result, "mls_session_cleared": mls_cleared}
+    return result
 
 
 @app.get("/api/wormhole/dm/contacts", dependencies=[Depends(require_operator_client_or_admin)])

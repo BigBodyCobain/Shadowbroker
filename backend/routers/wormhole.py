@@ -1358,9 +1358,9 @@ async def api_wormhole_dm_mls_reset(request: Request):
 @router.post("/api/wormhole/dm/reset", dependencies=[Depends(require_operator_client_or_admin)])
 @limiter.limit("30/minute")
 async def api_wormhole_dm_reset(request: Request, body: WormholeDmResetRequest):
-    return reset_wormhole_dm_ratchet(
-        peer_id=str(body.peer_id or "").strip() or None,
-    )
+    import main as _m
+
+    return _m._reset_wormhole_dm_contact(str(body.peer_id or "").strip())
 
 
 @router.post("/api/wormhole/dm/selftest", dependencies=[Depends(require_operator_client)])
