@@ -18,6 +18,9 @@ from services.mesh.mesh_crypto import canonical_json, normalize_peer_url
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 DATA_DIR = BACKEND_DIR / "data"
 DEFAULT_BOOTSTRAP_MANIFEST_PATH = DATA_DIR / "bootstrap_peers.json"
+# The stock setting; a missing file at this path is normal (see
+# load_bootstrap_manifest_from_settings).
+_OPTIONAL_MANIFEST_PATHS = {"", "data/bootstrap_peers.json"}
 BOOTSTRAP_MANIFEST_VERSION = 1
 ALLOWED_BOOTSTRAP_TRANSPORTS = {"clearnet", "onion"}
 ALLOWED_BOOTSTRAP_ROLES = {"participant", "relay", "seed"}
@@ -347,7 +350,14 @@ def load_bootstrap_manifest_from_settings(*, now: float | None = None) -> Bootst
     signer_public_key_b64 = effective_bootstrap_signer_public_key_b64()
     if not signer_public_key_b64:
         return None
-    manifest_path = _resolve_manifest_path(str(getattr(settings, "MESH_BOOTSTRAP_MANIFEST_PATH", "") or ""))
+    configured_path = str(getattr(settings, "MESH_BOOTSTRAP_MANIFEST_PATH", "") or "").strip()
+    manifest_path = _resolve_manifest_path(configured_path)
+    if configured_path in _OPTIONAL_MANIFEST_PATHS and not manifest_path.exists():
+        # The local manifest file is optional. A fresh install has none and
+        # finds peers through the bundled seed and the seed's signed swarm
+        # manifest, so its absence is not a bootstrap failure. A manifest
+        # path the operator configured elsewhere still has to exist.
+        return None
     return load_bootstrap_manifest(
         manifest_path,
         signer_public_key_b64=signer_public_key_b64,
