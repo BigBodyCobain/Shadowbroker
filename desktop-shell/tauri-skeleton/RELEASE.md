@@ -124,6 +124,20 @@ https://github.com/BigBodyCobain/Shadowbroker/releases/latest/download/latest.js
 
 For GitHub releases, upload `latest.json`, the installer (`.msi` / `.exe`), and
 the matching `.sig` files generated under `src-tauri/target/release/bundle/`.
+
+The source ZIP (`ShadowBroker_vX.Y.Z.zip`) is signed with the same key:
+
+```bash
+cargo tauri signer sign ShadowBroker_vX.Y.Z.zip
+```
+
+Upload the resulting `ShadowBroker_vX.Y.Z.zip.sig` next to the ZIP. ZIP and
+source installs verify it against the public key in
+`backend/services/updater.py` (which must equal the one in
+`tauri.conf.json`) and refuse a release whose ZIP has no valid signature
+unless the operator pins `MESH_UPDATE_SHA256`. `SHA256SUMS.txt` is only a
+consistency check.
+
 Tauri updater signing verifies update packages only; it does not remove Windows
 SmartScreen warnings. Windows public trust still requires a real code-signing
 certificate later.
