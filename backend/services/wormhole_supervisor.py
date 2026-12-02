@@ -440,6 +440,10 @@ def _current_runtime_state() -> dict[str, Any]:
     elif _PROCESS and _PROCESS.poll() is None:
         running = True
         pid = int(_PROCESS.pid or 0)
+        # connect_wormhole waits a fixed time for the child's health check.
+        # A child that answers after that (a slow first Tor start) is still
+        # ready; without this probe it stayed "not ready" until restarted.
+        ready = bool(status.get("ready")) or _probe_ready()
     else:
         if _pid_alive(pid):
             running = True
