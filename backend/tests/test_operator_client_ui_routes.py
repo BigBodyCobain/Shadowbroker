@@ -35,6 +35,7 @@ UI_ROUTES = [
     ("POST", "/api/wormhole/dm/encrypt"),
     ("POST", "/api/wormhole/dm/decrypt"),
     ("POST", "/api/wormhole/dm/register-key"),
+    ("GET", "/api/wormhole/dm/invite"),
     ("POST", "/api/wormhole/dm/invite/import"),
 ]
 

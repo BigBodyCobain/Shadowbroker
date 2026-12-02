@@ -10327,7 +10327,7 @@ async def api_wormhole_dm_identity(request: Request):
         raise HTTPException(status_code=500, detail="wormhole_dm_identity_failed") from exc
 
 
-@app.get("/api/wormhole/dm/invite", dependencies=[Depends(require_local_operator)])
+@app.get("/api/wormhole/dm/invite", dependencies=[Depends(require_operator_client)])
 @limiter.limit("30/minute")
 async def api_wormhole_dm_invite(
     request: Request,
