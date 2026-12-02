@@ -40,7 +40,7 @@ import {
 } from '@/mesh/meshIdentity';
 import {
   purgeBrowserDmState,
-  ratchetEncryptDM,
+  ratchetEncryptDMEnvelope,
   ratchetDecryptDM,
   ratchetReset,
 } from '@/mesh/meshDmWorkerClient';
@@ -1583,6 +1583,13 @@ export function useMeshChatController({
     Boolean(selectedGate) &&
     (gateSessionStreamStatus.phase === 'connecting' || gateSessionStreamStatus.phase === 'open') &&
     gateSessionStreamStatus.subscriptions.includes(String(selectedGate || '').trim().toLowerCase());
+  // The effects below need only this flag. Keyed on the whole status map,
+  // every status refresh (a new object each time) released and re-took the
+  // live stream and restarted the room wait, and the stream's own phase
+  // changes triggered the next refresh: a loop of about 60 requests a second.
+  const selectedGateHasLocalAccess = Boolean(
+    gateKeyStatus[String(selectedGate || '').trim().toLowerCase()]?.has_local_access,
+  );
 
   useEffect(() => {
     if (!wormholeEnabled || !wormholeReadyState || !selectedGate) return;
@@ -1619,8 +1626,7 @@ export function useMeshChatController({
       return;
     }
     const gateId = selectedGate.trim().toLowerCase();
-    const gateStatus = gateId ? gateKeyStatus[gateId] || null : null;
-    if (!gateId || !gateStatus?.has_local_access || gatePersonaBusy || gatePersonaPromptOpen) {
+    if (!gateId || !selectedGateHasLocalAccess || gatePersonaBusy || gatePersonaPromptOpen) {
       return;
     }
     return retainGateSessionStreamGate(gateId);
@@ -1628,7 +1634,7 @@ export function useMeshChatController({
     expanded,
     activeTab,
     selectedGate,
-    gateKeyStatus,
+    selectedGateHasLocalAccess,
     gatePersonaBusy,
     gatePersonaPromptOpen,
     wormholeEnabled,
@@ -1802,8 +1808,7 @@ export function useMeshChatController({
     streamEnabledForSelectedGateRef.current = liveStreamPreferredForSelectedGateNow;
     if (!expanded || activeTab !== 'infonet') return;
     const gateId = selectedGate.trim().toLowerCase();
-    const gateStatus = gateId ? gateKeyStatus[gateId] || null : null;
-    const gateAccessReady = !gateId || Boolean(gateStatus?.has_local_access);
+    const gateAccessReady = !gateId || selectedGateHasLocalAccess;
     if (gateId && (!gateAccessReady || gatePersonaBusy || gatePersonaPromptOpen)) {
       return;
     }
@@ -1925,7 +1930,7 @@ export function useMeshChatController({
     expanded,
     activeTab,
     selectedGate,
-    gateKeyStatus,
+    selectedGateHasLocalAccess,
     gatePersonaBusy,
     gatePersonaPromptOpen,
     gateSessionStreamHydrated,
@@ -2396,7 +2401,10 @@ export function useMeshChatController({
                 try {
                   let plaintext = '';
                   try {
-                    plaintext = await ratchetDecryptDM(selectedContact, m.ciphertext);
+                    plaintext = await ratchetDecryptDM(selectedContact, m.ciphertext, {
+                      format: m.format,
+                      sessionWelcome: m.session_welcome,
+                    });
                   } catch (err) {
                     const message =
                       typeof err === 'object' && err !== null && 'message' in err
@@ -2828,7 +2836,7 @@ export function useMeshChatController({
               if (promotion) updateContact(selectedContact, promotion.delta.updates);
               const effectiveContact = promotion?.promoted || rotatedContact;
               const sharedPeerId = preferredDmPeerId(selectedContact, effectiveContact);
-              const ciphertext = await ratchetEncryptDM(selectedContact, effectiveContact.dhPubKey!, msg);
+              const sealed = await ratchetEncryptDMEnvelope(selectedContact, effectiveContact.dhPubKey!, msg);
               const recipientToken = await sharedMailboxToken(sharedPeerId, effectiveContact.dhPubKey!);
               const msgId = `dm_${Date.now()}_${identity!.nodeId.slice(-4)}`;
               const timestamp = Math.floor(Date.now() / 1000);
@@ -2838,7 +2846,9 @@ export function useMeshChatController({
                   identity: identity!,
                   recipientId: sharedPeerId,
                   recipientDhPub: effectiveContact.dhPubKey,
-                  ciphertext,
+                  ciphertext: sealed.ciphertext,
+                  format: sealed.format,
+                  sessionWelcome: sealed.sessionWelcome,
                   msgId,
                   timestamp,
                   deliveryClass: 'shared',
@@ -3290,7 +3300,7 @@ export function useMeshChatController({
       nextAlias = generateSharedAlias();
     }
     const controlPlaintext = buildAliasRotateMessage(nextAlias);
-    const controlCiphertext = await ratchetEncryptDM(contactId, refreshed.dhPubKey, controlPlaintext);
+    const controlSealed = await ratchetEncryptDMEnvelope(contactId, refreshed.dhPubKey, controlPlaintext);
     const recipientToken = await sharedMailboxToken(currentAlias, refreshed.dhPubKey);
     const msgId = `dm_${Date.now()}_${identity!.nodeId.slice(-4)}`;
     const timestamp = Math.floor(Date.now() / 1000);
@@ -3300,7 +3310,9 @@ export function useMeshChatController({
         identity: identity!,
         recipientId: currentAlias,
         recipientDhPub: refreshed.dhPubKey,
-        ciphertext: controlCiphertext,
+        ciphertext: controlSealed.ciphertext,
+        format: controlSealed.format,
+        sessionWelcome: controlSealed.sessionWelcome,
         msgId,
         timestamp,
         deliveryClass: 'shared',

@@ -738,7 +738,7 @@ async def api_wormhole_dm_identity(request: Request):
         raise HTTPException(status_code=500, detail="wormhole_dm_identity_failed") from exc
 
 
-@router.get("/api/wormhole/dm/invite", dependencies=[Depends(require_local_operator)])
+@router.get("/api/wormhole/dm/invite", dependencies=[Depends(require_operator_client)])
 @limiter.limit("30/minute")
 async def api_wormhole_dm_invite(
     request: Request,
@@ -773,7 +773,8 @@ async def api_wormhole_dm_invite_handle_revoke(request: Request, handle: str):
 @router.post("/api/wormhole/dm/invite/import", dependencies=[Depends(require_operator_client)])
 @limiter.limit("30/minute")
 async def api_wormhole_dm_invite_import(request: Request, body: WormholeDmInviteImportRequest):
-    return import_wormhole_dm_invite(
+    return await asyncio.to_thread(
+        import_wormhole_dm_invite,
         dict(body.invite or {}),
         alias=str(body.alias or "").strip(),
     )
@@ -1222,7 +1223,8 @@ async def api_wormhole_dm_open_seal(request: Request, body: WormholeOpenSealRequ
 @router.post("/api/wormhole/dm/build-seal", dependencies=[Depends(require_operator_client_or_admin)])
 @limiter.limit("60/minute")
 async def api_wormhole_dm_build_seal(request: Request, body: WormholeBuildSealRequest):
-    return build_sender_seal(
+    return await asyncio.to_thread(
+        build_sender_seal,
         recipient_id=str(body.recipient_id or ""),
         recipient_dh_pub=str(body.recipient_dh_pub or ""),
         msg_id=str(body.msg_id or ""),
@@ -1292,7 +1294,8 @@ async def api_wormhole_dm_sas(request: Request, body: WormholeSasRequest):
 @router.post("/api/wormhole/dm/encrypt", dependencies=[Depends(require_operator_client_or_admin)])
 @limiter.limit("60/minute")
 async def api_wormhole_dm_encrypt(request: Request, body: WormholeDmEncryptRequest):
-    return compose_wormhole_dm(
+    return await asyncio.to_thread(
+        compose_wormhole_dm,
         peer_id=str(body.peer_id or ""),
         peer_dh_pub=str(body.peer_dh_pub or ""),
         plaintext=str(body.plaintext or ""),
@@ -1310,7 +1313,8 @@ async def api_wormhole_dm_compose(request: Request, body: WormholeDmComposeReque
         ok, _detail = _check_scoped_auth(request, "dm")
         if not ok:
             raise HTTPException(status_code=403, detail="access denied")
-    return compose_wormhole_dm(
+    return await asyncio.to_thread(
+        compose_wormhole_dm,
         peer_id=str(body.peer_id or ""),
         peer_dh_pub=str(body.peer_dh_pub or ""),
         plaintext=str(body.plaintext or ""),
@@ -1354,9 +1358,9 @@ async def api_wormhole_dm_mls_reset(request: Request):
 @router.post("/api/wormhole/dm/reset", dependencies=[Depends(require_operator_client_or_admin)])
 @limiter.limit("30/minute")
 async def api_wormhole_dm_reset(request: Request, body: WormholeDmResetRequest):
-    return reset_wormhole_dm_ratchet(
-        peer_id=str(body.peer_id or "").strip() or None,
-    )
+    import main as _m
+
+    return _m._reset_wormhole_dm_contact(str(body.peer_id or "").strip())
 
 
 @router.post("/api/wormhole/dm/selftest", dependencies=[Depends(require_operator_client)])
@@ -1374,8 +1378,11 @@ async def api_wormhole_dm_selftest(request: Request, body: WormholeDmSelftestReq
 @limiter.limit("60/minute")
 async def api_wormhole_dm_contacts(request: Request):
     from services.mesh.mesh_wormhole_contacts import list_wormhole_dm_contacts
+    from services.mesh.mesh_wormhole_identity import schedule_pending_wormhole_dm_invites
 
     try:
+        # Contacts saved before their owner's node answered finish here.
+        schedule_pending_wormhole_dm_invites()
         return {"ok": True, "contacts": list_wormhole_dm_contacts()}
     except Exception as exc:
         logger.exception("wormhole dm contacts fetch failed")

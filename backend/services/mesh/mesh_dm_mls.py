@@ -10,6 +10,7 @@ underlying Rust state is stale or invalid.
 from __future__ import annotations
 
 import base64
+import hashlib
 import logging
 import secrets
 import struct
@@ -195,6 +196,14 @@ class _SessionBinding:
     session_handle: int
     created_at: int
     restored: bool = False
+    # The initiator's peer has answered on this session, so it joined from
+    # the welcome and later mail no longer needs to carry one.
+    peer_confirmed: bool = False
+    # SHA-256 of the peer key package an initiator built the session from.
+    peer_key_package_digest: str = ""
+    # The alias whose MLS identity owns the session, when it is not
+    # local_alias (a welcome joined as the node's DM identity).
+    identity_alias: str = ""
 
 
 _ALIAS_IDENTITIES: dict[str, int] = {}
@@ -202,6 +211,12 @@ _ALIAS_BINDINGS: dict[str, dict[str, str]] = {}
 _ALIAS_SEAL_KEYS: dict[str, dict[str, str]] = {}
 _SESSIONS: dict[str, _SessionBinding] = {}
 _DM_FORMAT_LOCKS: dict[str, str] = {}
+# Digests of welcomes already joined, so a replayed old welcome cannot roll a
+# session back to an earlier group.
+_JOINED_WELCOMES: list[str] = []
+_MAX_JOINED_WELCOMES = 512
+_REKEY_CHECK_INTERVAL_S = 300.0
+_LAST_REKEY_CHECK: dict[str, float] = {}
 
 
 def _default_state() -> dict[str, Any]:
@@ -212,6 +227,7 @@ def _default_state() -> dict[str, Any]:
         "alias_seal_keys": {},
         "sessions": {},
         "dm_format_locks": {},
+        "joined_welcomes": [],
     }
 
 
@@ -291,6 +307,9 @@ def _serialize_session(binding: _SessionBinding) -> dict[str, Any]:
         "role": binding.role,
         "session_handle": int(binding.session_handle),
         "created_at": int(binding.created_at),
+        "peer_confirmed": bool(binding.peer_confirmed),
+        "peer_key_package_digest": str(binding.peer_key_package_digest or ""),
+        "identity_alias": str(binding.identity_alias or ""),
     }
 
 
@@ -389,11 +408,18 @@ def _load_state() -> None:
                 role=str(payload.get("role", "initiator") or "initiator"),
                 session_handle=int(payload.get("session_handle", 0) or 0),
                 created_at=int(payload.get("created_at", 0) or 0),
+                peer_confirmed=bool(payload.get("peer_confirmed", False)),
+                peer_key_package_digest=str(payload.get("peer_key_package_digest", "") or ""),
+                identity_alias=_normalize_alias(str(payload.get("identity_alias", "") or "")),
             )
+            # Keep a session whose owning identity survived. A welcome joined
+            # as the node's DM identity is owned by that identity, not by
+            # local_alias; checking local_alias alone dropped such sessions
+            # on every restart.
             if (
                 binding.session_id
                 and binding.session_handle > 0
-                and binding.local_alias in _ALIAS_IDENTITIES
+                and (binding.identity_alias or binding.local_alias) in _ALIAS_IDENTITIES
             ):
                 _SESSIONS[binding.session_id] = binding
 
@@ -402,6 +428,12 @@ def _load_state() -> None:
             normalized = str(payload_format or "").strip().lower()
             if normalized:
                 _DM_FORMAT_LOCKS[str(session_id or "")] = normalized
+
+        _JOINED_WELCOMES.clear()
+        for digest in list(state.get("joined_welcomes") or [])[-_MAX_JOINED_WELCOMES:]:
+            text = str(digest or "").strip().lower()
+            if text:
+                _JOINED_WELCOMES.append(text)
 
         # Attempt to restore Rust DM state and remap handles.
         try:
@@ -444,6 +476,7 @@ def _save_state() -> None:
                     for session_id, binding in _SESSIONS.items()
                 },
                 "dm_format_locks": dict(_DM_FORMAT_LOCKS),
+                "joined_welcomes": list(_JOINED_WELCOMES[-_MAX_JOINED_WELCOMES:]),
             },
             custody_scope=STATE_CUSTODY_SCOPE,
         )
@@ -454,7 +487,12 @@ def _save_state() -> None:
 def _save_rust_dm_state() -> None:
     """Export Rust DM state blob and persist it via domain storage."""
     try:
-        blob = _privacy_client().export_dm_state()
+        # Every alias identity goes in, not just those with a session: the
+        # key package in our published bundle belongs to one, and a welcome
+        # built from it must still join after a restart.
+        blob = _privacy_client().export_dm_state(
+            identity_handles=sorted({int(handle) for handle in _ALIAS_IDENTITIES.values() if handle})
+        )
         if blob:
             write_sensitive_domain_json(
                 RUST_STATE_DOMAIN,
@@ -605,6 +643,8 @@ def reset_dm_mls_state(*, clear_privacy_core: bool = False, clear_persistence: b
         _ALIAS_SEAL_KEYS.clear()
         _SESSIONS.clear()
         _DM_FORMAT_LOCKS.clear()
+        _JOINED_WELCOMES.clear()
+        _LAST_REKEY_CHECK.clear()
         _STATE_LOADED = False
         if clear_persistence:
             if STATE_FILE.exists():
@@ -718,6 +758,9 @@ def export_dm_key_package_for_alias(alias: str) -> dict[str, Any]:
         identity_handle = _identity_handle_for_alias(alias_key)
         key_package = _privacy_client().export_key_package(identity_handle)
         seal_keypair = _seal_keypair_for_alias(alias_key)
+        # Save now: this key package is about to be published, and its
+        # private half must outlive a restart before anyone uses it.
+        _save_state()
         return {
             "ok": True,
             "alias": alias_key,
@@ -732,7 +775,28 @@ def export_dm_key_package_for_alias(alias: str) -> dict[str, Any]:
         return {"ok": False, "detail": "dm_mls_key_package_failed"}
 
 
-def _remember_session(local_alias: str, remote_alias: str, *, role: str, session_handle: int) -> _SessionBinding:
+def _digest(data: bytes) -> str:
+    return hashlib.sha256(bytes(data or b"")).hexdigest()
+
+
+def _remember_joined_welcome_locked(welcome: bytes) -> None:
+    digest = _digest(welcome)
+    if digest in _JOINED_WELCOMES:
+        return
+    _JOINED_WELCOMES.append(digest)
+    del _JOINED_WELCOMES[:-_MAX_JOINED_WELCOMES]
+
+
+def _remember_session(
+    local_alias: str,
+    remote_alias: str,
+    *,
+    role: str,
+    session_handle: int,
+    peer_key_package_digest: str = "",
+    identity_alias: str = "",
+) -> _SessionBinding:
+    owner = _normalize_alias(identity_alias)
     binding = _SessionBinding(
         session_id=_session_id(local_alias, remote_alias),
         local_alias=_normalize_alias(local_alias),
@@ -740,6 +804,8 @@ def _remember_session(local_alias: str, remote_alias: str, *, role: str, session
         role=str(role or "initiator"),
         session_handle=int(session_handle),
         created_at=int(time.time()),
+        peer_key_package_digest=str(peer_key_package_digest or ""),
+        identity_alias=owner if owner and owner != _normalize_alias(local_alias) else "",
     )
     with _STATE_LOCK:
         existing = _SESSIONS.get(binding.session_id)
@@ -786,6 +852,27 @@ def _session_binding(local_alias: str, remote_alias: str) -> _SessionBinding:
     return binding
 
 
+def pending_session_welcome(local_alias: str, remote_alias: str, responder_dh_pub: str) -> str:
+    """The sealed welcome to send again with mail on a session we started,
+    until the peer answers on it. The welcome goes out only with the first
+    message; if that send fails after sealing (offline peer, refused relay),
+    every later message would reach a peer that can never join the session.
+    Empty once the peer has answered, or when it cannot be produced."""
+    _load_state()
+    binding = _SESSIONS.get(_session_id(local_alias, remote_alias))
+    if binding is None or binding.role != "initiator" or binding.peer_confirmed:
+        return ""
+    dh_pub = str(responder_dh_pub or "").strip()
+    if not dh_pub:
+        return ""
+    try:
+        welcome = _privacy_client().dm_session_welcome(binding.session_handle)
+        return _b64(_seal_welcome_for_public_key(welcome, dh_pub))
+    except Exception as exc:
+        logger.debug("pending DM welcome unavailable: %s", type(exc).__name__)
+        return ""
+
+
 def initiate_dm_session(
     local_alias: str,
     remote_alias: str,
@@ -815,11 +902,18 @@ def initiate_dm_session(
     remembered = False
     try:
         identity_handle = _identity_handle_for_alias(local_key)
-        key_package_handle = _privacy_client().import_key_package(_unb64(remote_key_package_b64))
+        remote_key_package = _unb64(remote_key_package_b64)
+        key_package_handle = _privacy_client().import_key_package(remote_key_package)
         session_handle = _privacy_client().create_dm_session(identity_handle, key_package_handle)
         welcome = _privacy_client().dm_session_welcome(session_handle)
         sealed_welcome = _seal_welcome_for_public_key(welcome, resolved_responder_dh_pub)
-        binding = _remember_session(local_key, remote_key, role="initiator", session_handle=session_handle)
+        binding = _remember_session(
+            local_key,
+            remote_key,
+            role="initiator",
+            session_handle=session_handle,
+            peer_key_package_digest=_digest(remote_key_package),
+        )
         remembered = True
         return {"ok": True, "welcome": _b64(sealed_welcome), "session_id": binding.session_id}
     except Exception:
@@ -842,6 +936,156 @@ def initiate_dm_session(
                 logger.debug("release_dm_session cleanup failed: %s", type(exc).__name__)
 
 
+def _open_sealed_welcome(local_key: str, welcome_b64: str, local_dh_secret: str = "") -> bytes:
+    seal_keypair = _seal_keypair_for_alias(local_key)
+    welcome_payload = _unb64(welcome_b64)
+    last_unseal_error: Exception | None = None
+    candidate_private_keys: list[str] = []
+    injected_private_key = str(local_dh_secret or "").strip()
+    alias_private_key = str(seal_keypair.get("private_key") or "").strip()
+    if injected_private_key:
+        candidate_private_keys.append(injected_private_key)
+    if alias_private_key and alias_private_key not in candidate_private_keys:
+        candidate_private_keys.append(alias_private_key)
+    for private_key in candidate_private_keys:
+        try:
+            return _unseal_welcome_for_private_key(welcome_payload, private_key)
+        except Exception as exc:
+            last_unseal_error = exc
+    if last_unseal_error is not None:
+        raise last_unseal_error
+    raise ValueError("welcome_private_key_unavailable")
+
+
+def session_awaiting_peer(local_alias: str, remote_alias: str) -> bool:
+    """We started this session and the peer has not answered on it yet."""
+    _load_state()
+    binding = _SESSIONS.get(_session_id(local_alias, remote_alias))
+    return bool(binding is not None and binding.role == "initiator" and not binding.peer_confirmed)
+
+
+def initiator_session_needs_rekey(local_alias: str, remote_alias: str, current_key_package_b64: str) -> bool:
+    """True when a session we started is still unanswered and the peer now
+    publishes a different key package than the one it was built from.
+
+    The peer may have lost the private half of the old key package (a
+    restart on a build that did not persist it, or wiped data), in which
+    case our welcome can never be joined and every message would be lost.
+    Starting over from the current key package costs nothing: the peer
+    rejoins from the new welcome even if it had joined the old one."""
+    session_id = _session_id(local_alias, remote_alias)
+    if not session_awaiting_peer(local_alias, remote_alias):
+        return False
+    current = str(current_key_package_b64 or "").strip()
+    if not current:
+        return False
+    try:
+        current_digest = _digest(_unb64(current))
+    except Exception:
+        return False
+    binding = _SESSIONS.get(session_id)
+    if binding is None:
+        return False
+    # Sessions saved before the digest existed are re-keyed once.
+    return binding.peer_key_package_digest != current_digest
+
+
+def rekey_check_due(local_alias: str, remote_alias: str) -> bool:
+    """Rate limit for looking up the peer's bundle on an unanswered session."""
+    session_id = _session_id(local_alias, remote_alias)
+    now = time.monotonic()
+    with _STATE_LOCK:
+        last = _LAST_REKEY_CHECK.get(session_id)
+        if last is not None and (now - last) < _REKEY_CHECK_INTERVAL_S:
+            return False
+        _LAST_REKEY_CHECK[session_id] = now
+        return True
+
+
+def drop_dm_session(local_alias: str, remote_alias: str) -> bool:
+    """Forget one contact's MLS session so the next message starts a new one."""
+    _load_state()
+    session_id = _session_id(local_alias, remote_alias)
+    with _STATE_LOCK:
+        dropped = _drop_session_binding_locked(session_id, count_failure=False)
+        _LAST_REKEY_CHECK.pop(session_id, None)
+        if dropped is not None:
+            _save_state()
+        return dropped is not None
+
+
+def rejoin_dm_session_from_welcome(
+    local_alias: str,
+    remote_alias: str,
+    welcome_b64: str,
+    ciphertext_b64: str,
+    nonce_b64: str = "",
+    *,
+    local_dh_secret: str = "",
+    identity_alias: str = "",
+) -> dict[str, Any]:
+    """The peer started a new session (its welcome rides along) while we still
+    hold an older one that cannot read this message. Join the new one, and
+    keep it only if it reads the message; a welcome we already joined is
+    refused so an old one replayed cannot roll the session back."""
+    local_key = _normalize_alias(local_alias)
+    remote_key = _normalize_alias(remote_alias)
+    if not local_key or not remote_key or not str(welcome_b64 or "").strip():
+        return {"ok": False, "detail": "welcome is required"}
+    new_handle = 0
+    try:
+        welcome = _open_sealed_welcome(local_key, welcome_b64, local_dh_secret)
+        _load_state()
+        with _STATE_LOCK:
+            if _digest(welcome) in _JOINED_WELCOMES:
+                return {"ok": False, "detail": "dm_mls_welcome_already_joined"}
+        identity_handle = _identity_handle_for_alias(str(identity_alias or local_key))
+        new_handle = _privacy_client().join_dm_session(identity_handle, welcome)
+        raw_plaintext = _privacy_client().dm_decrypt(new_handle, _unb64(ciphertext_b64))
+        plaintext = _unpad_plaintext(raw_plaintext).decode("utf-8")
+        session_id = _session_id(local_key, remote_key)
+        with _STATE_LOCK:
+            _drop_session_binding_locked(session_id, count_failure=False)
+            _SESSIONS[session_id] = _SessionBinding(
+                session_id=session_id,
+                local_alias=local_key,
+                remote_alias=remote_key,
+                role="responder",
+                session_handle=int(new_handle),
+                created_at=int(time.time()),
+                identity_alias=(
+                    _normalize_alias(identity_alias)
+                    if _normalize_alias(identity_alias) not in ("", local_key)
+                    else ""
+                ),
+            )
+            new_handle = 0
+            _remember_joined_welcome_locked(welcome)
+            _DM_FORMAT_LOCKS[session_id] = MLS_DM_FORMAT
+            _save_state()
+        return {
+            "ok": True,
+            "plaintext": plaintext,
+            "session_id": session_id,
+            "nonce": str(nonce_b64 or ""),
+            "rejoined": True,
+        }
+    except Exception as exc:
+        logger.info(
+            "dm mls rejoin from welcome failed for %s <- %s: %s",
+            privacy_log_label(local_key, label="alias"),
+            privacy_log_label(remote_key, label="alias"),
+            type(exc).__name__,
+        )
+        return {"ok": False, "detail": "dm_mls_rejoin_failed"}
+    finally:
+        if new_handle:
+            try:
+                _privacy_client().release_dm_session(new_handle)
+            except Exception as release_exc:
+                logger.debug("release_dm_session cleanup failed: %s", type(release_exc).__name__)
+
+
 def accept_dm_session(
     local_alias: str,
     remote_alias: str,
@@ -860,30 +1104,19 @@ def accept_dm_session(
     remembered = False
     try:
         identity_handle = _identity_handle_for_alias(str(identity_alias or local_key))
-        seal_keypair = _seal_keypair_for_alias(local_key)
-        welcome_payload = _unb64(welcome_b64)
-        welcome = None
-        last_unseal_error: Exception | None = None
-        candidate_private_keys: list[str] = []
-        injected_private_key = str(local_dh_secret or "").strip()
-        alias_private_key = str(seal_keypair.get("private_key") or "").strip()
-        if injected_private_key:
-            candidate_private_keys.append(injected_private_key)
-        if alias_private_key and alias_private_key not in candidate_private_keys:
-            candidate_private_keys.append(alias_private_key)
-        for private_key in candidate_private_keys:
-            try:
-                welcome = _unseal_welcome_for_private_key(welcome_payload, private_key)
-                break
-            except Exception as exc:
-                last_unseal_error = exc
-        if welcome is None:
-            if last_unseal_error is not None:
-                raise last_unseal_error
-            raise ValueError("welcome_private_key_unavailable")
+        welcome = _open_sealed_welcome(local_key, welcome_b64, local_dh_secret)
         session_handle = _privacy_client().join_dm_session(identity_handle, welcome)
-        binding = _remember_session(local_key, remote_key, role="responder", session_handle=session_handle)
+        binding = _remember_session(
+            local_key,
+            remote_key,
+            role="responder",
+            session_handle=session_handle,
+            identity_alias=str(identity_alias or ""),
+        )
         remembered = True
+        with _STATE_LOCK:
+            _remember_joined_welcome_locked(welcome)
+            _save_state()
         return {"ok": True, "session_id": binding.session_id}
     except Exception:
         logger.exception(
@@ -941,6 +1174,30 @@ def _session_expired_result(local_alias: str, remote_alias: str) -> dict[str, An
     return {"ok": False, "detail": "session_expired", "session_id": session_id}
 
 
+# MLS errors about one message rather than the session: one already read
+# (its key was used and deleted), or one from another group. A client that
+# re-reads its mailbox after a restart hits these routinely; treating them as
+# a stale restored session wiped a working conversation.
+_MESSAGE_LEVEL_MLS_ERRORS = (
+    "invalid generation",
+    "key not available",
+    "groupid mismatch",
+    "group id mismatch",
+)
+
+
+def _is_message_level_mls_error(exc: Exception) -> bool:
+    text = str(exc or "").lower()
+    return any(marker in text for marker in _MESSAGE_LEVEL_MLS_ERRORS)
+
+
+def _mark_session_proven(binding: _SessionBinding) -> None:
+    """A restored session that just worked is no longer suspect."""
+    if binding.restored:
+        with _STATE_LOCK:
+            binding.restored = False
+
+
 def _invalidate_restored_session(local_alias: str, remote_alias: str) -> dict[str, Any]:
     """Fail-closed for a restored session that proved stale/unusable.
 
@@ -967,6 +1224,7 @@ def encrypt_dm(local_alias: str, remote_alias: str, plaintext: str) -> dict[str,
         binding = _session_binding(local_alias, remote_alias)
         padded = _pad_plaintext(plaintext_bytes)
         ciphertext = _privacy_client().dm_encrypt(binding.session_handle, padded)
+        _mark_session_proven(binding)
         _lock_dm_format(local_alias, remote_alias, MLS_DM_FORMAT)
         return {
             "ok": True,
@@ -1011,7 +1269,12 @@ def decrypt_dm(local_alias: str, remote_alias: str, ciphertext_b64: str, nonce_b
         binding = _session_binding(local_alias, remote_alias)
         raw_plaintext = _privacy_client().dm_decrypt(binding.session_handle, _unb64(ciphertext_b64))
         plaintext = _unpad_plaintext(raw_plaintext)
+        _mark_session_proven(binding)
         _lock_dm_format(local_alias, remote_alias, MLS_DM_FORMAT)
+        if not binding.peer_confirmed:
+            with _STATE_LOCK:
+                binding.peer_confirmed = True
+                _save_state()
         return {
             "ok": True,
             "plaintext": plaintext.decode("utf-8"),
@@ -1021,6 +1284,14 @@ def decrypt_dm(local_alias: str, remote_alias: str, ciphertext_b64: str, nonce_b
     except PrivacyCoreError as exc:
         if "unknown dm session handle" in str(exc).lower():
             return _session_expired_result(local_alias, remote_alias)
+        if _is_message_level_mls_error(exc):
+            logger.info(
+                "dm mls message not readable on session %s <- %s: %s",
+                privacy_log_label(local_alias, label="alias"),
+                privacy_log_label(remote_alias, label="alias"),
+                exc,
+            )
+            return {"ok": False, "detail": "dm_mls_decrypt_failed"}
         if binding is not None and binding.restored:
             logger.warning(
                 "restored DM session stale during decrypt for %s <- %s: %s",

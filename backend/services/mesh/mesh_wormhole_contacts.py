@@ -79,6 +79,10 @@ def _default_contact() -> dict[str, Any]:
         "invitePinnedDhPubKey": "",
         "invitePinnedDhAlgo": "",
         "invitePinnedPrekeyLookupHandle": "",
+        "invitePinnedLookupPeerUrl": "",
+        # Set when this contact finished an invite that was first saved,
+        # keyless, under the invite's own id (see mesh_wormhole_identity).
+        "replacesPendingPeerId": "",
         "invitePinnedRootFingerprint": "",
         "invitePinnedRootManifestFingerprint": "",
         "invitePinnedRootWitnessPolicyFingerprint": "",
@@ -660,6 +664,8 @@ def _normalize_contact(value: dict[str, Any] | None) -> dict[str, Any]:
     current["invitePinnedDhPubKey"] = str(current.get("invitePinnedDhPubKey", "") or "")
     current["invitePinnedDhAlgo"] = str(current.get("invitePinnedDhAlgo", "") or "")
     current["invitePinnedPrekeyLookupHandle"] = str(current.get("invitePinnedPrekeyLookupHandle", "") or "")
+    current["invitePinnedLookupPeerUrl"] = str(current.get("invitePinnedLookupPeerUrl", "") or "").strip().rstrip("/")
+    current["replacesPendingPeerId"] = str(current.get("replacesPendingPeerId", "") or "").strip()
     current["invitePinnedRootFingerprint"] = str(current.get("invitePinnedRootFingerprint", "") or "").strip().lower()
     current["invitePinnedRootManifestFingerprint"] = str(
         current.get("invitePinnedRootManifestFingerprint", "") or ""
@@ -763,11 +769,28 @@ def get_contact_trust_level(peer_id: str) -> str:
     return str(current.get("trust_level", "") or "").strip() or "unpinned"
 
 
+_CONTACT_ALIAS_FIELDS = ("sharedAlias", "pendingSharedAlias", "acceptedPreviousAlias")
+
+
+def _stored_contact_for_peer(contacts: dict[str, Any], peer_key: str) -> Any:
+    """The stored contact for a peer id, or for one of the mailbox aliases we
+    agreed with that contact. Shared mail is addressed to the alias, so a
+    lookup by id alone reads a verified contact as unknown."""
+    if peer_key in contacts:
+        return contacts.get(peer_key)
+    for record in contacts.values():
+        if not isinstance(record, dict):
+            continue
+        if any(str(record.get(field, "") or "").strip() == peer_key for field in _CONTACT_ALIAS_FIELDS):
+            return record
+    return None
+
+
 def verified_first_contact_requirement(peer_id: str = "", trust_level: str | None = None) -> dict[str, Any]:
     peer_key = str(peer_id or "").strip()
     if peer_key:
         contacts = _read_contacts()
-        current = _normalize_contact(contacts.get(peer_key))
+        current = _normalize_contact(_stored_contact_for_peer(contacts, peer_key))
         trust_summary = dict(current.get("trustSummary") or {})
         state = str(trust_summary.get("state", current.get("trust_level", "")) or "").strip() or "unpinned"
         if bool(trust_summary.get("verifiedFirstContact")):
@@ -933,10 +956,10 @@ def get_wormhole_dm_contact(peer_id: str) -> dict[str, Any] | None:
     peer_key = str(peer_id or "").strip()
     if not peer_key:
         return None
-    contacts = _read_contacts()
-    if peer_key not in contacts:
+    record = _stored_contact_for_peer(_read_contacts(), peer_key)
+    if record is None:
         return None
-    return dict(_normalize_contact(contacts[peer_key]))
+    return dict(_normalize_contact(record))
 
 
 def sever_wormhole_dm_contact(peer_id: str, *, block: bool = False) -> dict[str, Any]:

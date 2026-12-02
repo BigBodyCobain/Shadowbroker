@@ -461,6 +461,13 @@ def _presents_operator_client_token(request: Request) -> bool:
     return hmac.compare_digest(presented.encode(), expected.encode())
 
 
+def is_operator_client(request: Request) -> bool:
+    """True for the operator's own web UI (via its proxy). Status views use
+    it so the UI can tell when the private DM route is ready without an
+    admin-key login; it never unlocks controls."""
+    return operator_origin_allowed(request) and _presents_operator_client_token(request)
+
+
 def require_operator_client(request: Request):
     """The operator's own client: the admin key, or the token the web UI's
     proxy presents (``operator_client_token``). Guards participation routes
@@ -720,6 +727,16 @@ def _auto_generate_peer_push_secret() -> str | None:
         return None
 
 
+def _fleet_peer_push_secret() -> str:
+    """The shared fleet secret an empty MESH_PEER_PUSH_SECRET stands for."""
+    try:
+        from services.mesh.mesh_fleet_defaults import effective_peer_push_secret
+
+        return effective_peer_push_secret()
+    except Exception:
+        return ""
+
+
 def _validate_peer_push_secret() -> None:
     """Ensure peer push authentication is properly configured.
 
@@ -755,6 +772,17 @@ def _validate_peer_push_secret() -> None:
                 "Set a unique secret in your .env file."
             )
             sys.exit(1)
+
+    if not secret and _fleet_peer_push_secret():
+        # A fresh install has no secret of its own. Fleet join gives it the
+        # public testnet secret (see mesh_fleet_defaults), which every peer
+        # and the seed share. Generating a random one here would make every
+        # peer reject this node with 403 and keep its posts and DMs local.
+        logger.info(
+            "MESH_PEER_PUSH_SECRET is not set: using the shared testnet fleet "
+            "secret so this node can join Infonet."
+        )
+        return
 
     try:
         from services.env_check import (

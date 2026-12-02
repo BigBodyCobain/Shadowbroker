@@ -31,6 +31,7 @@ use mls_rs::{
 };
 use mls_rs_core::crypto::SignatureSecretKey;
 use mls_rs_core::group::GroupState as MlsGroupState;
+use mls_rs_core::key_package::KeyPackageData;
 use mls_rs_crypto_rustcrypto::RustCryptoProvider;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -895,7 +896,37 @@ pub fn join_dm_session(
 }
 
 const DM_STATE_MAGIC: &[u8; 4] = b"SBD1";
-const DM_STATE_VERSION: u32 = 1;
+// v2 adds each identity's unused key packages, so a welcome sealed to a key
+// package published before a restart can still be joined after it.
+const DM_STATE_VERSION: u32 = 2;
+const DM_STATE_VERSION_V1: u32 = 1;
+const MAX_PERSISTED_KEY_PACKAGES_PER_IDENTITY: usize = 16;
+
+fn unix_now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// The newest unexpired key packages an identity still holds. Older ones are
+/// dropped from the live store too, so it does not grow with every
+/// republished bundle.
+fn retained_key_packages(state: &IdentityState) -> Result<Vec<(Vec<u8>, Vec<u8>)>, String> {
+    let store = state.client.key_package_store();
+    let now = unix_now_secs();
+    let mut entries = store.key_packages();
+    entries.sort_by(|a, b| b.1.expiration.cmp(&a.1.expiration));
+    let mut kept = Vec::new();
+    for (id, data) in entries {
+        if data.expiration <= now || kept.len() >= MAX_PERSISTED_KEY_PACKAGES_PER_IDENTITY {
+            store.delete(&id);
+            continue;
+        }
+        kept.push((id, data.mls_encode_to_vec().map_err(map_err)?));
+    }
+    Ok(kept)
+}
 
 fn write_u32_be(buf: &mut Vec<u8>, v: u32) {
     buf.extend_from_slice(&v.to_be_bytes());
@@ -939,12 +970,20 @@ fn read_blob(data: &[u8], offset: &mut usize) -> Result<Vec<u8>, String> {
 }
 
 pub fn export_dm_state() -> Result<Vec<u8>, String> {
+    export_dm_state_with_identities(&[])
+}
+
+/// Export DM sessions plus the identities they use and the extra identities
+/// named here (DM aliases that have published key packages but no session
+/// yet), each with its unused key packages.
+pub fn export_dm_state_with_identities(extra_identities: &[u64]) -> Result<Vec<u8>, String> {
     // Phase 1: snapshot identity data (under identities lock only).
     struct IdSnapshot {
         handle: u64,
         label: Vec<u8>,
         signer_secret_bytes: Vec<u8>,
         signing_identity_bytes: Vec<u8>,
+        key_packages: Vec<(Vec<u8>, Vec<u8>)>,
     }
     let mut id_snapshots: HashMap<u64, IdSnapshot> = HashMap::new();
     {
@@ -961,6 +1000,7 @@ pub fn export_dm_state() -> Result<Vec<u8>, String> {
                     label: state.label.clone(),
                     signer_secret_bytes: state.signer_secret_bytes.clone(),
                     signing_identity_bytes: si_bytes,
+                    key_packages: Vec::new(),
                 },
             );
         }
@@ -991,12 +1031,9 @@ pub fn export_dm_state() -> Result<Vec<u8>, String> {
 
     // Phase 3: read group state bytes from identity storages (no global locks needed).
     // Filter identities to only those referenced by DM sessions.
-    let referenced_ids: std::collections::HashSet<u64> =
+    let mut referenced_ids: std::collections::HashSet<u64> =
         session_snapshots.iter().map(|s| s.owner_identity).collect();
-    let id_list: Vec<&IdSnapshot> = id_snapshots
-        .values()
-        .filter(|snap| referenced_ids.contains(&snap.handle))
-        .collect();
+    referenced_ids.extend(extra_identities.iter().copied());
 
     // Read group state bytes from each identity's storage.
     let mut session_group_states: HashMap<u64, Vec<u8>> = HashMap::new();
@@ -1020,7 +1057,22 @@ pub fn export_dm_state() -> Result<Vec<u8>, String> {
             // Clean up storage entry.
             storage.delete_group(&session.group_id);
         }
+        // Key packages are read after write_to_storage, which removes the
+        // ones a joined session used.
+        for snap in id_snapshots.values_mut() {
+            if !referenced_ids.contains(&snap.handle) {
+                continue;
+            }
+            if let Some(id_state) = guard.get(&snap.handle) {
+                snap.key_packages = retained_key_packages(id_state)?;
+            }
+        }
     }
+    let mut id_list: Vec<&IdSnapshot> = id_snapshots
+        .values()
+        .filter(|snap| referenced_ids.contains(&snap.handle))
+        .collect();
+    id_list.sort_by_key(|snap| snap.handle);
 
     // Phase 4: serialize the blob.
     let mut buf = Vec::new();
@@ -1032,6 +1084,11 @@ pub fn export_dm_state() -> Result<Vec<u8>, String> {
         write_blob(&mut buf, &snap.label);
         write_blob(&mut buf, &snap.signer_secret_bytes);
         write_blob(&mut buf, &snap.signing_identity_bytes);
+        write_u32_be(&mut buf, snap.key_packages.len() as u32);
+        for (id, data) in &snap.key_packages {
+            write_blob(&mut buf, id);
+            write_blob(&mut buf, data);
+        }
     }
     write_u32_be(&mut buf, session_snapshots.len() as u32);
     for session in &session_snapshots {
@@ -1057,11 +1114,12 @@ pub fn import_dm_state(data: &[u8]) -> Result<Vec<u8>, String> {
     }
     let mut offset = 4;
     let version = read_u32_be(data, &mut offset)?;
-    if version != DM_STATE_VERSION {
+    if version != DM_STATE_VERSION && version != DM_STATE_VERSION_V1 {
         return Err(format!(
             "dm state blob version mismatch: expected {DM_STATE_VERSION}, got {version}"
         ));
     }
+    let has_key_packages = version >= 2;
 
     // Parse and import identities.
     let num_identities = read_u32_be(data, &mut offset)? as usize;
@@ -1076,6 +1134,17 @@ pub fn import_dm_state(data: &[u8]) -> Result<Vec<u8>, String> {
             let mut si_cursor = &si_bytes[..];
             let signing_identity = SigningIdentity::mls_decode(&mut si_cursor).map_err(map_err)?;
             let client = make_client_from_parts(&label, signing_identity.clone(), &signer_bytes)?;
+            if has_key_packages {
+                let num_packages = read_u32_be(data, &mut offset)? as usize;
+                let store = client.key_package_store();
+                for _ in 0..num_packages {
+                    let id = read_blob(data, &mut offset)?;
+                    let package_bytes = read_blob(data, &mut offset)?;
+                    let mut package_cursor = &package_bytes[..];
+                    let package = KeyPackageData::mls_decode(&mut package_cursor).map_err(map_err)?;
+                    store.insert(id, package);
+                }
+            }
             if guard.len() >= MAX_IDENTITIES {
                 return Err("identity limit reached during dm state import".to_string());
             }
@@ -1886,6 +1955,26 @@ pub extern "C" fn privacy_core_export_dm_state(out_buf: *mut u8, out_cap: usize)
 }
 
 #[no_mangle]
+pub extern "C" fn privacy_core_export_dm_state_with_identities(
+    identity_handles: *const u64,
+    num_identities: usize,
+    out_buf: *mut u8,
+    out_cap: usize,
+) -> i64 {
+    with_i64_result(|| {
+        let id_slice = if num_identities == 0 {
+            &[]
+        } else if identity_handles.is_null() {
+            return Err("null identity handles pointer".to_string());
+        } else {
+            unsafe { slice::from_raw_parts(identity_handles, num_identities) }
+        };
+        let bytes = export_dm_state_with_identities(id_slice)?;
+        write_to_output_buffer(&bytes, out_buf, out_cap)
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn privacy_core_import_dm_state(
     data: *const u8,
     len: usize,
@@ -2164,6 +2253,66 @@ mod tests {
             release_dm_session(alice_session).expect("release missing"),
             0
         );
+    }
+
+    #[test]
+    fn published_key_package_joins_after_restart() {
+        let _guard = test_lock().lock().expect("test lock poisoned");
+        privacy_core_reset_all_state();
+
+        // Bob publishes a key package, then his process restarts before the
+        // welcome built from it arrives.
+        let bob = create_identity().expect("bob identity");
+        let bob_key_package = export_key_package(bob).expect("bob key package");
+        let blob = export_dm_state_with_identities(&[bob]).expect("export");
+        privacy_core_reset_all_state();
+        let mapping: serde_json::Value =
+            serde_json::from_slice(&import_dm_state(&blob).expect("import")).expect("mapping");
+        let bob_after = mapping["identities"][bob.to_string()]
+            .as_u64()
+            .expect("bob remapped");
+
+        let alice = create_identity().expect("alice identity");
+        let package = import_key_package(&bob_key_package).expect("import package");
+        let alice_session = create_dm_session(alice, package).expect("alice session");
+        let welcome = dm_session_welcome(alice_session).expect("welcome");
+        let bob_session = join_dm_session(bob_after, &welcome).expect("join after restart");
+
+        let ct = dm_encrypt(alice_session, b"sent while bob was down").expect("encrypt");
+        assert_eq!(
+            dm_decrypt(bob_session, &ct).expect("decrypt"),
+            b"sent while bob was down"
+        );
+    }
+
+    #[test]
+    fn joined_key_package_is_not_kept_and_old_blobs_still_load() {
+        let _guard = test_lock().lock().expect("test lock poisoned");
+        privacy_core_reset_all_state();
+
+        let alice = create_identity().expect("alice identity");
+        let bob = create_identity().expect("bob identity");
+        let bob_key_package = export_key_package(bob).expect("bob key package");
+        let package = import_key_package(&bob_key_package).expect("import package");
+        let alice_session = create_dm_session(alice, package).expect("alice session");
+        let welcome = dm_session_welcome(alice_session).expect("welcome");
+        join_dm_session(bob, &welcome).expect("bob joins");
+        let blob = export_dm_state_with_identities(&[bob]).expect("export");
+        {
+            let guard = identities().lock().expect("identities");
+            let store = guard.get(&bob).expect("bob").client.key_package_store();
+            assert!(store.key_packages().is_empty(), "used key package must be gone");
+        }
+
+        // A v1 blob (no key packages) written by an older build still loads.
+        privacy_core_reset_all_state();
+        let mut v1 = Vec::new();
+        v1.extend_from_slice(DM_STATE_MAGIC);
+        write_u32_be(&mut v1, DM_STATE_VERSION_V1);
+        write_u32_be(&mut v1, 0);
+        write_u32_be(&mut v1, 0);
+        import_dm_state(&v1).expect("v1 blob imports");
+        import_dm_state(&blob).expect("v2 blob imports");
     }
 
     #[test]

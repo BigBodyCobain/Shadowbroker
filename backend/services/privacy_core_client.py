@@ -248,6 +248,16 @@ class PrivacyCoreClient:
         ]
         self._library.privacy_core_export_dm_state.restype = ctypes.c_int64
 
+        # Optional: older builds lack it and keep only identities with a session.
+        if hasattr(self._library, "privacy_core_export_dm_state_with_identities"):
+            self._library.privacy_core_export_dm_state_with_identities.argtypes = [
+                ctypes.POINTER(ctypes.c_uint64),
+                ctypes.c_size_t,
+                ctypes.POINTER(ctypes.c_uint8),
+                ctypes.c_size_t,
+            ]
+            self._library.privacy_core_export_dm_state_with_identities.restype = ctypes.c_int64
+
         self._library.privacy_core_import_dm_state.argtypes = [
             ctypes.POINTER(ctypes.c_uint8),
             ctypes.c_size_t,
@@ -451,7 +461,22 @@ class PrivacyCoreClient:
             return int(handle)
         raise self._error_for("join_dm_session")
 
-    def export_dm_state(self) -> bytes:
+    def export_dm_state(self, identity_handles: list[int] | None = None) -> bytes:
+        """Export DM sessions and their identities. ``identity_handles`` adds
+        identities without a session, with the unused key packages they
+        published, so a welcome built from one still joins after a restart."""
+        handles = [int(handle) for handle in (identity_handles or []) if int(handle) > 0]
+        if handles and hasattr(self._library, "privacy_core_export_dm_state_with_identities"):
+            id_array = (ctypes.c_uint64 * len(handles))(*handles)
+            return self._call_i64_bytes_op(
+                "export_dm_state",
+                lambda out_buf, out_cap: self._library.privacy_core_export_dm_state_with_identities(
+                    id_array,
+                    len(handles),
+                    out_buf,
+                    out_cap,
+                ),
+            )
         return self._call_i64_bytes_op(
             "export_dm_state",
             lambda out_buf, out_cap: self._library.privacy_core_export_dm_state(out_buf, out_cap),

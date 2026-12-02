@@ -8,7 +8,9 @@ import {
   getDHAlgo,
   getNodeIdentity,
   getPublicKeyAlgo,
+  getSequence,
   nextSequence,
+  setSequence,
   verifyNodeIdBindingFromPublicKey,
   type Contact,
   type NodeIdentity,
@@ -23,7 +25,12 @@ import {
   signRawMeshMessage,
   signMeshEvent,
 } from '@/mesh/wormholeIdentityClient';
-import { PROTOCOL_VERSION, type JsonValue } from '@/mesh/meshProtocol';
+import {
+  PROTOCOL_VERSION,
+  SIGNED_CONTEXT_FIELD,
+  buildSignedContext,
+  type JsonValue,
+} from '@/mesh/meshProtocol';
 import {
   ensureCanonicalRequestV2SenderSeal,
   requiresCanonicalRequestV2SenderSeal,
@@ -59,6 +66,8 @@ export type DmMessageEnvelope = {
   msg_id: string;
   delivery_class?: 'request' | 'shared';
   sender_seal?: string;
+  format?: string;
+  session_welcome?: string;
   transport?: 'reticulum' | 'relay';
   request_contract_version?: 'request-v2-reduced-v3';
   sender_recovery_required?: boolean;
@@ -350,8 +359,12 @@ export async function ensureRegisteredDmKey(
   };
   const valid = validateEventPayload('dm_key', payload as Record<string, JsonValue>);
   if (!valid.ok) return { ok: false, detail: valid.reason };
-  const sequence = nextSequence();
-  const signed = await signMeshEvent('dm_key', payload, sequence);
+  const { signed, signed_context } = await signWithContext('dm_key', payload, {
+    kind: 'dm_register',
+    endpoint: '/api/mesh/dm/register',
+    sequenceDomain: 'dm_register',
+  });
+  const sequence = signed.sequence;
   const res = await fetch(`${apiBase}/api/mesh/dm/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -366,6 +379,7 @@ export async function ensureRegisteredDmKey(
       signature: signed.signature,
       sequence: signed.sequence,
       protocol_version: signed.protocolVersion,
+      signed_context,
     }),
   });
   const data = await res.json();
@@ -551,6 +565,80 @@ export async function buildMailboxClaims(
   return claims;
 }
 
+type SignedContextSpec = {
+  kind: string;
+  endpoint: string;
+  sequenceDomain: string;
+  recipientId?: string;
+};
+
+/**
+ * Sign a private write with the signed_context the backend requires.
+ *
+ * The context names the signer's node id and sequence, which only the signer
+ * knows for sure (the Wormhole signer may raise the sequence), so sign once to
+ * learn them, add the context, and sign again at that same sequence.
+ */
+// The signer's node id, learned from the first signature of this page.
+// Until then the local sequence counter has not been checked against the
+// node's either (see signWithContext).
+let syncedSignerNodeId = '';
+
+/** Forget what the first signature taught (tests, identity changes). */
+export function resetSignedContextSync(): void {
+  syncedSignerNodeId = '';
+}
+
+async function signWithContext(
+  eventType: string,
+  payload: Record<string, unknown>,
+  spec: SignedContextSpec,
+) {
+  // The context names the sequence, so it is built before the final
+  // signature. The Wormhole signer answers max(its stored sequence, the one
+  // asked for) and does not step past a number it already used, while this
+  // browser's counter restarts with the page. So the first request of a
+  // page signs once to learn the node id and where the node's counter
+  // stands, and moves the local counter past it; after that every request
+  // signs once (the sign route is rate limited, and polling alone would
+  // exceed it at two signatures per request). Replaying the node's last
+  // number is refused, which the UI shows as "Mailbox unavailable".
+  let nodeId = syncedSignerNodeId;
+  let sequence = nextSequence();
+  if (!nodeId) {
+    const first = await signMeshEvent(eventType, payload, sequence);
+    nodeId = first.context.nodeId;
+    if (first.sequence !== sequence) {
+      setSequence(Math.max(getSequence(), first.sequence));
+      sequence = nextSequence();
+    }
+  }
+  for (let attempt = 0; ; attempt += 1) {
+    const signed_context = await buildSignedContext({
+      eventType,
+      kind: spec.kind,
+      endpoint: spec.endpoint,
+      sequenceDomain: spec.sequenceDomain,
+      nodeId,
+      sequence,
+      payload: payload as Record<string, JsonValue>,
+      recipientId: spec.recipientId,
+    });
+    const withContext: Record<string, unknown> = { ...payload, [SIGNED_CONTEXT_FIELD]: signed_context };
+    const signed = await signMeshEvent(eventType, withContext, sequence);
+    const signedNodeId = signed.context.nodeId;
+    if ((signed.sequence === sequence && signedNodeId === nodeId) || attempt >= 2) {
+      syncedSignerNodeId = signedNodeId;
+      return { signed, payload: withContext, signed_context };
+    }
+    // Something else signed with this identity in between, or the identity
+    // changed; go past its number and sign again.
+    nodeId = signedNodeId;
+    setSequence(Math.max(getSequence(), signed.sequence));
+    sequence = nextSequence();
+  }
+}
+
 async function signedMailboxRequest(
   apiBase: string,
   identity: NodeIdentity,
@@ -570,9 +658,13 @@ async function signedMailboxRequest(
   if (!valid.ok) {
     throw new Error(valid.reason);
   }
-  const sequence = nextSequence();
-  const signed = await signMeshEvent(eventType, payload, sequence);
-  const res = await fetch(`${apiBase}/api/mesh/dm/${eventType === 'dm_poll' ? 'poll' : 'count'}`, {
+  const route = eventType === 'dm_poll' ? 'poll' : 'count';
+  const { signed, signed_context } = await signWithContext(eventType, payload, {
+    kind: eventType,
+    endpoint: `/api/mesh/dm/${route}`,
+    sequenceDomain: eventType,
+  });
+  const res = await fetch(`${apiBase}/api/mesh/dm/${route}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -586,6 +678,7 @@ async function signedMailboxRequest(
       signature: signed.signature,
       sequence: signed.sequence,
       protocol_version: signed.protocolVersion,
+      signed_context,
     }),
   });
   return res.json();
@@ -681,7 +774,6 @@ export async function sendDmMessage(request: DmSendRequest): Promise<DmSendRespo
     msg_id: request.msgId,
     timestamp: request.timestamp,
     format: payloadFormat,
-    transport_lock: PRIVATE_DM_TRANSPORT_LOCK,
   };
   if (request.sessionWelcome) {
     dmPayload.session_welcome = request.sessionWelcome;
@@ -692,12 +784,20 @@ export async function sendDmMessage(request: DmSendRequest): Promise<DmSendRespo
   if (relaySalt) {
     dmPayload.relay_salt = relaySalt;
   }
+  // Last, in the same order normalizeDmMessagePayload writes it: the
+  // validator compares the two as JSON, so any other order rejects every
+  // sealed send with "Payload is not normalized".
+  dmPayload.transport_lock = PRIVATE_DM_TRANSPORT_LOCK;
   const valid = validateEventPayload('dm_message', dmPayload as Record<string, JsonValue>);
   if (!valid.ok) {
     throw new Error(valid.reason);
   }
-  const sequence = nextSequence();
-  const signed = await signMeshEvent('dm_message', dmPayload, sequence);
+  const { signed, signed_context } = await signWithContext('dm_message', dmPayload, {
+    kind: 'dm_send',
+    endpoint: '/api/mesh/dm/send',
+    sequenceDomain: 'dm_send',
+    recipientId: request.recipientId,
+  });
   if (request.deliveryClass === 'request' || request.deliveryClass === 'shared' || senderSeal) {
     try {
       senderToken = takeCachedSenderToken(
@@ -748,6 +848,7 @@ export async function sendDmMessage(request: DmSendRequest): Promise<DmSendRespo
       protocol_version: senderSeal && senderToken ? '' : signed.protocolVersion,
       ...(request.connectIntent ? { connect_intent: request.connectIntent } : {}),
       ...(request.lookupPeerUrl ? { lookup_peer_url: request.lookupPeerUrl } : {}),
+      signed_context,
     }),
   });
   return res.json();

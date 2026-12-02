@@ -745,9 +745,6 @@ def maybe_prepare_pairwise_dm_alias_rotation(
         peer_key,
         dict(list_wormhole_dm_contacts().get(peer_key) or {}),
     )
-    has_peer_dh = bool(
-        str(peer_dh_pub or contact.get("dhPubKey") or contact.get("invitePinnedDhPubKey") or "").strip()
-    )
     trust_summary = dict(contact.get("trustSummary") or {})
     verified_first_contact = bool(trust_summary.get("verifiedFirstContact"))
     active_alias = str(contact.get("sharedAlias", "") or "").strip()
@@ -755,8 +752,14 @@ def maybe_prepare_pairwise_dm_alias_rotation(
     normalized_reason = _normalize_rotation_reason(reason) if reason is not None else None
 
     if normalized_reason is None:
-        if not active_alias and has_peer_dh and verified_first_contact:
-            return issue_pairwise_dm_alias(peer_id=peer_key, peer_dh_pub=peer_dh_pub)
+        # No alias agreed yet: do not make one up here. A pairwise alias only
+        # reaches the peer inside a contact accept (or a rotation signed by
+        # the alias before it); one issued on compose was never sent, so all
+        # mail to it went to a mailbox the peer cannot derive. Contacts saved
+        # from a full address on both sides use the node ids until an accept
+        # gives them an alias.
+        if not active_alias:
+            return {"ok": True, "peer_id": peer_key, "rotated": False, "contact": contact}
         if pending_alias:
             return {
                 "ok": True,

@@ -9,8 +9,19 @@ export async function canUseWormholeBootstrap(): Promise<boolean> {
   return ready;
 }
 
-export async function bootstrapEncryptAccessRequest(peerId: string, plaintext: string): Promise<string> {
+/**
+ * Seal a contact request (or its answer) to a peer's prekey bundle.
+ * `lookupToken` is the peer's short address or invite lookup handle. Pass it
+ * whenever the peer is not yet a saved contact: the node no longer looks
+ * keys up by agent id, so without it a request to a new person fails.
+ */
+export async function bootstrapEncryptAccessRequest(
+  peerId: string,
+  plaintext: string,
+  lookupToken = '',
+): Promise<string> {
   await ensureWormholeReadyForSecureAction('bootstrap_encrypt');
+  const token = String(lookupToken || '').trim();
   const data = await controlPlaneJson<{ result: string }>('/api/wormhole/dm/bootstrap-encrypt', {
     method: 'POST',
     requireAdminSession: false,
@@ -18,6 +29,7 @@ export async function bootstrapEncryptAccessRequest(peerId: string, plaintext: s
     body: JSON.stringify({
       peer_id: peerId,
       plaintext,
+      ...(token ? { lookup_token: token } : {}),
     }),
   });
   return String(data.result || '');

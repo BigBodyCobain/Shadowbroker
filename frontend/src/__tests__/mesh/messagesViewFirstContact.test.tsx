@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
     throw new Error('no_ratchet_state');
   }),
   ratchetEncryptDM: vi.fn(async () => 'ratchet-ciphertext'),
+  ratchetEncryptDMEnvelope: vi.fn(async () => ({ ciphertext: 'ratchet-ciphertext', format: 'mls1', sessionWelcome: '' })),
   addContact: vi.fn(),
   blockContact: vi.fn(),
   decryptDM: vi.fn(async () => 'plaintext'),
@@ -136,6 +137,7 @@ vi.mock('@/mesh/meshDmWorkerClient', () => ({
   purgeBrowserDmState: mocks.purgeBrowserDmState,
   ratchetDecryptDM: mocks.ratchetDecryptDM,
   ratchetEncryptDM: mocks.ratchetEncryptDM,
+  ratchetEncryptDMEnvelope: mocks.ratchetEncryptDMEnvelope,
 }));
 
 vi.mock('@/mesh/meshIdentity', () => ({
@@ -195,7 +197,7 @@ vi.mock('@/mesh/wormholeIdentityClient', () => ({
   revokeWormholeDmInviteHandle: mocks.revokeWormholeDmInviteHandle,
 }));
 
-import MessagesView from '@/components/InfonetTerminal/MessagesView';
+import MessagesView, { preservePendingDeliveryContacts } from '@/components/InfonetTerminal/MessagesView';
 
 function renderMessagesView(options?: {
   onOpenDeadDrop?: (peerId: string, opts?: { showSas?: boolean }) => void;
@@ -816,6 +818,7 @@ describe('MessagesView first-contact trust UX', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Import Address' }));
 
     expect(await screen.findByText(/Contact saved: Pending Person\./i)).toBeInTheDocument();
+    expect(screen.getByText(/sealed and sent once it does/i)).toBeInTheDocument();
     expect(await screen.findByText('Saved Contact')).toBeInTheDocument();
     expect(screen.queryByText(/prekey/i)).not.toBeInTheDocument();
   });
@@ -1022,5 +1025,21 @@ describe('MessagesView first-contact trust UX', () => {
     expect(screen.getByText(/Addresses, contacts, and sealed sends can proceed now/i)).toBeInTheDocument();
     expect(screen.queryByText(/LOCKED/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/enter the Wormhole/i)).not.toBeInTheDocument();
+  });
+
+  it('drops a keyless contact once the finished contact replaces it', () => {
+    // A contact saved before its owner's node answered is keyed by the
+    // invite's id; once the keys arrive the node keeps it under the owner's
+    // own id and names the one it replaced, so the list shows it once.
+    const pending = { alias: 'alice', invitePinnedPrekeyLookupHandle: 'handle' } as never;
+    const finished = { alias: 'alice', dhPubKey: 'key', replacesPendingPeerId: '!sb_invite' } as never;
+    const merged = preservePendingDeliveryContacts(
+      { '!sb_owner': finished },
+      { '!sb_invite': pending },
+      new Set(['!sb_invite']),
+    );
+    expect(Object.keys(merged)).toEqual(['!sb_owner']);
+    const kept = preservePendingDeliveryContacts({}, { '!sb_invite': pending });
+    expect(Object.keys(kept)).toEqual(['!sb_invite']);
   });
 });

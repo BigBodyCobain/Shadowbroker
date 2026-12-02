@@ -516,6 +516,87 @@ def test_imported_dm_invite_saves_pending_contact_when_prekey_not_visible(tmp_pa
     assert contacts_mod.list_wormhole_dm_contacts()[verified["peer_id"]]["trust_level"] == "invite_pinned"
 
 
+def test_pending_contact_gets_its_keys_once_the_owner_node_answers(tmp_path, monkeypatch):
+    # A contact saved while the owner's node was unreachable has no keys, so
+    # it cannot open the shared mailbox. Nothing used to look again; now the
+    # saved invite is imported again in the background after a backoff.
+    _relay, identity_mod, contacts_mod, prekey_mod = _fresh_wormhole_state(tmp_path, monkeypatch)
+    exported, verified = _export_verified_invite(identity_mod)
+    real_fetch = prekey_mod.fetch_dm_prekey_bundle
+    monkeypatch.setattr(
+        prekey_mod,
+        "fetch_dm_prekey_bundle",
+        lambda **_kw: {"ok": False, "detail": "peer prekey lookup unavailable"},
+    )
+    imported = identity_mod.import_wormhole_dm_invite(exported["invite"], alias="alice")
+    assert imported["pending_prekey"] is True
+    peer_id = verified["peer_id"]
+    assert contacts_mod.list_wormhole_dm_contacts()[peer_id]["dhPubKey"] == ""
+
+    now = time.time()
+    # Still unreachable when the retry comes due: stays pending, backs off.
+    assert identity_mod.complete_pending_wormhole_dm_invites(now=now + 31) == 0
+    assert peer_id in identity_mod._read_pending_invites()
+    # Before the next backoff ends nothing is tried.
+    monkeypatch.setattr(prekey_mod, "fetch_dm_prekey_bundle", real_fetch)
+    assert identity_mod.complete_pending_wormhole_dm_invites(now=now + 32) == 0
+    assert contacts_mod.list_wormhole_dm_contacts()[peer_id]["dhPubKey"] == ""
+
+    assert identity_mod.complete_pending_wormhole_dm_invites(now=now + 200) == 1
+    # The keys are published under the owner's own id, not the invite's, so
+    # the finished contact replaces the keyless one instead of sitting next
+    # to it, and says which one it replaced.
+    local = identity_mod.read_wormhole_identity()
+    contacts = contacts_mod.list_wormhole_dm_contacts()
+    assert peer_id != local["node_id"]
+    assert peer_id not in contacts
+    contact = contacts[local["node_id"]]
+    assert contact["dhPubKey"] == local["dh_pub_key"]
+    assert contact["alias"] == "alice"
+    assert contact["replacesPendingPeerId"] == peer_id
+    assert identity_mod._read_pending_invites() == {}
+    assert not identity_mod._pending_invites_file().exists()
+
+
+def test_importing_again_replaces_a_contact_left_pending(tmp_path, monkeypatch):
+    # Saving the same address again once the owner's node answers must not
+    # leave the keyless contact behind next to the finished one.
+    _relay, identity_mod, contacts_mod, prekey_mod = _fresh_wormhole_state(tmp_path, monkeypatch)
+    exported, verified = _export_verified_invite(identity_mod)
+    real_fetch = prekey_mod.fetch_dm_prekey_bundle
+    monkeypatch.setattr(
+        prekey_mod,
+        "fetch_dm_prekey_bundle",
+        lambda **_kw: {"ok": False, "detail": "peer prekey lookup unavailable"},
+    )
+    identity_mod.import_wormhole_dm_invite(exported["invite"], alias="alice")
+    monkeypatch.setattr(prekey_mod, "fetch_dm_prekey_bundle", real_fetch)
+    imported = identity_mod.import_wormhole_dm_invite(exported["invite"], alias="alice")
+    assert imported["ok"] is True and not imported.get("pending_prekey")
+    contacts = contacts_mod.list_wormhole_dm_contacts()
+    assert list(contacts) == [imported["peer_id"]]
+    assert contacts[imported["peer_id"]]["replacesPendingPeerId"] == verified["peer_id"]
+    assert identity_mod._read_pending_invites() == {}
+
+
+def test_pending_invite_is_dropped_when_the_import_is_refused(tmp_path, monkeypatch):
+    _relay, identity_mod, _contacts_mod, prekey_mod = _fresh_wormhole_state(tmp_path, monkeypatch)
+    exported, verified = _export_verified_invite(identity_mod)
+    monkeypatch.setattr(
+        prekey_mod,
+        "fetch_dm_prekey_bundle",
+        lambda **_kw: {"ok": False, "detail": "peer prekey lookup unavailable"},
+    )
+    identity_mod.import_wormhole_dm_invite(exported["invite"], alias="alice")
+    monkeypatch.setattr(
+        identity_mod,
+        "import_wormhole_dm_invite",
+        lambda *_a, **_kw: {"ok": False, "detail": "invite identity commitment mismatch"},
+    )
+    identity_mod.complete_pending_wormhole_dm_invites(now=time.time() + 31)
+    assert verified["peer_id"] not in identity_mod._read_pending_invites()
+
+
 def test_imported_dm_invite_requires_root_attested_prekey_bundle(tmp_path, monkeypatch):
     relay, identity_mod, _contacts_mod, _prekey_mod = _fresh_wormhole_state(tmp_path, monkeypatch)
 
