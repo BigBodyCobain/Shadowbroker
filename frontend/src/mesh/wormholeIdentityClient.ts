@@ -1426,13 +1426,22 @@ export async function composeWormholeGateMessage(
   });
 }
 
+export interface WormholeGatePostResult {
+  ok: boolean;
+  detail?: string;
+  event_id?: string;
+  /** True when the post is sealed in the local private outbox awaiting release. */
+  queued?: boolean;
+  outbox_id?: string;
+}
+
 export async function postWormholeGateMessage(
   gateId: string,
   plaintext: string,
   replyTo: string = '',
-): Promise<{ ok: boolean; detail?: string; event_id?: string }> {
+): Promise<WormholeGatePostResult> {
   const postViaBackend = (compatPlaintext: boolean) =>
-    controlPlaneJson<{ ok: boolean; detail?: string; event_id?: string }>('/api/wormhole/gate/message/post', {
+    controlPlaneJson<WormholeGatePostResult>('/api/wormhole/gate/message/post', {
       requireAdminSession: false,
       capabilityIntent: 'wormhole_gate_content',
       sessionProfileHint: 'gate_operator',

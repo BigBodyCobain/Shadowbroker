@@ -131,3 +131,36 @@ def test_upsert_explicit_seed_clears_stale_cooldown(tmp_path):
     assert refreshed.failure_count == 0
     assert refreshed.cooldown_until == 0
     assert refreshed.last_error == ""
+
+
+def test_peer_store_reuses_parse_until_file_changes(tmp_path, monkeypatch):
+    from services.mesh import mesh_peer_store as store_mod
+
+    path = tmp_path / "peer_store.json"
+    store = store_mod.PeerStore(path)
+    store.upsert(
+        store_mod.make_sync_peer_record(peer_url="http://alpha.onion:8000", transport="onion", now=1)
+    )
+    store.save()
+
+    parses = []
+    real_parse = store_mod.PeerStore._parse_records
+    monkeypatch.setattr(
+        store_mod.PeerStore,
+        "_parse_records",
+        lambda self: parses.append(1) or real_parse(self),
+    )
+    first = store_mod.PeerStore(path).load()
+    second = store_mod.PeerStore(path).load()
+    assert [r.peer_url for r in first] == [r.peer_url for r in second]
+    assert len(parses) == 1
+
+    writer = store_mod.PeerStore(path)
+    writer.load()
+    writer.upsert(
+        store_mod.make_sync_peer_record(peer_url="http://beta.onion:8000", transport="onion", now=2)
+    )
+    writer.save()
+    urls = {r.peer_url for r in store_mod.PeerStore(path).load()}
+    assert urls == {"http://alpha.onion:8000", "http://beta.onion:8000"}
+    assert len(parses) == 2

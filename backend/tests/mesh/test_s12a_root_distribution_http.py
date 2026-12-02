@@ -48,12 +48,13 @@ def _admin_override():
 
 def test_http_root_distribution_and_transparency_export_work(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
-    from auth import require_local_operator
+    from auth import require_local_operator, require_operator_client
     import main
 
     _manifest_mod, transparency_mod = _fresh_root_http_env(tmp_path, monkeypatch)
 
     main.app.dependency_overrides[require_local_operator] = _local_operator_override
+    main.app.dependency_overrides[require_operator_client] = _local_operator_override
     try:
         client = TestClient(main.app, raise_server_exceptions=False)
         distribution_resp = client.get("/api/wormhole/dm/root-distribution")
@@ -140,11 +141,12 @@ def test_http_root_distribution_and_transparency_export_work(tmp_path, monkeypat
         assert verified_ledger["current_record_fingerprint"] == transparency["record_fingerprint"]
     finally:
         main.app.dependency_overrides.pop(require_local_operator, None)
+        main.app.dependency_overrides.pop(require_operator_client, None)
 
 
 def test_http_external_witness_import_updates_live_root_distribution(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
-    from auth import require_admin, require_local_operator
+    from auth import require_admin, require_local_operator, require_operator_client, require_operator_client_or_admin
     import main
 
     manifest_mod, _transparency_mod = _fresh_root_http_env(tmp_path, monkeypatch)
@@ -153,7 +155,9 @@ def test_http_external_witness_import_updates_live_root_distribution(tmp_path, m
     external_identity["independence_group"] = "independent_a"
 
     main.app.dependency_overrides[require_admin] = _admin_override
+    main.app.dependency_overrides[require_operator_client_or_admin] = _admin_override
     main.app.dependency_overrides[require_local_operator] = _local_operator_override
+    main.app.dependency_overrides[require_operator_client] = _local_operator_override
     try:
         client = TestClient(main.app, raise_server_exceptions=False)
         import_resp = client.post(
@@ -210,12 +214,14 @@ def test_http_external_witness_import_updates_live_root_distribution(tmp_path, m
         assert verified["witness_independent_quorum_met"] is True
     finally:
         main.app.dependency_overrides.pop(require_admin, None)
+        main.app.dependency_overrides.pop(require_operator_client_or_admin, None)
         main.app.dependency_overrides.pop(require_local_operator, None)
+        main.app.dependency_overrides.pop(require_operator_client, None)
 
 
 def test_http_root_witness_import_config_and_transparency_publish_round_trip(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
-    from auth import require_admin, require_local_operator
+    from auth import require_admin, require_local_operator, require_operator_client, require_operator_client_or_admin
     import main
 
     manifest_mod, transparency_mod = _fresh_root_http_env(tmp_path, monkeypatch)
@@ -239,7 +245,9 @@ def test_http_root_witness_import_config_and_transparency_publish_round_trip(tmp
     )
 
     main.app.dependency_overrides[require_admin] = _admin_override
+    main.app.dependency_overrides[require_operator_client_or_admin] = _admin_override
     main.app.dependency_overrides[require_local_operator] = _local_operator_override
+    main.app.dependency_overrides[require_operator_client] = _local_operator_override
     try:
         client = TestClient(main.app, raise_server_exceptions=False)
         import_resp = client.post(
@@ -279,12 +287,14 @@ def test_http_root_witness_import_config_and_transparency_publish_round_trip(tmp
         assert verified["ok"] is True
     finally:
         main.app.dependency_overrides.pop(require_admin, None)
+        main.app.dependency_overrides.pop(require_operator_client_or_admin, None)
         main.app.dependency_overrides.pop(require_local_operator, None)
+        main.app.dependency_overrides.pop(require_operator_client, None)
 
 
 def test_http_root_endpoints_report_current_external_summary_when_external_sources_are_current(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
-    from auth import require_admin, require_local_operator
+    from auth import require_admin, require_local_operator, require_operator_client, require_operator_client_or_admin
     import main
 
     manifest_mod, _transparency_mod = _fresh_root_http_env(tmp_path, monkeypatch)
@@ -313,7 +323,9 @@ def test_http_root_endpoints_report_current_external_summary_when_external_sourc
     )
 
     main.app.dependency_overrides[require_admin] = _admin_override
+    main.app.dependency_overrides[require_operator_client_or_admin] = _admin_override
     main.app.dependency_overrides[require_local_operator] = _local_operator_override
+    main.app.dependency_overrides[require_operator_client] = _local_operator_override
     try:
         client = TestClient(main.app, raise_server_exceptions=False)
         first_distribution = client.get("/api/wormhole/dm/root-distribution").json()
@@ -393,14 +405,16 @@ def test_http_root_endpoints_report_current_external_summary_when_external_sourc
         assert alerts["alert_count"] == 0
     finally:
         main.app.dependency_overrides.pop(require_admin, None)
+        main.app.dependency_overrides.pop(require_operator_client_or_admin, None)
         main.app.dependency_overrides.pop(require_local_operator, None)
+        main.app.dependency_overrides.pop(require_operator_client, None)
 
 
 def test_http_root_health_reports_error_and_action_when_external_witness_source_becomes_unreadable(
     tmp_path, monkeypatch
 ):
     from fastapi.testclient import TestClient
-    from auth import require_admin, require_local_operator
+    from auth import require_admin, require_local_operator, require_operator_client, require_operator_client_or_admin
     import main
 
     manifest_mod, _transparency_mod = _fresh_root_http_env(tmp_path, monkeypatch)
@@ -429,7 +443,9 @@ def test_http_root_health_reports_error_and_action_when_external_witness_source_
     )
 
     main.app.dependency_overrides[require_admin] = _admin_override
+    main.app.dependency_overrides[require_operator_client_or_admin] = _admin_override
     main.app.dependency_overrides[require_local_operator] = _local_operator_override
+    main.app.dependency_overrides[require_operator_client] = _local_operator_override
     try:
         client = TestClient(main.app, raise_server_exceptions=False)
         first_distribution = client.get("/api/wormhole/dm/root-distribution").json()
@@ -495,12 +511,14 @@ def test_http_root_health_reports_error_and_action_when_external_witness_source_
         assert runbook["actions"][0]["owner"] == "dm_root_ops"
     finally:
         main.app.dependency_overrides.pop(require_admin, None)
+        main.app.dependency_overrides.pop(require_operator_client_or_admin, None)
         main.app.dependency_overrides.pop(require_local_operator, None)
+        main.app.dependency_overrides.pop(require_operator_client, None)
 
 
 def test_http_root_health_warns_before_external_witness_source_reaches_fail_closed_age(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
-    from auth import require_local_operator
+    from auth import require_local_operator, require_operator_client
     import main
 
     manifest_mod, _transparency_mod = _fresh_root_http_env(tmp_path, monkeypatch)
@@ -533,6 +551,7 @@ def test_http_root_health_warns_before_external_witness_source_reaches_fail_clos
     )
 
     main.app.dependency_overrides[require_local_operator] = _local_operator_override
+    main.app.dependency_overrides[require_operator_client] = _local_operator_override
     try:
         client = TestClient(main.app, raise_server_exceptions=False)
         first_distribution = client.get("/api/wormhole/dm/root-distribution").json()
@@ -594,3 +613,4 @@ def test_http_root_health_warns_before_external_witness_source_reaches_fail_clos
         assert runbook["actions"][0]["title"] == "Refresh external witness source"
     finally:
         main.app.dependency_overrides.pop(require_local_operator, None)
+        main.app.dependency_overrides.pop(require_operator_client, None)

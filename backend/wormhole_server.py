@@ -111,6 +111,9 @@ def _watch_transport_settings() -> None:
 
 
 if __name__ == "__main__":
+    # The primary backend owns the Reticulum stack; this process must not
+    # start a second one (see main.py startup).
+    os.environ["SB_WORMHOLE_CHILD"] = "1"
     threading.Thread(target=_watch_transport_settings, daemon=True).start()
     uvicorn.run(
         "main:app",

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import tempfile
 import time
 from dataclasses import asdict, dataclass, field
@@ -17,6 +18,7 @@ DEFAULT_PEER_STORE_PATH = DATA_DIR / "peer_store.json"
 PEER_STORE_VERSION = 1
 ALLOWED_PEER_BUCKETS = {"bootstrap", "sync", "push"}
 ALLOWED_PEER_SOURCES = {"bundle", "operator", "bootstrap_promoted", "runtime", "swarm"}
+_AUTOMATIC_PEER_SOURCES = {"runtime", "swarm"}
 ALLOWED_PEER_TRANSPORTS = {"clearnet", "onion"}
 ALLOWED_PEER_ROLES = {"participant", "relay", "seed"}
 
@@ -151,6 +153,39 @@ def make_bootstrap_peer_record(
     )
 
 
+def _merge_peer_records(existing: PeerRecord, record: PeerRecord) -> PeerRecord:
+    """Combine an incoming record with the stored one for the same key."""
+    explicit_seed_refresh = (
+        record.bucket == "sync"
+        and record.role == "seed"
+        and record.source in {"bundle", "bootstrap_promoted"}
+    )
+
+    # Automatic discovery (swarm manifests, runtime) must not demote a peer
+    # the operator added or re-enable one the operator turned off.
+    keep_operator = existing.source == "operator" and record.source in _AUTOMATIC_PEER_SOURCES
+
+    return PeerRecord(
+        bucket=record.bucket,
+        source=existing.source if keep_operator else record.source,
+        peer_url=record.peer_url,
+        transport=record.transport,
+        role=existing.role if keep_operator else record.role,
+        label=record.label or existing.label,
+        signer_id=record.signer_id or existing.signer_id,
+        enabled=existing.enabled if keep_operator else record.enabled,
+        added_at=existing.added_at or record.added_at,
+        updated_at=max(existing.updated_at, record.updated_at),
+        last_seen_at=max(existing.last_seen_at, record.last_seen_at),
+        last_sync_ok_at=max(existing.last_sync_ok_at, record.last_sync_ok_at),
+        last_push_ok_at=max(existing.last_push_ok_at, record.last_push_ok_at),
+        last_error="" if explicit_seed_refresh else record.last_error or existing.last_error,
+        failure_count=0 if explicit_seed_refresh else max(existing.failure_count, record.failure_count),
+        cooldown_until=0 if explicit_seed_refresh else max(existing.cooldown_until, record.cooldown_until),
+        metadata={**existing.metadata, **record.metadata},
+    )
+
+
 def make_sync_peer_record(
     *,
     peer_url: str,
@@ -203,15 +238,55 @@ def make_push_peer_record(
     )
 
 
+# Serializes read-merge-write in save(). Several loops and endpoints each load
+# the store, change a few records and save it; without a merge the last writer
+# silently dropped everyone else's changes (an operator-added peer could be
+# lost to a swarm refresh that had loaded the file a moment earlier).
+_SAVE_LOCK = threading.Lock()
+
+# Parsed stores keyed by path. Several loops and every DM key lookup load the
+# store; with thousands of swarm records each parse costs a large share of a
+# second, and on a one-CPU node concurrent parses starved the request workers.
+# Records are frozen, so the parsed dict can be shared until the file changes
+# (atomic saves replace the file, which changes its inode and mtime).
+_PARSE_CACHE: dict[str, tuple[tuple[int, int, int], dict[str, "PeerRecord"]]] = {}
+_PARSE_CACHE_LOCK = threading.Lock()
+
+
+def _file_signature(path: Path) -> tuple[int, int, int] | None:
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return (int(stat.st_mtime_ns), int(stat.st_size), int(stat.st_ino))
+
+
 class PeerStore:
     def __init__(self, path: str | Path = DEFAULT_PEER_STORE_PATH):
         self.path = Path(path)
         self._records: dict[str, PeerRecord] = {}
+        self._base: dict[str, PeerRecord] | None = None
 
     def load(self) -> list[PeerRecord]:
-        if not self.path.exists():
-            self._records = {}
-            return []
+        self._records = self._read_records()
+        self._base = dict(self._records)
+        return self.records()
+
+    def _read_records(self) -> dict[str, PeerRecord]:
+        signature = _file_signature(self.path)
+        if signature is None:
+            return {}
+        cache_key = str(self.path)
+        with _PARSE_CACHE_LOCK:
+            cached = _PARSE_CACHE.get(cache_key)
+        if cached is not None and cached[0] == signature:
+            return dict(cached[1])
+        records = self._parse_records()
+        with _PARSE_CACHE_LOCK:
+            _PARSE_CACHE[cache_key] = (signature, records)
+        return dict(records)
+
+    def _parse_records(self) -> dict[str, PeerRecord]:
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
         except json.JSONDecodeError as exc:
@@ -232,18 +307,50 @@ class PeerStore:
                 raise PeerStoreError("peer store records must be objects")
             record = _normalize_peer_record(entry)
             records[record.record_key()] = record
-        self._records = records
-        return self.records()
+        return records
 
     def save(self) -> None:
-        payload = {
-            "version": PEER_STORE_VERSION,
-            "records": [record.to_dict() for record in self.records()],
-        }
-        _atomic_write_text(
-            self.path,
-            json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False),
-        )
+        with _SAVE_LOCK:
+            if self._base is not None:
+                self._records = self._merge_with_disk()
+            payload = {
+                "version": PEER_STORE_VERSION,
+                "records": [record.to_dict() for record in self.records()],
+            }
+            _atomic_write_text(
+                self.path,
+                json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False),
+            )
+            self._base = dict(self._records)
+
+    def _merge_with_disk(self) -> dict[str, PeerRecord]:
+        """Three-way merge with whatever other writers saved since our load.
+
+        Records we did not touch take the version on disk (so records others
+        added, changed or deleted stay that way); records we changed or
+        deleted win, merged with a concurrent change the same way upsert does.
+        """
+        try:
+            theirs = self._read_records()
+        except PeerStoreError:
+            return dict(self._records)
+        base = self._base or {}
+        ours = self._records
+        merged = dict(theirs)
+        for key in set(base) | set(ours):
+            before = base.get(key)
+            mine = ours.get(key)
+            if mine == before:
+                continue
+            if mine is None:
+                merged.pop(key, None)
+                continue
+            other = theirs.get(key)
+            if other is not None and other != before:
+                merged[key] = _merge_peer_records(other, mine)
+            else:
+                merged[key] = mine
+        return merged
 
     def records(self) -> list[PeerRecord]:
         return sorted(self._records.values(), key=lambda item: (item.bucket, item.peer_url))
@@ -257,32 +364,7 @@ class PeerStore:
         if existing is None:
             self._records[record.record_key()] = record
             return record
-
-        explicit_seed_refresh = (
-            record.bucket == "sync"
-            and record.role == "seed"
-            and record.source in {"bundle", "bootstrap_promoted"}
-        )
-
-        merged = PeerRecord(
-            bucket=record.bucket,
-            source=record.source,
-            peer_url=record.peer_url,
-            transport=record.transport,
-            role=record.role,
-            label=record.label or existing.label,
-            signer_id=record.signer_id or existing.signer_id,
-            enabled=record.enabled,
-            added_at=existing.added_at or record.added_at,
-            updated_at=max(existing.updated_at, record.updated_at),
-            last_seen_at=max(existing.last_seen_at, record.last_seen_at),
-            last_sync_ok_at=max(existing.last_sync_ok_at, record.last_sync_ok_at),
-            last_push_ok_at=max(existing.last_push_ok_at, record.last_push_ok_at),
-            last_error="" if explicit_seed_refresh else record.last_error or existing.last_error,
-            failure_count=0 if explicit_seed_refresh else max(existing.failure_count, record.failure_count),
-            cooldown_until=0 if explicit_seed_refresh else max(existing.cooldown_until, record.cooldown_until),
-            metadata={**existing.metadata, **record.metadata},
-        )
+        merged = _merge_peer_records(existing, record)
         self._records[record.record_key()] = merged
         return merged
 

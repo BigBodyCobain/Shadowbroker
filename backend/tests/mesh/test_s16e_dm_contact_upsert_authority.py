@@ -139,11 +139,12 @@ def test_generic_contact_upsert_preserves_authoritative_invite_pin(contacts_env)
 
 
 def test_http_dm_contact_put_ignores_trust_anchor_mutation(contacts_env):
-    from auth import require_admin
+    from auth import require_admin, require_operator_client_or_admin
     from fastapi.testclient import TestClient
     import main
 
     main.app.dependency_overrides[require_admin] = _admin_override
+    main.app.dependency_overrides[require_operator_client_or_admin] = _admin_override
     try:
         client = TestClient(main.app, raise_server_exceptions=False)
         response = client.put(
@@ -168,6 +169,7 @@ def test_http_dm_contact_put_ignores_trust_anchor_mutation(contacts_env):
         data = response.json()
     finally:
         main.app.dependency_overrides.pop(require_admin, None)
+        main.app.dependency_overrides.pop(require_operator_client_or_admin, None)
 
     assert data["ok"] is True
     assert data["contact"]["alias"] == "http-contact"

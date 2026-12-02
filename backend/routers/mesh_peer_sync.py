@@ -205,6 +205,7 @@ async def gate_peer_push(request: Request):
             "public_key": str(evt_dict.get("public_key", "") or ""),
             "public_key_algo": str(evt_dict.get("public_key_algo", "") or ""),
             "protocol_version": str(evt_dict.get("protocol_version", "") or ""),
+            "prev_hash": str(evt_dict.get("prev_hash", "") or ""),
             "payload": {
                 "ciphertext": str(payload.get("ciphertext", "") or ""),
                 "format": str(payload.get("format", "") or ""),
@@ -217,11 +218,16 @@ async def gate_peer_push(request: Request):
             clean_event["payload"]["epoch"] = epoch
         envelope_hash_val = str(payload.get("envelope_hash", "") or "").strip()
         gate_envelope_val = str(payload.get("gate_envelope", "") or "").strip()
+        # transport_lock is part of the signed gate payload; dropping it here
+        # made every current gate post fail signature checks on push.
+        transport_lock_val = str(payload.get("transport_lock", "") or "").strip().lower()
         reply_to_val = str(payload.get("reply_to", "") or "").strip()
         if envelope_hash_val:
             clean_event["payload"]["envelope_hash"] = envelope_hash_val
         if gate_envelope_val:
             clean_event["payload"]["gate_envelope"] = gate_envelope_val
+        if transport_lock_val:
+            clean_event["payload"]["transport_lock"] = transport_lock_val
         if reply_to_val:
             clean_event["payload"]["reply_to"] = reply_to_val
         event_gate_id = str(payload.get("gate", "") or evt_dict.get("gate", "") or "").strip().lower()
@@ -246,6 +252,8 @@ async def gate_peer_push(request: Request):
             final_payload["envelope_hash"] = clean_event["payload"]["envelope_hash"]
         if clean_event["payload"].get("gate_envelope"):
             final_payload["gate_envelope"] = clean_event["payload"]["gate_envelope"]
+        if clean_event["payload"].get("transport_lock"):
+            final_payload["transport_lock"] = clean_event["payload"]["transport_lock"]
         if clean_event["payload"].get("reply_to"):
             final_payload["reply_to"] = clean_event["payload"]["reply_to"]
         grouped_events.setdefault(event_gate_id, []).append({
@@ -258,6 +266,8 @@ async def gate_peer_push(request: Request):
             "public_key": clean_event["public_key"],
             "public_key_algo": clean_event["public_key_algo"],
             "protocol_version": clean_event["protocol_version"],
+            # Ledger link: lets the receiver check the ledger event id.
+            "prev_hash": clean_event["prev_hash"],
             "payload": final_payload,
         })
     accepted = 0
@@ -304,5 +314,7 @@ async def gate_peer_pull(request: Request):
     total = len(all_events)
     if after_count >= total:
         return {"ok": True, "events": [], "total": total, "gate_id": gate_id}
-    batch = all_events[after_count : after_count + _PEER_PUSH_BATCH_SIZE]
+    from services.mesh.mesh_hashchain import private_gate_wire_events
+
+    batch = private_gate_wire_events(all_events[after_count : after_count + _PEER_PUSH_BATCH_SIZE])
     return {"ok": True, "events": batch, "total": total, "gate_id": gate_id}

@@ -8,6 +8,7 @@ import time
 from typing import Any
 from urllib.parse import quote
 
+from services import geoip_local
 from services.network_utils import fetch_with_curl
 from services.sanctions.ofac import SOURCE_LABEL, match_exact, search_sanctions
 
@@ -110,44 +111,37 @@ def _resolve_ip(id_value: str) -> dict[str, Any]:
     nodes: list[dict] = [{"id": root_id, "label": id_value, "type": "ip", "properties": {}}]
     links: list[dict] = []
 
-    geo = fetch_with_curl(
-        f"https://ip-api.com/json/{quote(id_value)}"
-        "?fields=status,country,countryCode,city,lat,lon,isp,org,as,asname,proxy,hosting,mobile",
-        timeout=8,
-    )
-    if geo.status_code == 200:
-        try:
-            data = geo.json()
-        except Exception:
-            data = {}
-        if data.get("status") == "success":
-            nodes[0]["properties"] = {
-                "proxy": bool(data.get("proxy")),
-                "hosting": bool(data.get("hosting")),
-                "mobile": bool(data.get("mobile")),
-                "source": "ip-api.com",
-            }
-            if data.get("isp"):
-                iid = f"company:{data['isp']}"
-                nodes.append({"id": iid, "label": data["isp"], "type": "company", "properties": {"role": "ISP"}})
-                links.append({"source": root_id, "target": iid, "label": "HOSTED_BY"})
-            if data.get("country"):
-                cid = f"country:{data['country']}"
-                nodes.append(
-                    {
-                        "id": cid,
-                        "label": data["country"],
-                        "type": "country",
-                        "properties": {"code": data.get("countryCode")},
-                    }
-                )
-                links.append({"source": root_id, "target": cid, "label": "LOCATED_IN"})
-            for val in (data.get("isp"), data.get("org"), data.get("asname")):
-                if val:
-                    for entry in match_exact(val):
-                        sid = f"sanction:{entry['id']}"
-                        nodes.append({"id": sid, "label": entry["name"], "type": "sanction", "properties": {}})
-                        links.append({"source": root_id, "target": sid, "label": "SANCTIONS MATCH"})
+    # Offline database: the IP being investigated is never sent anywhere.
+    geo = geoip_local.lookup(id_value)
+    if geo is None:
+        nodes[0]["properties"] = {"note": geoip_local.unavailable_reason()}
+    elif geo["found"]:
+        nodes[0]["properties"] = {
+            "asn": geo["as_number"],
+            "city": geo["city"],
+            "source": geo["source"],
+            "attribution": geo["attribution"],
+        }
+        if geo["as_name"]:
+            iid = f"company:{geo['as_name']}"
+            nodes.append({"id": iid, "label": geo["as_name"], "type": "company", "properties": {"role": "ISP"}})
+            links.append({"source": root_id, "target": iid, "label": "HOSTED_BY"})
+        if geo["country"]:
+            cid = f"country:{geo['country']}"
+            nodes.append(
+                {
+                    "id": cid,
+                    "label": geo["country"],
+                    "type": "country",
+                    "properties": {"code": geo["country_code"]},
+                }
+            )
+            links.append({"source": root_id, "target": cid, "label": "LOCATED_IN"})
+        if geo["as_name"]:
+            for entry in match_exact(geo["as_name"]):
+                sid = f"sanction:{entry['id']}"
+                nodes.append({"id": sid, "label": entry["name"], "type": "sanction", "properties": {}})
+                links.append({"source": root_id, "target": sid, "label": "SANCTIONS MATCH"})
 
     whois = fetch_with_curl(
         f"https://stat.ripe.net/data/whois/data.json?resource={quote(id_value)}",
@@ -166,7 +160,8 @@ def _resolve_ip(id_value: str) -> dict[str, Any]:
                     links.append({"source": root_id, "target": nid, "label": "HOSTED_BY"})
 
     result = _dedup(nodes, links)
-    _wd_cache_set(cache_key, result)
+    if geo is not None:  # don't keep a result made while the IP database was still downloading
+        _wd_cache_set(cache_key, result)
     return result
 
 

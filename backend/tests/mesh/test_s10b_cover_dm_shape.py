@@ -275,7 +275,7 @@ def test_stale_entries_pruned_by_ttl(monkeypatch):
     ttl = 60
     monkeypatch.setattr(
         "services.mesh.mesh_rns.get_settings",
-        lambda: Settings(MESH_DM_MAILBOX_TTL_S=ttl),
+        lambda: Settings(MESH_DM_MAILBOX_TTL_S=ttl, MESH_RNS_MAILBOX_TTL_S=ttl),
     )
 
     blinded = _blind_mailbox_key("test-key")
@@ -314,7 +314,7 @@ def test_ttl_prune_removes_empty_mailbox_keys(monkeypatch):
     ttl = 30
     monkeypatch.setattr(
         "services.mesh.mesh_rns.get_settings",
-        lambda: Settings(MESH_DM_MAILBOX_TTL_S=ttl),
+        lambda: Settings(MESH_DM_MAILBOX_TTL_S=ttl, MESH_RNS_MAILBOX_TTL_S=ttl),
     )
 
     blinded = _blind_mailbox_key("prune-test")

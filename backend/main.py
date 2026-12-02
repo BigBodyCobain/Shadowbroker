@@ -313,6 +313,7 @@ from services.mesh.mesh_infonet_sync_support import (
     finish_solo_sync,
     should_run_sync,
 )
+from services.mesh.mesh_gate_peer_schedule import GatePeerScheduler, peer_store_priority
 from services.mesh.mesh_router import (
     authenticated_push_peer_urls,
     configured_relay_peer_urls,
@@ -348,6 +349,8 @@ from auth import (
     _transport_tier_precondition,
     require_admin,
     require_local_operator,
+    require_operator_client,
+    require_operator_client_or_admin,
     is_local_operator_request,
     _validate_admin_startup,
     _validate_insecure_admin_startup,
@@ -2272,6 +2275,23 @@ def _swarm_manifest_pull_loop() -> None:
 # THEIR events from peers (needed when this node is behind NAT).
 
 _GATE_PULL_INTERVAL_S = 10
+# Positions to step back on each pull; must stay below the batch size so the
+# cursor always advances.
+_GATE_PULL_REWIND = 10
+# Contact live peers first, back off dead ones, and cap contacts per pass so
+# thousands of unreachable swarm peers cannot stall gate delivery.
+_gate_pull_scheduler = GatePeerScheduler()
+_gate_push_scheduler = GatePeerScheduler()
+
+
+def _normalized_gate_peers(peer_urls: list[str]) -> list[str]:
+    normalized: list[str] = []
+    for peer_url in peer_urls:
+        value = normalize_peer_url(peer_url)
+        if value:
+            normalized.append(value)
+    return normalized
+
 _gate_pull_last_count: dict[str, dict[str, int]] = {}  # peer â†’ {gate_id â†’ known count}
 
 
@@ -2293,10 +2313,12 @@ def _http_gate_pull_loop() -> None:
                 _NODE_SYNC_STOP.wait(_GATE_PULL_INTERVAL_S)
                 continue
 
-            for peer_url in peers:
-                normalized = normalize_peer_url(peer_url)
-                if not normalized:
-                    continue
+            contacted = 0
+            for normalized in _gate_pull_scheduler.order(
+                _normalized_gate_peers(peers), peer_store_priority()
+            ):
+                if contacted >= _gate_pull_scheduler.max_contacts or _NODE_SYNC_STOP.is_set():
+                    break
 
                 sender_url = _local_infonet_peer_url()
                 peer_key = resolve_peer_key_for_url(sender_url)
@@ -2304,6 +2326,7 @@ def _http_gate_pull_loop() -> None:
                     continue
 
                 peer_counts = _gate_pull_last_count.setdefault(normalized, {})
+                peer_contacted = False
 
                 try:
                     # Step 1: Ask the peer which gates it has and how many events each
@@ -2331,15 +2354,20 @@ def _http_gate_pull_loop() -> None:
                     }
                     if proxies:
                         discovery_kwargs["proxies"] = proxies
+                    peer_contacted = True
+                    contacted += 1
                     resp = _requests.post(
                         f"{normalized}/api/mesh/gate/peer-pull",
                         **discovery_kwargs,
                     )
                     if resp.status_code != 200:
+                        _gate_pull_scheduler.record_failure(normalized)
                         continue
                     discovery = resp.json()
                     if not discovery.get("ok"):
+                        _gate_pull_scheduler.record_failure(normalized)
                         continue
+                    _gate_pull_scheduler.record_success(normalized)
                     remote_gates: dict[str, int] = discovery.get("gates", {})
                     if not remote_gates:
                         continue
@@ -2347,12 +2375,15 @@ def _http_gate_pull_loop() -> None:
                     # Step 2: For each gate with new events, pull the batch
                     for gate_id, remote_total in remote_gates.items():
                         local_known = peer_counts.get(gate_id, 0)
-                        # Also account for what we already have locally
-                        with gate_store._lock:
-                            local_count = len(gate_store._gates.get(gate_id, []))
-                        effective_cursor = max(local_known, local_count)
-                        if effective_cursor >= remote_total:
+                        if local_known >= remote_total:
                             continue
+                        # The cursor is a position in THIS peer's list. Our own
+                        # event count says nothing about it: two nodes can hold
+                        # the same number of different posts, and using it made
+                        # the pull skip posts it did not have. Step back a few
+                        # places so posts that arrived late and sorted earlier
+                        # are still seen; duplicates are dropped on ingest.
+                        effective_cursor = max(0, local_known - _GATE_PULL_REWIND)
 
                         pull_body = json_mod.dumps(
                             {"gate_id": gate_id, "after_count": effective_cursor},
@@ -2397,10 +2428,18 @@ def _http_gate_pull_loop() -> None:
                                 "Gate pull: %d new event(s) for %s from %s",
                                 accepted, gate_id[:12], normalized[:40],
                             )
-                        peer_counts[gate_id] = effective_cursor + len(events)
+                        peer_counts[gate_id] = max(local_known, effective_cursor + len(events))
 
                 except Exception as exc:
-                    logger.warning("Gate pull from %s failed: %s", normalized[:40], exc)
+                    if not peer_contacted:
+                        # Local problem (e.g. Tor not ready yet): no cooldown.
+                        logger.warning("Gate pull from %s not attempted: %s", normalized[:40], exc)
+                        continue
+                    cooldown_s = _gate_pull_scheduler.record_failure(normalized)
+                    logger.warning(
+                        "Gate pull from %s failed (retry in %ds): %s",
+                        normalized[:40], int(cooldown_s), exc,
+                    )
 
         except Exception:
             logger.exception("HTTP gate pull loop error")
@@ -2417,7 +2456,7 @@ _gate_push_last_count: dict[str, dict[str, int]] = {}  # peer â†’ {gate_id 
 def _http_gate_push_loop() -> None:
     """Background thread: push new gate messages to HTTP peers."""
     import requests as _requests
-    from services.mesh.mesh_hashchain import gate_store
+    from services.mesh.mesh_hashchain import gate_store, private_gate_wire_events
 
     while not _NODE_SYNC_STOP.is_set():
         try:
@@ -2435,10 +2474,12 @@ def _http_gate_push_loop() -> None:
             with gate_store._lock:
                 gate_ids = list(gate_store._gates.keys())
 
-            for peer_url in peers:
-                normalized = normalize_peer_url(peer_url)
-                if not normalized:
-                    continue
+            contacted = 0
+            for normalized in _gate_push_scheduler.order(
+                _normalized_gate_peers(peers), peer_store_priority()
+            ):
+                if contacted >= _gate_push_scheduler.max_contacts or _NODE_SYNC_STOP.is_set():
+                    break
 
                 sender_url = _local_infonet_peer_url()
                 peer_key = resolve_peer_key_for_url(sender_url)
@@ -2446,8 +2487,13 @@ def _http_gate_push_loop() -> None:
                     continue
 
                 peer_counts = _gate_push_last_count.setdefault(normalized, {})
+                peer_contacted = False
 
                 for gate_id in gate_ids:
+                    # Stop on the first failure: the next gate would wait out
+                    # the same timeout against the same unreachable peer.
+                    if _gate_push_scheduler.in_cooldown(normalized):
+                        break
                     with gate_store._lock:
                         all_events = list(gate_store._gates.get(gate_id, []))
                     total = len(all_events)
@@ -2460,8 +2506,10 @@ def _http_gate_push_loop() -> None:
                         continue
 
                     try:
+                        # Wire copies: no local-only fields, plus the ledger
+                        # link the receiver needs to check the event id.
                         body_bytes = json_mod.dumps(
-                            {"events": batch},
+                            {"events": private_gate_wire_events(batch)},
                             sort_keys=True,
                             separators=(",", ":"),
                             ensure_ascii=False,
@@ -2484,22 +2532,37 @@ def _http_gate_push_loop() -> None:
                         }
                         if proxies:
                             request_kwargs["proxies"] = proxies
+                        peer_contacted = True
                         resp = _requests.post(
                             f"{normalized}/api/mesh/gate/peer-push",
                             **request_kwargs,
                         )
                         if resp.status_code == 200:
+                            _gate_push_scheduler.record_success(normalized)
                             peer_counts[gate_id] = last + len(batch)
                             logger.info(
                                 f"Gate push: {len(batch)} event(s) for {gate_id[:12]} "
                                 f"to {normalized[:40]}"
                             )
                         else:
+                            cooldown_s = _gate_push_scheduler.record_failure(normalized)
                             logger.warning(
-                                f"Gate push to {normalized[:40]} returned {resp.status_code}"
+                                f"Gate push to {normalized[:40]} returned {resp.status_code} "
+                                f"(retry in {int(cooldown_s)}s)"
                             )
                     except Exception as exc:
-                        logger.warning(f"Gate push to {normalized[:40]} failed: {exc}")
+                        if not peer_contacted:
+                            # Local problem (e.g. Tor not ready yet): not the
+                            # peer's fault, so no cooldown for it.
+                            logger.warning(f"Gate push to {normalized[:40]} not attempted: {exc}")
+                            break
+                        cooldown_s = _gate_push_scheduler.record_failure(normalized)
+                        logger.warning(
+                            f"Gate push to {normalized[:40]} failed (retry in {int(cooldown_s)}s): {exc}"
+                        )
+
+                if peer_contacted:
+                    contacted += 1
 
         except Exception:
             logger.exception("HTTP gate push loop error")
@@ -2774,13 +2837,16 @@ async def lifespan(app: FastAPI):
             mesh_requested=is_any_active("sigint_meshtastic"),
         )
 
-    # Start Reticulum bridge (optional)
-    try:
-        from services.mesh.mesh_rns import rns_bridge
+    # Start the Reticulum bridge in the primary backend only: the release
+    # worker and DM polling run here, and a second stack in the Wormhole
+    # process would announce a second identity for the same node.
+    if os.environ.get("SB_WORMHOLE_CHILD") != "1":
+        try:
+            from services.mesh.mesh_rns import rns_bridge
 
-        rns_bridge.start()
-    except Exception as e:
-        logger.warning(f"RNS bridge failed to start: {e}")
+            rns_bridge.start()
+        except Exception as e:
+            logger.warning(f"RNS bridge failed to start: {e}")
 
     # Start periodic Infonet verifier
     def _verify_loop():
@@ -7484,7 +7550,7 @@ async def api_wormhole_dm_root_transparency(request: Request):
     }
 
 
-@app.get("/api/wormhole/dm/root-health", dependencies=[Depends(require_local_operator)])
+@app.get("/api/wormhole/dm/root-health", dependencies=[Depends(require_operator_client)])
 @limiter.limit("30/minute")
 async def api_wormhole_dm_root_health(request: Request):
     from services.mesh.mesh_wormhole_root_manifest import get_current_root_manifest
@@ -7679,7 +7745,7 @@ def _backend_gate_decrypt_guard(
 
 
 
-@app.post("/api/wormhole/dm/sas/confirm", dependencies=[Depends(require_admin)])
+@app.post("/api/wormhole/dm/sas/confirm", dependencies=[Depends(require_operator_client_or_admin)])
 @limiter.limit("30/minute")
 async def api_wormhole_dm_sas_confirm(request: Request, body: WormholeSasConfirmRequest):
     from services.mesh.mesh_wormhole_contacts import confirm_sas_verification
@@ -7691,14 +7757,14 @@ async def api_wormhole_dm_sas_confirm(request: Request, body: WormholeSasConfirm
     )
 
 
-@app.post("/api/wormhole/dm/sas/acknowledge", dependencies=[Depends(require_admin)])
+@app.post("/api/wormhole/dm/sas/acknowledge", dependencies=[Depends(require_operator_client_or_admin)])
 @limiter.limit("30/minute")
 async def api_wormhole_dm_sas_acknowledge(request: Request, body: WormholeSasConfirmRequest):
     from services.mesh.mesh_wormhole_contacts import acknowledge_changed_fingerprint
     return acknowledge_changed_fingerprint(peer_id=str(body.peer_id or ""))
 
 
-@app.post("/api/wormhole/dm/sas/recover-root", dependencies=[Depends(require_admin)])
+@app.post("/api/wormhole/dm/sas/recover-root", dependencies=[Depends(require_operator_client_or_admin)])
 @limiter.limit("30/minute")
 async def api_wormhole_dm_sas_recover_root(request: Request, body: WormholeSasConfirmRequest):
     from services.mesh.mesh_wormhole_contacts import recover_verified_root_continuity
@@ -7718,7 +7784,7 @@ async def api_wormhole_dm_sas_recover_root(request: Request, body: WormholeSasCo
 
 
 
-@app.post("/api/wormhole/dm/contact/{peer_id}/sever", dependencies=[Depends(require_admin)])
+@app.post("/api/wormhole/dm/contact/{peer_id}/sever", dependencies=[Depends(require_operator_client_or_admin)])
 @limiter.limit("60/minute")
 async def api_wormhole_dm_contact_sever(request: Request, peer_id: str):
     from services.mesh.mesh_wormhole_contacts import sever_wormhole_dm_contact

@@ -107,7 +107,7 @@ def test_private_dm_compose_queues_when_strong_transport_unavailable(monkeypatch
 def test_gate_compose_queues_when_transitional_transport_unavailable(monkeypatch, rns_enabled, expected_tier):
     monkeypatch.setattr(
         "services.wormhole_supervisor.get_wormhole_state",
-        lambda: {"rns_enabled": rns_enabled},
+        lambda: {"rns_enabled": rns_enabled, "max_privacy": rns_enabled},
     )
     response = main._queue_gate_release(
         current_tier="private_control_only",
@@ -230,6 +230,7 @@ def test_queued_gate_releases_automatically_once_transport_upgrades_to_private_s
         "services.mesh.mesh_rns.rns_bridge.publish_gate_event",
         lambda gate_id, event: published.append((gate_id, copy.deepcopy(event))),
     )
+    monkeypatch.setattr("services.mesh.mesh_rns.rns_bridge.enabled", lambda: True)
 
     queued = main._queue_gate_release(
         current_tier="private_control_only",
@@ -280,6 +281,7 @@ def test_queued_gate_publish_failure_stays_pending_without_losing_local_event(mo
         "services.mesh.mesh_rns.rns_bridge.publish_gate_event",
         _publish_fails,
     )
+    monkeypatch.setattr("services.mesh.mesh_rns.rns_bridge.enabled", lambda: True)
 
     queued = main._queue_gate_release(
         current_tier="private_control_only",
@@ -871,3 +873,234 @@ def test_release_approval_flag_off_preserves_existing_relay_fallback(monkeypatch
         mesh_private_outbox.private_delivery_outbox.release_approval_state(queued["outbox_id"])["approval_required"]
         is False
     )
+
+
+# --- Per-message weaker-privacy approval (dm and gate lanes) -----------------
+#
+# On a node with RNS enabled the dm and gate floors are private_strong (Tor and
+# RNS). When only one private transport is up, a queued item must stay queued
+# unless the user explicitly approves that one item. The approval may release
+# it at private_transitional, never lower.
+
+
+def _queue_gate_below_strong_floor(monkeypatch, *, suffix: str, now: dict, published: list):
+    monkeypatch.setenv("MESH_PRIVATE_RELEASE_APPROVAL_ENABLE", "true")
+    get_settings.cache_clear()
+    monkeypatch.setattr(mesh_private_outbox, "_now", lambda: now["value"])
+    monkeypatch.setattr(
+        "services.wormhole_supervisor.get_wormhole_state",
+        lambda: {"rns_enabled": True, "rns_ready": False, "arti_ready": True, "max_privacy": True},
+    )
+    monkeypatch.setattr(
+        "services.wormhole_supervisor.get_transport_tier",
+        lambda: "private_transitional",
+    )
+    monkeypatch.setattr(
+        "services.mesh.mesh_hashchain.gate_store.append",
+        lambda gate_id, event: dict(event),
+    )
+    monkeypatch.setattr(
+        "services.mesh.mesh_private_dispatcher._gate_publish_via_tor",
+        lambda gate_id, event, *, current_tier: published.append((gate_id, current_tier))
+        or {"ok": True, "carrier": "tor_arti", "detail": "pushed"},
+    )
+    gate_id = f"gate-approval-{suffix}"
+    return main._queue_gate_release(
+        current_tier="private_transitional",
+        gate_id=gate_id,
+        payload={
+            "gate_id": gate_id,
+            "event_id": f"gate-event-approval-{suffix}",
+            "event": {
+                "event_id": f"gate-event-approval-{suffix}",
+                "event_type": "gate_message",
+                "payload": {"gate": gate_id, "ciphertext": "ciphertext"},
+            },
+        },
+    )
+
+
+def test_gate_below_strong_floor_without_approval_stays_queued(monkeypatch):
+    now = {"value": 100.0}
+    published = []
+    queued = _queue_gate_below_strong_floor(monkeypatch, suffix="none", now=now, published=published)
+
+    for tick in (100.0, 116.0, 300.0):
+        now["value"] = tick
+        mesh_private_release_worker.private_release_worker.run_once()
+
+    item = _outbox_item(queued["outbox_id"], exposure="diagnostic")
+    assert published == []
+    assert item["release_state"] == "queued"
+    assert item["required_tier"] == "private_strong"
+    assert item["status"]["reason_code"] == "gate_release_waiting_for_private_strong"
+
+
+def test_gate_below_strong_floor_surfaces_weaker_privacy_approval_status(monkeypatch):
+    now = {"value": 100.0}
+    published = []
+    queued = _queue_gate_below_strong_floor(monkeypatch, suffix="status", now=now, published=published)
+
+    mesh_private_release_worker.private_release_worker.run_once()
+    preparing = _outbox_item(queued["outbox_id"])
+    assert preparing["status"]["code"] == "preparing_private_lane"
+    assert preparing["approval"]["required"] is False
+
+    now["value"] = 116.0
+    mesh_private_release_worker.private_release_worker.run_once()
+    prompting = _outbox_item(queued["outbox_id"])
+    assert prompting["status"]["code"] == "weaker_privacy_approval_required"
+    assert prompting["status"]["reason_code"] == "gate_release_waiting_for_private_strong"
+    assert prompting["approval"]["required"] is True
+    assert [action["code"] for action in prompting["approval"]["actions"]] == ["wait", "relay"]
+    assert prompting["approval"]["actions"][1]["label"] == "Send with weaker privacy"
+    summary = mesh_private_outbox.private_delivery_outbox.summary(current_tier="private_transitional")
+    assert summary["approval_required_count"] == 1
+    assert published == []
+
+
+def test_gate_below_strong_floor_releases_after_explicit_approval(monkeypatch):
+    now = {"value": 100.0}
+    published = []
+    queued = _queue_gate_below_strong_floor(monkeypatch, suffix="approved", now=now, published=published)
+
+    mesh_private_release_worker.private_release_worker.run_once()
+    now["value"] = 116.0
+    mesh_private_release_worker.private_release_worker.run_once()
+    assert published == []
+
+    mesh_private_outbox.private_delivery_outbox.approve_relay_release(queued["outbox_id"])
+    mesh_private_release_worker.private_release_worker.run_once()
+
+    item = _outbox_item(queued["outbox_id"], exposure="diagnostic")
+    assert published == [("gate-approval-approved", "private_transitional")]
+    assert item["release_state"] == "delivered"
+    assert item["network_state"] == "published_private"
+    # Release clears the per-item approval, so it never carries to another post.
+    state = mesh_private_outbox.private_delivery_outbox.release_approval_state(queued["outbox_id"])
+    assert state["approved"] is False
+
+
+def test_gate_keep_waiting_choice_stays_queued_and_stops_prompting(monkeypatch):
+    now = {"value": 100.0}
+    published = []
+    queued = _queue_gate_below_strong_floor(monkeypatch, suffix="wait", now=now, published=published)
+
+    mesh_private_release_worker.private_release_worker.run_once()
+    now["value"] = 116.0
+    mesh_private_release_worker.private_release_worker.run_once()
+    mesh_private_outbox.private_delivery_outbox.continue_waiting_for_release(queued["outbox_id"])
+    now["value"] = 200.0
+    mesh_private_release_worker.private_release_worker.run_once()
+
+    item = _outbox_item(queued["outbox_id"])
+    assert published == []
+    assert item["release_state"] == "queued"
+    assert item["approval"]["required"] is False
+
+
+def test_gate_approval_is_ignored_when_approval_flow_disabled(monkeypatch):
+    now = {"value": 100.0}
+    published = []
+    queued = _queue_gate_below_strong_floor(monkeypatch, suffix="off", now=now, published=published)
+    mesh_private_outbox.private_delivery_outbox.approve_relay_release(queued["outbox_id"])
+    monkeypatch.setenv("MESH_PRIVATE_RELEASE_APPROVAL_ENABLE", "false")
+    get_settings.cache_clear()
+
+    mesh_private_release_worker.private_release_worker.run_once()
+
+    item = _outbox_item(queued["outbox_id"], exposure="diagnostic")
+    assert published == []
+    assert item["release_state"] == "queued"
+
+
+def test_gate_approval_survives_transport_drop_and_never_releases_below_transitional(monkeypatch):
+    now = {"value": 100.0}
+    published = []
+    tier = {"value": "private_transitional"}
+    queued = _queue_gate_below_strong_floor(monkeypatch, suffix="drop", now=now, published=published)
+    monkeypatch.setattr("services.wormhole_supervisor.get_transport_tier", lambda: tier["value"])
+    mesh_private_outbox.private_delivery_outbox.approve_relay_release(queued["outbox_id"])
+
+    for dropped in ("private_control_only", "public_degraded"):
+        tier["value"] = dropped
+        mesh_private_release_worker.private_release_worker.run_once()
+        assert published == []
+        assert _outbox_item(queued["outbox_id"])["release_state"] == "queued"
+
+    tier["value"] = "private_transitional"
+    mesh_private_release_worker.private_release_worker.run_once()
+    assert published == [("gate-approval-drop", "private_transitional")]
+    assert _outbox_item(queued["outbox_id"])["release_state"] == "delivered"
+
+
+def test_dm_below_strong_floor_releases_only_after_explicit_approval(monkeypatch):
+    now = {"value": 100.0}
+    deposit_calls = []
+
+    monkeypatch.setenv("MESH_PRIVATE_RELEASE_APPROVAL_ENABLE", "true")
+    get_settings.cache_clear()
+    monkeypatch.setattr(mesh_private_outbox, "_now", lambda: now["value"])
+    monkeypatch.setattr(
+        "services.wormhole_supervisor.get_wormhole_state",
+        lambda: {"rns_enabled": True, "rns_ready": False, "arti_ready": True, "max_privacy": True},
+    )
+    monkeypatch.setattr("services.wormhole_supervisor.get_transport_tier", lambda: "private_transitional")
+    monkeypatch.setattr(mesh_private_release_worker, "_secure_dm_enabled", lambda: False)
+    monkeypatch.setattr(mesh_private_release_worker, "_rns_private_dm_ready", lambda: False)
+    monkeypatch.setattr(mesh_private_release_worker, "_maybe_apply_dm_relay_jitter", lambda: None)
+    monkeypatch.setattr(
+        "services.mesh.mesh_dm_relay.dm_relay.deposit",
+        lambda **kwargs: deposit_calls.append(kwargs) or {"ok": True, "msg_id": kwargs["msg_id"]},
+    )
+
+    queued = main._queue_dm_release(
+        current_tier="private_transitional",
+        payload={
+            "msg_id": "dm-weaker-approval-1",
+            "sender_id": "alice",
+            "recipient_id": "bob",
+            "delivery_class": "request",
+            "ciphertext": "ciphertext",
+            "timestamp": 1,
+        },
+    )
+
+    mesh_private_release_worker.private_release_worker.run_once()
+    now["value"] = 116.0
+    mesh_private_release_worker.private_release_worker.run_once()
+    prompting = _outbox_item(queued["outbox_id"])
+    assert deposit_calls == []
+    assert prompting["status"]["code"] == "weaker_privacy_approval_required"
+    assert prompting["status"]["reason_code"] == "dm_release_waiting_for_private_strong"
+
+    mesh_private_outbox.private_delivery_outbox.approve_relay_release(queued["outbox_id"])
+    mesh_private_release_worker.private_release_worker.run_once()
+
+    assert len(deposit_calls) == 1
+    assert _outbox_item(queued["outbox_id"])["release_state"] == "delivered"
+
+
+@pytest.mark.parametrize("lane", ["dm", "gate"])
+def test_evaluate_network_release_approval_lowers_floor_only_to_transitional(monkeypatch, lane):
+    monkeypatch.setattr(
+        "services.wormhole_supervisor.get_wormhole_state",
+        lambda: {"rns_enabled": True, "arti_ready": True, "max_privacy": True},
+    )
+
+    unapproved = evaluate_network_release(lane, "private_transitional")
+    assert unapproved.allowed is False
+    assert unapproved.reason_code == f"{lane}_release_waiting_for_private_strong"
+
+    approved = evaluate_network_release(lane, "private_transitional", relay_approved=True)
+    assert approved.allowed is True
+    assert approved.required_tier == "private_strong"
+    assert approved.reason_code == "release_floor_lowered_by_user_approval"
+
+    for weak_tier in ("private_control_only", "public_degraded"):
+        assert evaluate_network_release(lane, weak_tier, relay_approved=True).allowed is False
+
+
+def test_evaluate_network_release_approval_does_not_apply_to_trust_graph():
+    decision = evaluate_network_release("trust_graph", "private_transitional", relay_approved=True)
+    assert decision.allowed is False

@@ -373,6 +373,12 @@ def _is_trusted_local_runtime_host(host: str) -> bool:
 
 def operator_origin_allowed(request: Request) -> bool:
     """Browser provenance is checked independently of credentials and source IP."""
+    # The web UI's proxy presents the operator-client token only after its
+    # own same-origin check passed (frontend requestOrigin.ts), so the token
+    # proves the origin; without it the browser's Origin header would have
+    # to match a fixed list, and a UI on any port other than 3000 failed.
+    if _presents_operator_client_token(request):
+        return True
     origin = str(request.headers.get("origin", "") or "").strip()
     site = str(request.headers.get("sec-fetch-site", "") or "").lower()
     if not origin:
@@ -418,6 +424,60 @@ def is_local_operator_request(request: Request) -> bool:
     except HTTPException:
         return False
     return True
+
+
+# ---------------------------------------------------------------------------
+# The operator's own client
+# ---------------------------------------------------------------------------
+
+OPERATOR_CLIENT_HEADER = "X-SB-Operator-Client"
+_OPERATOR_CLIENT_CONTEXT = b"shadowbroker-operator-client-v1"
+
+
+def operator_client_token(admin_key: str | None = None) -> str:
+    """The credential the web UI's server-side proxy presents for the
+    operator's own browser.
+
+    It is an HMAC of the admin key, so the proxy can vouch for its own UI
+    without handing the admin key to a browser that has not logged in, and
+    the token cannot be turned back into the key. It never grants admin
+    controls: only routes guarded by ``require_operator_client`` accept it.
+    Empty when no admin key is configured."""
+    key = str(admin_key if admin_key is not None else _current_admin_key() or "").strip()
+    if not key:
+        return ""
+    return hmac.new(key.encode("utf-8"), _OPERATOR_CLIENT_CONTEXT, _hashlib_mod.sha256).hexdigest()
+
+
+def _presents_operator_client_token(request: Request) -> bool:
+    # In LAN mode other devices can reach the frontend and claim any Host,
+    # so no browser is implicitly the operator's own: everyone signs in.
+    if _lan_mode_enabled():
+        return False
+    expected = operator_client_token()
+    presented = str(request.headers.get(OPERATOR_CLIENT_HEADER, "") or "").strip()
+    if not expected or not presented:
+        return False
+    return hmac.compare_digest(presented.encode(), expected.encode())
+
+
+def require_operator_client(request: Request):
+    """The operator's own client: the admin key, or the token the web UI's
+    proxy presents (``operator_client_token``). Guards participation routes
+    the UI uses without an admin-key login, such as joining Infonet. A caller
+    that reaches the backend directly (LAN, or the onion service, which maps
+    to the backend port) has no token and still needs the admin key."""
+    if operator_origin_allowed(request) and _presents_operator_client_token(request):
+        return
+    require_local_operator(request)
+
+
+def require_operator_client_or_admin(request: Request):
+    """Like ``require_operator_client`` for routes that also take scoped
+    admin tokens: the web UI's operator-client token, or ``require_admin``."""
+    if operator_origin_allowed(request) and _presents_operator_client_token(request):
+        return
+    require_admin(request)
 
 
 # ---------------------------------------------------------------------------
@@ -1525,7 +1585,17 @@ def _verify_peer_push_hmac(request: Request, body_bytes: bytes) -> bool:
         body_bytes,
         _hashlib_mod.sha256,
     ).hexdigest()
-    return _hmac_mod.compare_digest(provided.lower(), expected.lower())
+    ok = _hmac_mod.compare_digest(provided.lower(), expected.lower())
+    if ok:
+        # A peer that reached us is likely reachable in return: try it
+        # before unknown swarm peers (ordering only, see mesh_gate_peer_schedule).
+        try:
+            from services.mesh.mesh_gate_peer_schedule import note_peer_inbound
+
+            note_peer_inbound(peer_url)
+        except Exception:
+            pass
+    return ok
 
 
 # ---------------------------------------------------------------------------

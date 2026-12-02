@@ -397,6 +397,78 @@ def _private_gate_signature_payload_variants(gate_id: str, event: dict[str, Any]
     return deduped
 
 
+def _private_gate_chain_event_id(event: dict[str, Any]) -> str:
+    """Event id the private Infonet ledger gave this gate event, or "".
+
+    Gate posts are committed to the private ledger, whose event id hashes the
+    previous ledger hash along with the signed content. Peers send that link
+    as ``prev_hash`` so the receiver can recompute the id; without it the id
+    cannot be checked and is not accepted.
+    """
+    prev_hash = str(event.get("prev_hash", "") or "").strip().lower()
+    if len(prev_hash) != 64:
+        return ""
+    try:
+        int(prev_hash, 16)
+    except ValueError:
+        return ""
+    payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+    try:
+        return ChainEvent(
+            prev_hash=prev_hash,
+            event_type="gate_message",
+            node_id=str(event.get("node_id", "") or ""),
+            # gate_ref names the gate on the Reticulum wire; it was never part
+            # of the ledger entry.
+            payload={
+                k: v for k, v in payload.items() if not str(k).startswith("_") and k != "gate_ref"
+            },
+            timestamp=float(event.get("timestamp", 0) or 0),
+            sequence=_safe_int(event.get("sequence", 0) or 0, 0),
+            network_id=NETWORK_ID,
+        ).event_id
+    except Exception:
+        return ""
+
+
+def private_gate_wire_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Copies of stored gate events to send to a peer.
+
+    Local-only payload fields (decrypted plaintext stamps) are removed, and
+    events that are in the local private ledger carry their ``prev_hash`` so
+    the receiver can verify the ledger event id.
+    """
+    wire: list[dict[str, Any]] = []
+    try:
+        from services.mesh.mesh_private_dispatcher import withheld_gate_event_ids
+
+        withheld = withheld_gate_event_ids()
+    except Exception:
+        withheld = set()
+    for event in events or []:
+        if not isinstance(event, dict):
+            continue
+        if withheld and str(event.get("event_id", "") or "") in withheld:
+            # Written here in maximum privacy mode: Reticulum only.
+            continue
+        copy_evt = {k: v for k, v in event.items() if not str(k).startswith("_")}
+        payload = event.get("payload")
+        if isinstance(payload, dict):
+            copy_evt["payload"] = {k: v for k, v in payload.items() if not str(k).startswith("_")}
+        if not copy_evt.get("prev_hash"):
+            event_id = str(event.get("event_id", "") or "")
+            try:
+                index = infonet.event_index.get(event_id)
+                if index is not None:
+                    prev_hash = str(infonet.events[index].get("prev_hash", "") or "")
+                    if prev_hash:
+                        copy_evt["prev_hash"] = prev_hash
+            except Exception:
+                pass
+        wire.append(copy_evt)
+    return wire
+
+
 def _sanitize_private_gate_event(gate_id: str, event: dict[str, Any]) -> dict[str, Any]:
     payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
     sanitized = {
@@ -417,6 +489,11 @@ def _sanitize_private_gate_event(gate_id: str, event: dict[str, Any]) -> dict[st
             "format": str(payload.get("format", "mls1") or "mls1"),
         },
     }
+    # Ledger link: kept so a relaying node can pass the post on and the next
+    # node can still check the ledger event id.
+    prev_hash = str(event.get("prev_hash", "") or "").strip().lower()
+    if len(prev_hash) == 64 and all(c in "0123456789abcdef" for c in prev_hash):
+        sanitized["prev_hash"] = prev_hash
     epoch = _safe_int(payload.get("epoch", 0) or 0, 0)
     if epoch > 0:
         sanitized["payload"]["epoch"] = epoch
@@ -548,9 +625,13 @@ def _verify_private_gate_transport_event(gate_id: str, event: dict[str, Any]) ->
         include_reply_to=not legacy_unsigned_reply_to,
     )
     provided_event_id = str(event.get("event_id", "") or "").strip()
-    if provided_event_id and provided_event_id != expected_event_id:
+    ledger_id = bool(provided_event_id) and provided_event_id != expected_event_id
+    if ledger_id and provided_event_id != _private_gate_chain_event_id(event):
         return False, "private gate event_id mismatch", None
     sanitized = _sanitize_private_gate_event(gate_id, event)
+    if not ledger_id:
+        # The link only matters for ledger ids; don't store an unchecked one.
+        sanitized.pop("prev_hash", None)
     if legacy_unsigned_reply_to:
         sanitized["payload"].pop("reply_to", None)
     if legacy_unsigned_epoch:

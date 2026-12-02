@@ -66,6 +66,20 @@ def _local_socks_handshake_ready(socks_port: int, *, timeout: float = 5.0) -> bo
         return False
 
 
+def _rns_hub_hidden_service_line(target_port: int) -> str:
+    """A node that is a Reticulum hub also takes hub links on its onion
+    address, so nodes reach the hub through Tor."""
+    try:
+        from services.config import get_settings
+
+        hub_port = int(getattr(get_settings(), "MESH_RNS_HUB_LISTEN_PORT", 0) or 0)
+    except Exception:
+        hub_port = 0
+    if hub_port <= 0 or hub_port == int(target_port):
+        return ""
+    return f"HiddenServicePort {hub_port} 127.0.0.1:{hub_port}\n"
+
+
 def _write_torrc(*, target_port: int, socks_port: int) -> None:
     TOR_DIR.mkdir(parents=True, exist_ok=True)
     hidden_service_dir = TOR_DIR / "hidden_service"
@@ -74,6 +88,7 @@ def _write_torrc(*, target_port: int, socks_port: int) -> None:
         f"DataDirectory {TOR_DATA_DIR.as_posix()}\n"
         f"HiddenServiceDir {hidden_service_dir.as_posix()}\n"
         f"HiddenServicePort {target_port} 127.0.0.1:{target_port}\n"
+        f"{_rns_hub_hidden_service_line(target_port)}"
         f"{_torrc_socks_line(socks_port)}"
         "Log notice stderr\n"
     )

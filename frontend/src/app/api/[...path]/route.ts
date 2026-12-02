@@ -10,10 +10,12 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { createHmac } from 'crypto';
+import { isIP } from 'net';
 import fs from 'fs';
 import path from 'path';
 import { resolveAdminSessionToken, verifyPresentedAdminKey } from '@/lib/server/adminSessionStore';
-import { isAllowedBrowserRequest } from '@/lib/requestOrigin';
+import { isAllowedBrowserRequest, requestOwnOrigin } from '@/lib/requestOrigin';
 import { readRequestBody, RequestBodyTooLarge } from '@/lib/server/requestBody';
 
 // Headers that must not be forwarded to the backend.
@@ -23,6 +25,7 @@ const STRIP_REQUEST = new Set([
   'proxy-authenticate',
   'proxy-authorization',
   'x-admin-key',
+  'x-sb-operator-client',
   'te',
   'trailers',
   'transfer-encoding',
@@ -93,6 +96,72 @@ function isSensitiveProxyPath(pathSegments: string[]): boolean {
   if (pathSegments[0] === 'tools') return true;
   if (pathSegments[0] === 'osint' && pathSegments.length === 2 && OPERATOR_OSINT_LOOKUPS.has(pathSegments[1])) return true;
   return false;
+}
+
+/**
+ * Token that tells the backend a request came through this proxy from the
+ * operator's own UI (mirrors backend/auth.py operator_client_token). It is an
+ * HMAC of the admin key, so the proxy can vouch for its own UI without giving
+ * the admin key to a browser that has not logged in. The backend accepts it
+ * only on routes the operator's UI needs before login (joining Infonet),
+ * never for admin controls. A caller that reaches the backend directly is
+ * still a stranger.
+ */
+let operatorClientCache: { key: string; token: string } | null = null;
+function operatorClientToken(): string {
+  const key = String(process.env.ADMIN_KEY || '').trim();
+  if (!key) return '';
+  if (operatorClientCache?.key !== key) {
+    operatorClientCache = {
+      key,
+      token: createHmac('sha256', key).update('shadowbroker-operator-client-v1').digest('hex'),
+    };
+  }
+  return operatorClientCache.token;
+}
+
+const LOCAL_HOST_SUFFIXES = ['.localhost', '.local', '.lan', '.internal', '.home.arpa', '.ts.net'];
+
+/**
+ * A web page on someone else's domain can point that domain at this machine
+ * (DNS rebinding) and pass a same-origin check. Names like that are public
+ * DNS names; the names people use to reach their own node are IPs,
+ * localhost, single-label or LAN names, a Tailscale name, or a reverse-proxy
+ * name they configured. Only those get the operator-client token.
+ */
+function lanModeEnabled(): boolean {
+  return ['1', 'true', 'yes', 'on'].includes(
+    String(process.env.SHADOWBROKER_LAN_MODE || '').trim().toLowerCase(),
+  );
+}
+
+function hostIsOperatorReachable(req: NextRequest): boolean {
+  // LAN mode shares the dashboard with other devices, which can send any
+  // Host header; there every browser signs in with the admin key instead.
+  if (lanModeEnabled()) return false;
+  let host = '';
+  try {
+    host = new URL(requestOwnOrigin(req)).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  host = host.replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (!host) return false;
+  if (host === 'localhost' || isIP(host)) return true;
+  if (!host.includes('.') || LOCAL_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix))) return true;
+  const configured = [
+    ...(process.env.SHADOWBROKER_ALLOWED_ORIGINS || '').split(','),
+    ...(process.env.SHADOWBROKER_TRUSTED_FRONTEND_HOSTS || '').split(','),
+  ];
+  return configured.some((value) => {
+    const entry = value.trim().toLowerCase();
+    if (!entry) return false;
+    try {
+      return (entry.includes('://') ? new URL(entry).hostname : entry) === host;
+    } catch {
+      return false;
+    }
+  });
 }
 
 async function proxy(req: NextRequest, pathSegments: string[]): Promise<NextResponse> {
@@ -217,6 +286,8 @@ async function proxy(req: NextRequest, pathSegments: string[]): Promise<NextResp
     if (authenticatedKey && (isSensitiveProxyPath(pathSegments) || isSensitiveMeshPath)) {
       forwardHeaders.set('X-Admin-Key', authenticatedKey);
     }
+    const clientToken = hostIsOperatorReachable(req) ? operatorClientToken() : '';
+    if (clientToken) forwardHeaders.set('X-SB-Operator-Client', clientToken);
 
     const isBodyless = req.method === 'GET' || req.method === 'HEAD';
     let upstream: Response | null = null;

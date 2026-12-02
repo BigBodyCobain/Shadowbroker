@@ -44,10 +44,12 @@ All routes are local-operator only.
 
 ## Transport
 
-Gate posts release over Tor (`private_transitional`). If you enable
-Reticulum on the node (`MESH_RNS_ENABLED=true`, with the `rns` Python package
-installed and `MESH_RNS_PEERS` configured), the floor rises to Tor plus RNS
-(`private_strong`).
+Gate posts release over Tor (`private_transitional`). Reticulum (on by
+default, `MESH_RNS_ENABLED`) also carries them, through the hub inside Tor,
+when it is up. With maximum privacy turned on in Settings, the floor rises to
+Tor plus Reticulum (`private_strong`): posts go only over Reticulum inside Tor
+and wait while either is down. If Tor is down in normal mode, the post waits
+unless you choose to send it over Reticulum without Tor.
 
 See [threat-model.md](threat-model.md) for what this does and does not
 protect.

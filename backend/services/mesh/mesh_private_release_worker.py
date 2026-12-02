@@ -16,6 +16,7 @@ from services.mesh.mesh_private_dispatcher import (
     attempt_private_release,
 )
 from services.mesh.mesh_privacy_policy import (
+    RELAY_APPROVAL_LANES,
     evaluate_network_release,
 )
 from services.mesh.mesh_private_outbox import private_delivery_outbox
@@ -24,12 +25,21 @@ from services.mesh.mesh_private_transport_manager import private_transport_manag
 _RELAY_APPROVAL_TRIGGER_REASONS = {
     "dm_release_waiting_for_private_lane",
     "dm_release_waiting_for_private_strong",
+    # Gate posts wait for private_strong (Tor + RNS). When only one transport
+    # is up, the user can approve a single post to go out at private_transitional.
+    "gate_release_waiting_for_private_strong",
     "rns_transport_disabled",
     "rns_peer_unknown",
     "rns_peer_offline",
     "rns_link_down",
     "rns_send_failed_unknown",
+    # Tor is down and only a direct (non-Tor) Reticulum link could carry it.
+    "dm_release_waiting_tor_down",
+    "gate_release_waiting_tor_down",
 }
+
+# These ask right away: waiting longer does not bring Tor back.
+_IMMEDIATE_APPROVAL_REASONS = {"dm_release_waiting_tor_down", "gate_release_waiting_tor_down"}
 
 
 def _background_threads_enabled() -> bool:
@@ -97,14 +107,47 @@ class PrivateReleaseWorker:
             self._wake_event.wait(timeout=2.0)
             self._wake_event.clear()
 
+    def _sync_reticulum_direct_link(self, items: list[dict]) -> None:
+        """Open the direct Reticulum hub link only while Tor is down and the
+        user agreed to it; close it as soon as Tor is back."""
+        try:
+            from services.mesh.mesh_privacy_policy import tor_down_needs_consent
+            from services.mesh.mesh_rns import rns_bridge
+            from services.wormhole_supervisor import get_wormhole_state
+
+            state = dict(get_wormhole_state() or {})
+            wanted = False
+            if tor_down_needs_consent(state) or bool(rns_bridge.direct_hub_active()):
+                tor_back = bool(state.get("arti_ready")) or bool(state.get("max_privacy"))
+                if not tor_back:
+                    if str(state.get("rns_direct_fallback", "") or "") == "always":
+                        wanted = True
+                    else:
+                        wanted = any(
+                            self._weaker_privacy_approved(str(item.get("id", "") or ""), str(item.get("lane", "") or ""))
+                            for item in items
+                            if str(item.get("lane", "") or "") in RELAY_APPROVAL_LANES
+                        )
+            if wanted != bool(rns_bridge.direct_hub_active()):
+                rns_bridge.set_direct_hub(wanted)
+        except Exception:
+            pass
+
     def run_once(self) -> None:
         from services.wormhole_supervisor import get_transport_tier
 
         current_tier = get_transport_tier()
-        for item in private_delivery_outbox.pending_items():
+        pending = list(private_delivery_outbox.pending_items())
+        self._sync_reticulum_direct_link(pending)
+        for item in pending:
             lane = str(item.get("lane", "") or "")
             item_id = str(item.get("id", "") or "")
-            decision = evaluate_network_release(lane, current_tier)
+            weaker_privacy_approved = self._weaker_privacy_approved(item_id, lane)
+            decision = evaluate_network_release(
+                lane,
+                current_tier,
+                relay_approved=weaker_privacy_approved,
+            )
             if not decision.allowed:
                 private_delivery_outbox.mark_queued(
                     item_id,
@@ -115,15 +158,18 @@ class PrivateReleaseWorker:
                     error=str(item.get("last_error", "") or ""),
                 )
                 if (
-                    lane == "dm"
+                    lane in RELAY_APPROVAL_LANES
                     and _release_approval_enabled()
                     and decision.reason_code in _RELAY_APPROVAL_TRIGGER_REASONS
                 ):
                     private_delivery_outbox.note_release_revalidation_failure(
                         item_id,
                         reason_code=decision.reason_code,
+                        immediate=decision.reason_code in _IMMEDIATE_APPROVAL_REASONS,
                     )
-                else:
+                elif not weaker_privacy_approved:
+                    # Keep an explicit approval across a brief transport drop
+                    # so the user is not asked twice for the same message.
                     private_delivery_outbox.clear_release_session_state(item_id)
                 if decision.should_bootstrap:
                     self._request_warmup_for_lane(lane, current_tier=current_tier)
@@ -182,6 +228,7 @@ class PrivateReleaseWorker:
                     apply_dm_relay_jitter=_maybe_apply_dm_relay_jitter,
                     relay_consent_granted=self._relay_consent_granted(item_id, item),
                     relay_consent_explicit=self._relay_consent_explicit(item_id, item),
+                    weaker_privacy_approved=weaker_privacy_approved,
                 )
             except Exception as exc:
                 result = {"ok": False, "detail": str(exc) or type(exc).__name__}
@@ -202,7 +249,11 @@ class PrivateReleaseWorker:
                         reason_code=fallback_reason,
                     )
                 refreshed_tier = get_transport_tier()
-                retry = evaluate_network_release(lane, refreshed_tier)
+                retry = evaluate_network_release(
+                    lane,
+                    refreshed_tier,
+                    relay_approved=weaker_privacy_approved,
+                )
                 private_delivery_outbox.mark_queued(
                     item_id,
                     current_tier=refreshed_tier,
@@ -252,6 +303,20 @@ class PrivateReleaseWorker:
             return bool(decision.get("granted", False))
         except Exception:
             return False
+
+    def _weaker_privacy_approved(self, item_id: str, lane: str) -> bool:
+        """Only an explicit per-item approval may lower the release floor.
+
+        Scoped relay policies (per DM contact) do not count here: they decide
+        relay *carrier* consent, not whether a message may leave below its
+        lane's privacy floor.
+        """
+        if str(lane or "").strip().lower() not in RELAY_APPROVAL_LANES:
+            return False
+        if not _release_approval_enabled():
+            return False
+        state = private_delivery_outbox.release_approval_state(item_id)
+        return bool(state.get("approved", False))
 
     def _relay_consent_granted(self, item_id: str, item: dict | None = None) -> bool:
         if not _release_approval_enabled():
