@@ -19,9 +19,22 @@ import {
 
 const CURRENT_VERSION = '0.9.85';
 const STORAGE_KEY = `shadowbroker_changelog_v${CURRENT_VERSION}`;
-const RELEASE_TITLE = 'New Look + Infonet Out of the Box + Voice Agent + 32K Cameras';
+const RELEASE_TITLE = 'Infonet Comms Live + New Look + Voice Agent + 32K Cameras';
 
 const HEADLINE_FEATURES = [
+  {
+    icon: <Network size={20} className="text-cyan-400" />,
+    accent: 'cyan' as const,
+    title: 'Infonet: Private Comms That Work',
+    subtitle:
+      'Gates and end-to-end encrypted DMs now work between any two nodes, fresh installs included, over Tor by default and with no admin login (#758, #760, #761, #762).',
+    details: [
+      'Communication: DMs and gate posts deliver in both directions between nodes that only reach each other over Tor, even when neither knows the other. Secure mail sessions survive a restart on either side, and gate invites bring other nodes into a room (#621).',
+      'Privacy: message content is end-to-end encrypted on every route. Tor hides your IP address by default. Opt-in Maximum Privacy sends only over Reticulum inside Tor, which makes senders harder to match to recipients (#758). Compare SAS words to verify a contact.',
+      'Honest limits: this is still unaudited testnet code. Gate id, timing and sender tags stay visible, anyone holding a gate key reads that room, and it does not protect against a global network observer or a compromised computer.',
+    ],
+    callToAction: 'TERMINAL → ACTIVATE WORMHOLE',
+  },
   {
     icon: <Palette size={20} className="text-purple-400" />,
     accent: 'purple' as const,
@@ -36,21 +49,8 @@ const HEADLINE_FEATURES = [
     callToAction: 'VIEW → DISPLAY',
   },
   {
-    icon: <Network size={20} className="text-cyan-400" />,
+    icon: <Mic size={20} className="text-cyan-400" />,
     accent: 'cyan' as const,
-    title: 'Infonet Works Out of the Box',
-    subtitle:
-      'A fresh install can activate the wormhole, join gates and send secure mail without an admin login (#760, #761).',
-    details: [
-      'Gate posts and DMs now reach nodes that only see each other over Tor, in both directions (#758).',
-      'Gate invites let you share a gate with other nodes (#621). Secure mail sessions survive backend restarts (#762).',
-      'Reticulum joins Tor as a second transport, with an opt-in maximum-privacy mode (#758).',
-    ],
-    callToAction: 'TERMINAL → ACTIVATE WORMHOLE',
-  },
-  {
-    icon: <Mic size={20} className="text-purple-400" />,
-    accent: 'purple' as const,
     title: 'Voice Agent + Mission Workspace',
     subtitle:
       'Talk to the AI agent with push-to-talk, and keep longer tasks in a saved mission workspace (#690).',
