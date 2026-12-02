@@ -13,6 +13,7 @@ from auth import (
     _strong_claims_policy_snapshot,
     require_admin,
     require_local_operator,
+    require_operator_client,
 )
 from limiter import limiter
 
@@ -622,7 +623,7 @@ async def api_get_wormhole_status(request: Request):
     )
 
 
-@router.post("/api/wormhole/join", dependencies=[Depends(require_local_operator)])
+@router.post("/api/wormhole/join", dependencies=[Depends(require_operator_client)])
 @limiter.limit("10/minute")
 async def api_wormhole_join(request: Request):
     from services.config import get_settings

@@ -421,6 +421,48 @@ def is_local_operator_request(request: Request) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# The operator's own client
+# ---------------------------------------------------------------------------
+
+OPERATOR_CLIENT_HEADER = "X-SB-Operator-Client"
+_OPERATOR_CLIENT_CONTEXT = b"shadowbroker-operator-client-v1"
+
+
+def operator_client_token(admin_key: str | None = None) -> str:
+    """The credential the web UI's server-side proxy presents for the
+    operator's own browser.
+
+    It is an HMAC of the admin key, so the proxy can vouch for its own UI
+    without handing the admin key to a browser that has not logged in, and
+    the token cannot be turned back into the key. It never grants admin
+    controls: only routes guarded by ``require_operator_client`` accept it.
+    Empty when no admin key is configured."""
+    key = str(admin_key if admin_key is not None else _current_admin_key() or "").strip()
+    if not key:
+        return ""
+    return hmac.new(key.encode("utf-8"), _OPERATOR_CLIENT_CONTEXT, _hashlib_mod.sha256).hexdigest()
+
+
+def _presents_operator_client_token(request: Request) -> bool:
+    expected = operator_client_token()
+    presented = str(request.headers.get(OPERATOR_CLIENT_HEADER, "") or "").strip()
+    if not expected or not presented:
+        return False
+    return hmac.compare_digest(presented.encode(), expected.encode())
+
+
+def require_operator_client(request: Request):
+    """The operator's own client: the admin key, or the token the web UI's
+    proxy presents (``operator_client_token``). Guards participation routes
+    the UI uses without an admin-key login, such as joining Infonet. A caller
+    that reaches the backend directly (LAN, or the onion service, which maps
+    to the backend port) has no token and still needs the admin key."""
+    if operator_origin_allowed(request) and _presents_operator_client_token(request):
+        return
+    require_local_operator(request)
+
+
+# ---------------------------------------------------------------------------
 # OpenClaw HMAC authentication
 # ---------------------------------------------------------------------------
 
