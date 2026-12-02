@@ -268,6 +268,23 @@ def _ensure_dm_token_pepper(settings) -> str:
     return generated
 
 
+def _effective_peer_push_secret(settings) -> str:
+    """The configured secret, or the shared fleet secret when fleet join is on."""
+    configured = str(getattr(settings, "MESH_PEER_PUSH_SECRET", "") or "").strip()
+    if configured:
+        return configured
+    if bool(getattr(settings, "MESH_INFONET_FLEET_JOIN_DISABLED", False)):
+        return ""
+    if not bool(getattr(settings, "MESH_INFONET_FLEET_JOIN", True)):
+        return ""
+    try:
+        from services.mesh.mesh_fleet_defaults import FLEET_PEER_PUSH_SECRET
+
+        return FLEET_PEER_PUSH_SECRET
+    except Exception:
+        return ""
+
+
 def _peer_push_secret_required(settings) -> bool:
     relay_peers = str(getattr(settings, "MESH_RELAY_PEERS", "") or "").strip()
     rns_peers = str(getattr(settings, "MESH_RNS_PEERS", "") or "").strip()
@@ -290,7 +307,7 @@ def _deprecated_get_security_posture_warnings(settings=None) -> list[str]:
             "MESH_STRICT_SIGNATURES=false is deprecated and ignored; signature enforcement remains mandatory."
         )
 
-    peer_secret = str(getattr(snapshot, "MESH_PEER_PUSH_SECRET", "") or "").strip()
+    peer_secret = _effective_peer_push_secret(snapshot)
     peer_secret_reason = _invalid_peer_push_secret_reason(peer_secret)
     if _peer_push_secret_required(snapshot) and peer_secret_reason:
         warnings.append(
@@ -540,7 +557,7 @@ def _deprecated_audit_security_config(settings) -> None:
     _ensure_dm_token_pepper(settings)
 
     # ── 4. Peer push secret / private-plane integrity ─────────────────
-    peer_secret = str(getattr(settings, "MESH_PEER_PUSH_SECRET", "") or "").strip()
+    peer_secret = _effective_peer_push_secret(settings)
     peer_secret_reason = _invalid_peer_push_secret_reason(peer_secret)
     if _peer_push_secret_required(settings) and peer_secret_reason:
         log_fn = logger.warning if bool(getattr(settings, "MESH_DEBUG_MODE", False)) else logger.critical
@@ -667,7 +684,7 @@ def _get_security_posture_warnings_legacy(settings=None) -> list[str]:
             "MESH_STRICT_SIGNATURES=false is deprecated and ignored; signature enforcement remains mandatory."
         )
 
-    peer_secret = str(getattr(snapshot, "MESH_PEER_PUSH_SECRET", "") or "").strip()
+    peer_secret = _effective_peer_push_secret(snapshot)
     peer_secret_reason = _invalid_peer_push_secret_reason(peer_secret)
     if _peer_push_secret_required(snapshot) and peer_secret_reason:
         warnings.append(
@@ -784,7 +801,7 @@ def get_security_posture_warnings(settings=None) -> list[str]:
             "MESH_STRICT_SIGNATURES=false is deprecated and ignored; signature enforcement remains mandatory."
         )
 
-    peer_secret = str(getattr(snapshot, "MESH_PEER_PUSH_SECRET", "") or "").strip()
+    peer_secret = _effective_peer_push_secret(snapshot)
     peer_secret_reason = _invalid_peer_push_secret_reason(peer_secret)
     if _peer_push_secret_required(snapshot) and peer_secret_reason:
         warnings.append(
@@ -954,7 +971,7 @@ def _audit_security_config(settings) -> None:
 
     _ensure_dm_token_pepper(settings)
 
-    peer_secret = str(getattr(settings, "MESH_PEER_PUSH_SECRET", "") or "").strip()
+    peer_secret = _effective_peer_push_secret(settings)
     peer_secret_reason = _invalid_peer_push_secret_reason(peer_secret)
     if _peer_push_secret_required(settings) and peer_secret_reason:
         log_fn = logger.warning if bool(getattr(settings, "MESH_DEBUG_MODE", False)) else logger.critical
@@ -1126,7 +1143,7 @@ def validate_env(*, strict: bool = True) -> bool:
     # ── MESH_PEER_PUSH_SECRET with peers configured (fatal in strict) ──
     if _peer_push_secret_required(settings):
         peer_reason = _invalid_peer_push_secret_reason(
-            str(getattr(settings, "MESH_PEER_PUSH_SECRET", "") or "")
+            _effective_peer_push_secret(settings)
         )
         if peer_reason:
             logger.error(

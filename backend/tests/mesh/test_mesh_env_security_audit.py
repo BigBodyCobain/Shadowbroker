@@ -101,6 +101,7 @@ class TestPeerSecretEnforcement:
             {
                 "MESH_RELAY_PEERS": "https://peer.example",
                 "MESH_PEER_PUSH_SECRET": "",
+                "MESH_INFONET_FLEET_JOIN": "false",
             },
             clear=False,
         ):
@@ -149,6 +150,7 @@ class TestPeerSecretEnforcement:
             {
                 "MESH_RNS_PEERS": "rns://some-peer-hash",
                 "MESH_PEER_PUSH_SECRET": "",
+                "MESH_INFONET_FLEET_JOIN": "false",
             },
             clear=False,
         ):
@@ -165,6 +167,7 @@ class TestPeerSecretEnforcement:
             {
                 "MESH_RNS_ENABLED": "true",
                 "MESH_PEER_PUSH_SECRET": "",
+                "MESH_INFONET_FLEET_JOIN": "false",
             },
             clear=False,
         ):
@@ -193,6 +196,29 @@ class TestPeerSecretEnforcement:
             assert result is True
             assert "MESH_PEER_PUSH_SECRET is invalid" not in caplog.text
 
+    def test_fleet_node_with_empty_secret_uses_the_fleet_secret(self, caplog):
+        """A fresh install (Reticulum on, no secret, fleet join on) starts.
+
+        An empty secret there means the shared testnet fleet secret, so it is
+        neither fatal nor reported as missing.
+        """
+        with patch.dict(
+            os.environ,
+            {
+                "MESH_RNS_ENABLED": "true",
+                "MESH_PEER_PUSH_SECRET": "",
+                "MESH_INFONET_FLEET_JOIN": "true",
+            },
+            clear=False,
+        ):
+            get_settings.cache_clear()
+            from services.env_check import get_security_posture_warnings, validate_env
+
+            with caplog.at_level(logging.WARNING):
+                validate_env(strict=True)
+            assert "MESH_PEER_PUSH_SECRET is invalid" not in caplog.text
+            assert not any("MESH_PEER_PUSH_SECRET" in w for w in get_security_posture_warnings())
+
     def test_no_peers_no_secret_passes(self, caplog):
         """Default posture: no peers configured, no secret needed."""
         with patch.dict(
@@ -220,6 +246,7 @@ class TestPeerSecretEnforcement:
             {
                 "MESH_RELAY_PEERS": "https://peer.example",
                 "MESH_PEER_PUSH_SECRET": "",
+                "MESH_INFONET_FLEET_JOIN": "false",
             },
             clear=False,
         ):
@@ -238,6 +265,7 @@ class TestPeerSecretEnforcement:
             {
                 "MESH_RELAY_PEERS": "https://peer.example",
                 "MESH_PEER_PUSH_SECRET": "",
+                "MESH_INFONET_FLEET_JOIN": "false",
             },
             clear=False,
         ):
