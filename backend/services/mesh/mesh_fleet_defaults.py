@@ -13,6 +13,13 @@ FLEET_SEED_ONION_URL = (
 FLEET_SEED_ONION_URLS = (
     FLEET_SEED_ONION_URL,
 )
+# Reticulum hub on the fleet seed: reached through its onion service, or
+# directly only after a user agrees to weaker privacy while Tor is down.
+FLEET_RNS_HUB_ONION = (
+    "gqpbunqbgtkcqilvclm3xrkt3zowjyl3s62kkktvojgvxzizamvbrqid.onion:4242"
+)
+FLEET_RNS_HUB_DIRECT = "node.shadowbroker.info:4242"
+
 FLEET_BOOTSTRAP_SIGNER_PUBLIC_KEY_B64 = (
     "ul1d0kj/ODPIp0OhHzX8eLAVXzJ3CVvzW1vn2IC6q3I="
 )
@@ -91,3 +98,27 @@ def configured_bootstrap_seed_peers_with_fleet_default(peers: list[str]) -> list
     if infonet_fleet_join_enabled():
         return effective_fleet_seed_peers()
     return []
+
+
+def effective_rns_hub_onion() -> str:
+    try:
+        from services.config import get_settings
+
+        configured = str(getattr(get_settings(), "MESH_RNS_HUB_ONION", "") or "").strip()
+        if configured:
+            return configured
+    except Exception:
+        pass
+    return FLEET_RNS_HUB_ONION if infonet_fleet_join_enabled() else ""
+
+
+def effective_rns_hub_direct() -> str:
+    try:
+        from services.config import get_settings
+
+        configured = str(getattr(get_settings(), "MESH_RNS_HUB_DIRECT", "") or "").strip()
+        if configured:
+            return configured
+    except Exception:
+        pass
+    return FLEET_RNS_HUB_DIRECT if infonet_fleet_join_enabled() else ""

@@ -120,8 +120,16 @@ ShadowBroker includes an optional **Shodan connector** for operator-supplied API
 ```bash
 git clone https://github.com/bigbodycobain/Shadowbroker.git
 cd Shadowbroker
+echo "ADMIN_KEY=$(openssl rand -hex 32)" > .env   # first time only: your private admin key
 docker compose pull
 docker compose up -d
+```
+
+On Windows PowerShell, create the key with:
+
+```powershell
+$bytes = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+"ADMIN_KEY=" + (-join ($bytes | ForEach-Object { $_.ToString('x2') })) | Set-Content -Encoding ascii .env
 ```
 
 ### From GitLab (uses GitLab Container Registry)
@@ -129,6 +137,7 @@ docker compose up -d
 ```bash
 git clone https://gitlab.com/bigbodycobain/Shadowbroker.git
 cd Shadowbroker
+echo "ADMIN_KEY=$(openssl rand -hex 32)" > .env   # first time only: your private admin key
 docker compose -f docker-compose.yml -f docker-compose.gitlab.yml pull
 docker compose -f docker-compose.yml -f docker-compose.gitlab.yml up -d
 ```
@@ -136,6 +145,8 @@ docker compose -f docker-compose.yml -f docker-compose.gitlab.yml up -d
 Both paths produce identical containers — same source, same CI, same images byte-for-byte. Pick whichever ecosystem you already use.
 
 Open `http://localhost:3000` to view the dashboard! *(Requires [Docker Desktop](https://www.docker.com/products/docker-desktop/) or Docker Engine)*
+
+> **What the admin key is for:** `docker compose` refuses to start without `ADMIN_KEY` in `.env`. It unlocks Settings, API keys and other operator tools in the dashboard, so keep it private. Joining InfoNet, gates and DMs work without it from the browser on the same computer. In LAN mode (`SHADOWBROKER_LAN_MODE=true`) every browser signs in with the admin key first.
 
 > **Join the private InfoNet swarm (sb-testnet-0):** Click **NODE** in the dashboard, or run `./meshnode.sh` for a headless participant. No manual peer list — fleet defaults discover the seed and pull the signed manifest automatically. Set `MESH_INFONET_FLEET_JOIN=false` in `.env` for a private solo node.
 
@@ -195,6 +206,8 @@ cd ..
 rm -rf Shadowbroker
 git clone https://github.com/bigbodycobain/Shadowbroker.git
 cd Shadowbroker
+# put your backed-up .env back here (it holds ADMIN_KEY), or create a new key:
+echo "ADMIN_KEY=$(openssl rand -hex 32)" > .env   # first time only: your private admin key
 docker compose pull
 docker compose up -d
 ```
@@ -280,6 +293,10 @@ The first decentralized intelligence communication and governance layer built di
 **Communication layer (since v0.9.6):**
 
 * **InfoNet Experimental Testnet** — A global, obfuscated message relay using Tor and Reticulum. Anyone running ShadowBroker can transmit and receive on the InfoNet. Messages pass through a Wormhole relay layer with gate personas, Ed25519 canonical payload signing, and transport obfuscation.
+* **How private each way of sending is** (most to least private; message content is end-to-end encrypted in all of them):
+  1. **Maximum privacy** (opt-in, in Settings) — DMs and gate posts go only over Reticulum inside Tor. Tor hides your IP address; Reticulum's multi-hop spreading makes it harder to match senders to recipients. It is slow, and messages wait whenever Tor or Reticulum is down.
+  2. **Normal** (default) — Tor carries everything and hides your IP address. Reticulum joins in, also inside Tor, when it is up.
+  3. **Reticulum without Tor** (only if you choose it while Tor is down) — the Shadowbroker hub can see your IP address, and anyone watching your connection can see you use Shadowbroker. The recipient still cannot see your IP address. Shadowbroker asks first, and you can tell it not to ask again.
 * **Mesh Chat Panel** — Three-tab interface: **INFONET** (gate chat with obfuscated transport), **MESH** (Meshtastic radio integration), **DEAD DROP** (peer-to-peer message exchange with token-based epoch mailboxes — strongest current lane).
 * **Gate Persona System** — Pseudonymous identities with Ed25519 signing keys, prekey bundles, SAS word contact verification, and abuse reporting.
 * **Mesh Terminal** — Built-in CLI: `send`, `dm`, market commands, gate state inspection. Draggable panel, minimizes to the top bar. Type `help` to see all commands.
@@ -311,7 +328,7 @@ Adapted from the [OSIRIS](https://github.com/simplifaisoul/osiris) recon stack (
 
 **Recon Toolkit** (left sidebar — local operator only):
 
-* **IP / DNS / WHOIS** — ip-api.com geolocation, Google DNS-over-HTTPS, RDAP registrant data with optional HTTP security header scoring
+* **IP / DNS / WHOIS** — offline IP geolocation (DB-IP Lite, stored locally so looked-up IPs never leave your machine), Google DNS-over-HTTPS, RDAP registrant data with optional HTTP security header scoring
 * **Certificates & BGP** — crt.sh subdomain discovery, bgpview.io ASN/prefix lookups
 * **Threat intel** — AlienVault OTX pulses, Tor exit-node checks, optional per-IP/domain reputation
 * **Sanctions** — OpenSanctions `us_ofac_sdn` index (CC-BY); cross-checks on WHOIS entities and IP ISP/org strings
@@ -656,7 +673,7 @@ ShadowBroker v0.9.7 is composed of three vertically-stacked planes — the **Ope
 | [ViriBack C2 Tracker](https://tracker.viriback.com) + [RIPEstat](https://stat.ripe.net) | C2 panels, IP location | ~30min (opt-in layer) | No |
 | [C2IntelFeeds](https://github.com/drb-ra/C2IntelFeeds) (CC BY-NC-SA 4.0) | Cobalt Strike C2 servers | ~30min (opt-in layer) | No |
 | [CISA KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) | Known exploited CVEs | ~5min (opt-in layer) | No |
-| [ip-api.com](https://ip-api.com) | IP geolocation (recon, entity graph) | On-demand | No |
+| [DB-IP Lite](https://db-ip.com) (CC BY 4.0) | Offline IP geolocation and network owner (recon, subnet sweep, entity graph); downloaded on first IP lookup, about 65 MB, checked daily for the monthly update | Monthly | No |
 | [Google Public DNS](https://dns.google) | DNS-over-HTTPS lookups (recon) | On-demand | No |
 | [RDAP.org](https://rdap.org) | Domain registration data (recon) | On-demand | No |
 | [crt.sh](https://crt.sh) | Certificate transparency (recon) | On-demand | No |
@@ -887,6 +904,9 @@ If you want to modify the code or run from source:
 * **Python** 3.11.5 or newer with `pip` — [python.org](https://www.python.org/downloads/) (**check "Add to PATH"** during install)
   * ⚠️ Python 3.13+ may have compatibility issues with some dependencies. **3.11 or 3.12 is recommended.**
 * API keys for: `aisstream.io` (required), and optionally `opensky-network.org` (OAuth2), `lta.gov.sg`
+* For InfoNet DMs and gate posts (the Docker image already includes both):
+  * **Tor** (required) — install it from [torproject.org](https://www.torproject.org/) or your package manager. It hides your IP address from the nodes you talk to.
+  * **Reticulum** (`rns`, installed with the Python dependencies) — spreads messages through other nodes in several hops, so it is harder to tell who sent what to whom. It has its own license; see [License](#-license).
 
 ### Installation
 
@@ -1258,6 +1278,8 @@ This tool is built entirely on publicly available, open-source intelligence (OSI
 ## 📜 License
 
 This project is for educational and personal research purposes. See individual API provider terms of service for data usage restrictions.
+
+**Third-party components.** Some bundled components keep their own licenses. Notably, the backend includes the **Reticulum Network Stack** (`rns`), which is under the Reticulum License: MIT-style terms plus two use restrictions (not in systems built to purposefully harm people, and not in creating AI/ML training datasets). The full text is in [backend/third_party/reticulum/NOTICE.md](backend/third_party/reticulum/NOTICE.md). Other notices are in [backend/third_party/](backend/third_party/) and [DATA-ATTRIBUTION.md](DATA-ATTRIBUTION.md).
 
 ---
 

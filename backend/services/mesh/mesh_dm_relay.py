@@ -1660,10 +1660,18 @@ class DMRelay:
             if normalized_preferred and normalized_preferred not in peers:
                 peers.append(normalized_preferred)
         if not peers:
+            from services.mesh.mesh_gate_peer_schedule import prioritized_peer_urls
+            from services.mesh.mesh_router import MAX_PEER_CONTACTS_PER_SEND
+
+            fanout: list[str] = []
             for peer_url in authenticated_push_peer_urls():
                 normalized_peer = normalize_peer_url(str(peer_url or "").strip())
-                if normalized_peer and normalized_peer not in peers:
-                    peers.append(normalized_peer)
+                if normalized_peer and normalized_peer not in fanout:
+                    fanout.append(normalized_peer)
+            # Live and vouched-for peers first, and a bounded fan-out: walking
+            # thousands of mostly dead swarm peers at the onion timeout kept
+            # one thread busy for days per message.
+            peers = prioritized_peer_urls(fanout, limit=MAX_PEER_CONTACTS_PER_SEND)
         if not peers:
             return {"ok": False, "detail": "no_relay_peers", "pushed": [], "failed": []}
 
@@ -1684,7 +1692,16 @@ class DMRelay:
             int(getattr(self._settings(), "MESH_RELAY_PUSH_TIMEOUT_S", 10) or 10),
         )
 
-        from main import _infonet_peer_requests_proxies
+        from main import _infonet_peer_requests_proxies, _local_infonet_peer_url
+
+        # Peers authenticate the SENDER: the receiver checks X-Peer-Url against
+        # its own peer list and derives the HMAC key from it. Sending the
+        # destination's URL only worked on nodes that list themselves, so
+        # seeds refused every replicated DM.
+        try:
+            sender_url = normalize_peer_url(str(_local_infonet_peer_url() or "").strip())
+        except Exception:
+            sender_url = ""
 
         preferred_set = {
             normalize_peer_url(str(raw_url or "").strip())
@@ -1699,9 +1716,10 @@ class DMRelay:
                 normalized = normalize_peer_url(peer_url)
                 timeout = max(180 if ".onion" in normalized else 1, base_timeout)
                 headers = {"Content-Type": "application/json"}
-                peer_key = resolve_peer_key_for_url(normalized)
+                auth_url = sender_url or normalized
+                peer_key = resolve_peer_key_for_url(auth_url)
                 if peer_key:
-                    headers["X-Peer-Url"] = normalized
+                    headers["X-Peer-Url"] = auth_url
                     headers["X-Peer-HMAC"] = hmac.new(
                         peer_key, payload, hashlib.sha256
                     ).hexdigest()

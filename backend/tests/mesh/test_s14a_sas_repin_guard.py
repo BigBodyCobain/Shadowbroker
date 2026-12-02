@@ -396,7 +396,7 @@ def _admin_override():
 def test_http_confirm_rejects_mismatch():
     """Live HTTP confirm endpoint must reflect the new rejection behavior."""
     from fastapi.testclient import TestClient
-    from auth import require_admin
+    from auth import require_admin, require_operator_client_or_admin
     import main
 
     p1, p2 = _patch_io()
@@ -409,6 +409,7 @@ def test_http_confirm_rejects_mismatch():
             remotePrekeyObservedFingerprint="new",
         )
         main.app.dependency_overrides[require_admin] = _admin_override
+        main.app.dependency_overrides[require_operator_client_or_admin] = _admin_override
         try:
             client = TestClient(main.app, raise_server_exceptions=False)
             resp = client.post(
@@ -420,12 +421,13 @@ def test_http_confirm_rejects_mismatch():
             assert data["trust_level"] == "mismatch"
         finally:
             main.app.dependency_overrides.pop(require_admin, None)
+            main.app.dependency_overrides.pop(require_operator_client_or_admin, None)
 
 
 def test_http_confirm_rejects_continuity_broken():
     """Live HTTP confirm endpoint must reject continuity_broken."""
     from fastapi.testclient import TestClient
-    from auth import require_admin
+    from auth import require_admin, require_operator_client_or_admin
     import main
 
     p1, p2 = _patch_io()
@@ -438,6 +440,7 @@ def test_http_confirm_rejects_continuity_broken():
             remotePrekeyObservedFingerprint="new",
         )
         main.app.dependency_overrides[require_admin] = _admin_override
+        main.app.dependency_overrides[require_operator_client_or_admin] = _admin_override
         try:
             client = TestClient(main.app, raise_server_exceptions=False)
             resp = client.post(
@@ -449,18 +452,20 @@ def test_http_confirm_rejects_continuity_broken():
             assert data["trust_level"] == "continuity_broken"
         finally:
             main.app.dependency_overrides.pop(require_admin, None)
+            main.app.dependency_overrides.pop(require_operator_client_or_admin, None)
 
 
 def test_http_confirm_requires_sas_proof():
     """Live HTTP confirm endpoint must reject a missing SAS phrase."""
     from fastapi.testclient import TestClient
-    from auth import require_admin
+    from auth import require_admin, require_operator_client_or_admin
     import main
 
     p1, p2 = _patch_io()
     with p1, p2:
         _setup_contact("peer-http-proof", trust_level="tofu_pinned")
         main.app.dependency_overrides[require_admin] = _admin_override
+        main.app.dependency_overrides[require_operator_client_or_admin] = _admin_override
         try:
             client = TestClient(main.app, raise_server_exceptions=False)
             resp = client.post(
@@ -472,12 +477,13 @@ def test_http_confirm_requires_sas_proof():
             assert data["detail"] == "sas proof required"
         finally:
             main.app.dependency_overrides.pop(require_admin, None)
+            main.app.dependency_overrides.pop(require_operator_client_or_admin, None)
 
 
 def test_http_confirm_rejects_sas_phrase_mismatch():
     """Live HTTP confirm endpoint must verify the echoed SAS phrase server-side."""
     from fastapi.testclient import TestClient
-    from auth import require_admin
+    from auth import require_admin, require_operator_client_or_admin
     import main
 
     p1, p2 = _patch_io()
@@ -485,6 +491,7 @@ def test_http_confirm_rejects_sas_phrase_mismatch():
     with p1, p2, p3:
         _setup_contact("peer-http-proof-mismatch", trust_level="tofu_pinned")
         main.app.dependency_overrides[require_admin] = _admin_override
+        main.app.dependency_overrides[require_operator_client_or_admin] = _admin_override
         try:
             client = TestClient(main.app, raise_server_exceptions=False)
             resp = client.post(
@@ -496,6 +503,7 @@ def test_http_confirm_rejects_sas_phrase_mismatch():
             assert data["detail"] == "sas phrase mismatch"
         finally:
             main.app.dependency_overrides.pop(require_admin, None)
+            main.app.dependency_overrides.pop(require_operator_client_or_admin, None)
 
 
 def test_http_acknowledge_endpoint_exists():
@@ -510,7 +518,7 @@ def test_http_acknowledge_endpoint_exists():
 def test_http_acknowledge_works():
     """Live HTTP acknowledge endpoint must re-pin and return tofu_pinned."""
     from fastapi.testclient import TestClient
-    from auth import require_admin
+    from auth import require_admin, require_operator_client_or_admin
     import main
 
     p1, p2 = _patch_io()
@@ -523,6 +531,7 @@ def test_http_acknowledge_works():
             remotePrekeyObservedFingerprint="new",
         )
         main.app.dependency_overrides[require_admin] = _admin_override
+        main.app.dependency_overrides[require_operator_client_or_admin] = _admin_override
         try:
             client = TestClient(main.app, raise_server_exceptions=False)
             resp = client.post(
@@ -534,6 +543,7 @@ def test_http_acknowledge_works():
             assert data["trust_level"] == "tofu_pinned"
         finally:
             main.app.dependency_overrides.pop(require_admin, None)
+            main.app.dependency_overrides.pop(require_operator_client_or_admin, None)
 
 
 def test_http_acknowledge_requires_admin():
@@ -553,7 +563,7 @@ def test_http_acknowledge_requires_admin():
 def test_http_recover_root_continuity_works():
     """Live HTTP recover-root endpoint must adopt the observed root only after SAS."""
     from fastapi.testclient import TestClient
-    from auth import require_admin
+    from auth import require_admin, require_operator_client_or_admin
     import main
 
     p1, p2 = _patch_io()
@@ -599,6 +609,7 @@ def test_http_recover_root_continuity_works():
             invitePinnedPrekeyLookupHandle="lookup-new",
         )
         main.app.dependency_overrides[require_admin] = _admin_override
+        main.app.dependency_overrides[require_operator_client_or_admin] = _admin_override
         try:
             client = TestClient(main.app, raise_server_exceptions=False)
             resp = client.post(
@@ -611,6 +622,7 @@ def test_http_recover_root_continuity_works():
             assert data["contact"]["remotePrekeyRootFingerprint"] == "root-new"
         finally:
             main.app.dependency_overrides.pop(require_admin, None)
+            main.app.dependency_overrides.pop(require_operator_client_or_admin, None)
 
 
 # ── No overclaim ─────────────────────────────────────────────────────────

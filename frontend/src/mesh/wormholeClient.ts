@@ -37,10 +37,22 @@ export interface WormholeState {
   legacy_compatibility?: LegacyCompatibilitySnapshot;
 }
 
+export type PrivateDeliveryActionCode = 'wait' | 'relay' | 'relay_always';
+
 export interface PrivateDeliveryApprovalAction {
-  code: 'wait' | 'relay';
+  code: PrivateDeliveryActionCode;
   label: string;
   emphasis: 'primary' | 'secondary' | '';
+  /** When set, ask "Are you sure?" with this text before sending the action. */
+  confirm?: string;
+}
+
+export interface ReticulumPreferences {
+  max_privacy: boolean;
+  rns_direct_fallback: 'ask' | 'always';
+  reticulum_enabled?: boolean;
+  reticulum_ready?: boolean;
+  hub_link?: string;
 }
 
 export interface PrivateDeliveryApprovalState {
@@ -79,7 +91,7 @@ export interface PrivateDeliverySummary {
 
 export interface PrivateDeliveryActionResponse {
   ok: boolean;
-  action: 'wait' | 'relay';
+  action: PrivateDeliveryActionCode;
   item?: PrivateDeliveryItem;
   detail?: string;
 }
@@ -229,9 +241,25 @@ export async function connectWormhole(
   return state;
 }
 
+export async function fetchReticulumPreferences(): Promise<ReticulumPreferences> {
+  return controlPlaneJson<ReticulumPreferences>('/api/wormhole/reticulum-preferences');
+}
+
+export async function updateReticulumPreferences(
+  patch: Partial<Pick<ReticulumPreferences, 'max_privacy' | 'rns_direct_fallback'>>,
+): Promise<ReticulumPreferences> {
+  const response = await controlPlaneJson<ReticulumPreferences>('/api/wormhole/reticulum-preferences', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+  invalidateWormholeRuntimeCache();
+  return response;
+}
+
 export async function updatePrivateDeliveryAction(
   itemId: string,
-  action: 'wait' | 'relay',
+  action: PrivateDeliveryActionCode,
 ): Promise<PrivateDeliveryActionResponse> {
   const response = await controlPlaneJson<PrivateDeliveryActionResponse>(
     `/api/wormhole/private-delivery/${encodeURIComponent(itemId)}/action`,

@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import quote
 
+from services import geoip_local
 from services.network_utils import fetch_with_curl
 from services.sanctions.ofac import SOURCE_LABEL, match_exact, search_sanctions
 from services.ssrf_guard import safe_get, validate_domain, validate_host
@@ -59,37 +60,32 @@ def lookup_ip(ip: str) -> dict[str, Any]:
         raise ValueError(check.get("reason", "blocked IP"))
 
     results: dict[str, Any] = {"ip": ip, "timestamp": _now_iso()}
-    fields = (
-        "status,message,continent,country,countryCode,region,regionName,city,zip,"
-        "lat,lon,timezone,isp,org,as,asname,mobile,proxy,hosting,query"
-    )
-    geo = _json_get(f"https://ip-api.com/json/{quote(ip)}?fields={fields}", timeout=5)
-    if isinstance(geo, dict) and geo.get("status") == "success":
+    # Offline database: the IP being investigated is never sent anywhere.
+    geo = geoip_local.lookup(ip)
+    if geo is None:
+        results["geo_note"] = geoip_local.unavailable_reason()
+    elif geo["found"]:
         results["geo"] = {
-            "country": geo.get("country"),
-            "country_code": geo.get("countryCode"),
-            "region": geo.get("regionName"),
-            "city": geo.get("city"),
-            "lat": geo.get("lat"),
-            "lon": geo.get("lon"),
-            "timezone": geo.get("timezone"),
-            "isp": geo.get("isp"),
-            "org": geo.get("org"),
-            "as_number": geo.get("as"),
-            "as_name": geo.get("asname"),
-            "is_mobile": geo.get("mobile"),
-            "is_proxy": geo.get("proxy"),
-            "is_hosting": geo.get("hosting"),
+            "continent": geo["continent"],
+            "country": geo["country"],
+            "country_code": geo["country_code"],
+            "region": geo["region"],
+            "city": geo["city"],
+            "lat": geo["lat"],
+            "lon": geo["lon"],
+            "isp": geo["as_name"],
+            "org": geo["as_name"],
+            "as_number": geo["as_number"],
+            "as_name": geo["as_name"],
+            "source": geo["source"],
+            "attribution": geo["attribution"],
+            "attribution_url": geo["attribution_url"],
         }
-        results["reputation"] = {
-            "is_proxy": bool(geo.get("proxy")),
-            "is_hosting": bool(geo.get("hosting")),
-            "is_mobile": bool(geo.get("mobile")),
-            "risk_level": "HIGH" if geo.get("proxy") else "MEDIUM" if geo.get("hosting") else "LOW",
-        }
-        sm = _sanctions_hits(geo.get("org") or "", geo.get("isp") or "", geo.get("asname") or "")
+        sm = _sanctions_hits(geo["as_name"] or "")
         if sm:
             results["sanctions_match"] = {"source": SOURCE_LABEL, "hits": sm}
+    else:
+        results["geo_note"] = "No location found for this address in the offline IP database."
     return results
 
 
@@ -407,7 +403,12 @@ def lookup_leaks(email: str) -> dict[str, Any]:
     return {"email": email, "found": False, "sources": [], "timestamp": _now_iso()}
 
 
-def sweep_init(ip: str, cidr: int = 24) -> dict[str, Any]:
+def sweep_init(ip: str, cidr: int = 24, *, require_location: bool = True) -> dict[str, Any]:
+    """Location context for a subnet sweep.
+
+    With ``require_location=False`` a missing location gives ``center: None``
+    and a ``geo_note`` instead of an error, so a finished scan is not thrown away.
+    """
     try:
         addr = ipaddress.IPv4Address(ip)
     except ValueError as exc:
@@ -417,24 +418,32 @@ def sweep_init(ip: str, cidr: int = 24) -> dict[str, Any]:
     if cidr < 24 or cidr > 32:
         raise ValueError("CIDR must be between 24 and 32")
 
-    fields = "status,message,country,countryCode,region,regionName,city,lat,lon,isp,org,as,proxy,hosting"
-    geo = _json_get(f"https://ip-api.com/json/{quote(ip)}?fields={fields}", timeout=5)
-    if not isinstance(geo, dict) or geo.get("status") != "success":
-        raise ValueError(f"Geolocation failed: {(geo or {}).get('message', 'unknown')}")
+    geo = geoip_local.lookup(ip)
+    problem = None
+    if geo is None:
+        problem = geoip_local.unavailable_reason()
+    elif not geo["found"] or geo["lat"] is None or geo["lon"] is None:
+        problem = "Geolocation failed: no location for this address in the offline IP database"
+    if problem:
+        if require_location:
+            raise ValueError(problem)
+        return {"center": None, "target_ip": ip, "cidr": cidr, "geo_note": problem}
     return {
         "center": {
-            "lat": geo.get("lat"),
-            "lng": geo.get("lon"),
-            "city": geo.get("city"),
-            "region": geo.get("regionName"),
-            "country": geo.get("country"),
-            "countryCode": geo.get("countryCode"),
-            "isp": geo.get("isp"),
-            "asn": geo.get("as") or "",
-            "org": geo.get("org") or "",
+            "lat": geo["lat"],
+            "lng": geo["lon"],
+            "city": geo["city"],
+            "region": geo["region"],
+            "country": geo["country"],
+            "countryCode": geo["country_code"],
+            "isp": geo["as_name"],
+            "asn": geo["as_number"] or "",
+            "org": geo["as_name"] or "",
         },
         "target_ip": ip,
         "cidr": cidr,
+        "source": geo["source"],
+        "attribution": geo["attribution"],
     }
 
 

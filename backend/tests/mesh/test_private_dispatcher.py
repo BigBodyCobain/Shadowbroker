@@ -91,7 +91,7 @@ def test_dispatcher_does_not_release_dm_below_private_transitional_when_rns_disa
 def test_dispatcher_still_requires_private_strong_when_rns_enabled(monkeypatch):
     monkeypatch.setattr(
         "services.wormhole_supervisor.get_wormhole_state",
-        lambda: {"rns_enabled": True},
+        lambda: {"rns_enabled": True, "arti_ready": True, "max_privacy": True},
     )
     result = attempt_private_release(
         lane="dm",
@@ -219,6 +219,7 @@ def test_dispatcher_routes_gate_release_through_expected_private_path(monkeypatc
         "services.mesh.mesh_rns.rns_bridge.publish_gate_event",
         lambda gate_id, event: published.append((gate_id, copy.deepcopy(event))),
     )
+    monkeypatch.setattr("services.mesh.mesh_rns.rns_bridge.enabled", lambda: True)
 
     result = attempt_private_release(
         lane="gate",
@@ -264,6 +265,7 @@ def test_dispatcher_prefers_tor_for_gate_release_when_onion_push_ready(monkeypat
         "services.mesh.mesh_rns.rns_bridge.publish_gate_event",
         lambda gate_id, event: rns_calls.append((gate_id, copy.deepcopy(event))),
     )
+    monkeypatch.setattr("services.mesh.mesh_rns.rns_bridge.enabled", lambda: True)
 
     result = attempt_private_release(
         lane="gate",
@@ -301,6 +303,7 @@ def test_dispatcher_keeps_gate_release_pending_when_private_publish_fails(monkey
         "services.mesh.mesh_rns.rns_bridge.publish_gate_event",
         _publish_fails,
     )
+    monkeypatch.setattr("services.mesh.mesh_rns.rns_bridge.enabled", lambda: True)
 
     result = attempt_private_release(
         lane="gate",

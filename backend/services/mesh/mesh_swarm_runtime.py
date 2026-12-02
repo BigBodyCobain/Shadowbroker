@@ -165,15 +165,18 @@ def _upsert_swarm_peer_into_store(
     label: str = "",
     signer_id: str = "",
     now: float | None = None,
+    store: PeerStore | None = None,
 ) -> None:
     timestamp = int(now if now is not None else time.time())
     if _private_transport_required() and transport != "onion":
         return
-    store = PeerStore(DEFAULT_PEER_STORE_PATH)
-    try:
-        store.load()
-    except Exception:
+    own_store = store is None
+    if store is None:
         store = PeerStore(DEFAULT_PEER_STORE_PATH)
+        try:
+            store.load()
+        except Exception:
+            store = PeerStore(DEFAULT_PEER_STORE_PATH)
     store.upsert(
         make_sync_peer_record(
             peer_url=peer_url,
@@ -195,7 +198,8 @@ def _upsert_swarm_peer_into_store(
             now=timestamp,
         )
     )
-    store.save()
+    if own_store:
+        store.save()
 
 
 def record_peer_announcement(body: dict[str, Any], *, now: float | None = None) -> RegistryPeer:
@@ -233,6 +237,13 @@ def record_peer_announcement(body: dict[str, Any], *, now: float | None = None) 
 def merge_manifest_into_peer_store(manifest: BootstrapManifest, *, now: float | None = None) -> int:
     timestamp = int(now if now is not None else time.time())
     merged = 0
+    # One load and one save for the whole manifest: per-peer load/save
+    # rewrote the whole store thousands of times per refresh.
+    store = PeerStore(DEFAULT_PEER_STORE_PATH)
+    try:
+        store.load()
+    except Exception:
+        store = PeerStore(DEFAULT_PEER_STORE_PATH)
     for peer in manifest.peers:
         if _private_transport_required() and peer.transport != "onion":
             continue
@@ -243,8 +254,11 @@ def merge_manifest_into_peer_store(manifest: BootstrapManifest, *, now: float | 
             label=peer.label,
             signer_id=manifest.signer_id,
             now=timestamp,
+            store=store,
         )
         merged += 1
+    if merged:
+        store.save()
     return merged
 
 
