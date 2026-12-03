@@ -43,6 +43,33 @@ describe('IP dossier with the offline database', () => {
   });
 });
 
+describe('IP dossier with the VPNDetection opt-in on', () => {
+  it('shows the flags and says the IP was sent to VPNDetection', () => {
+    const reputation = {
+      is_vpn: false,
+      is_tor: false,
+      is_relay: true,
+      relay_provider: 'Apple iCloud Private Relay',
+      source: 'VPNDetection',
+      source_url: 'https://vpndetection.io',
+    };
+    render(<ReconResults tabId="ip" results={{ ip: '172.225.46.10', geo: offlineGeo, reputation }} />);
+    expect(screen.getByText('VPN')).toBeTruthy();
+    expect(screen.getByText('TOR')).toBeTruthy();
+    expect(screen.getByText('Apple iCloud Private Relay')).toBeTruthy();
+    const sent = screen.getByText('IP sent to VPNDetection').closest('a');
+    expect(sent?.getAttribute('href')).toBe('https://vpndetection.io');
+    expect(screen.queryByText('RISK')).toBeNull();
+  });
+
+  it('still says the IP was sent when VPNDetection did not answer', () => {
+    const reputation = { source: 'VPNDetection', source_url: 'https://vpndetection.io' };
+    render(<ReconResults tabId="ip" results={{ ip: '8.8.8.8', geo: offlineGeo, reputation }} />);
+    expect(screen.getByText('IP sent to VPNDetection, no answer')).toBeTruthy();
+    expect(screen.queryByText('VPN')).toBeNull();
+  });
+});
+
 describe('sweep dossier', () => {
   it('shows the location and credit when there is one', () => {
     render(

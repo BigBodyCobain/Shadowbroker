@@ -4,6 +4,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import logging
+import os
 import re
 import socket
 import time
@@ -52,6 +53,35 @@ def _sanctions_hits(*values: str) -> list[dict[str, Any]] | None:
     return hits or None
 
 
+def _vpndetection_enabled() -> bool:
+    """Opt-in: with VPNDETECTION_ENABLED on, the looked-up IP is sent to VPNDetection."""
+    return str(os.environ.get("VPNDETECTION_ENABLED", "false")).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _vpndetection_flags(ip: str) -> dict[str, Any]:
+    """VPN, Tor and relay flags from VPNDetection, which the offline database does not have."""
+    headers = {"Accept": "application/json"}
+    key = str(os.environ.get("VPNDETECTION_API_KEY", "")).strip()
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    try:
+        data = _json_get(f"https://api.vpndetection.io/{quote(ip)}", timeout=5, headers=headers)
+    except OSError:  # includes the open circuit breaker; keep the offline dossier
+        data = None
+    flags: dict[str, Any] = {"source": "VPNDetection", "source_url": "https://vpndetection.io"}
+    if isinstance(data, dict) and "is_vpn" in data:
+        relay = data.get("relay") or {}
+        flags.update(
+            {
+                "is_vpn": bool(data.get("is_vpn")),
+                "is_tor": bool(data.get("is_tor")),
+                "is_relay": bool(data.get("is_relay")),
+                "relay_provider": relay.get("provider_name") or None,
+            }
+        )
+    return flags
+
+
 def lookup_ip(ip: str) -> dict[str, Any]:
     if not _IPV4_RE.match(ip) and not _IPV6_RE.match(ip):
         raise ValueError("Invalid IP format")
@@ -86,6 +116,8 @@ def lookup_ip(ip: str) -> dict[str, Any]:
             results["sanctions_match"] = {"source": SOURCE_LABEL, "hits": sm}
     else:
         results["geo_note"] = "No location found for this address in the offline IP database."
+    if _vpndetection_enabled():
+        results["reputation"] = _vpndetection_flags(ip)
     return results
 
 

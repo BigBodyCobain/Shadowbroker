@@ -153,6 +153,19 @@ function IpDossier({ data }: { data: Record<string, unknown> }) {
       ) : null}
       {rep.is_proxy != null ? <DossierRow label="PROXY" value={fmt(rep.is_proxy)} /> : null}
       {rep.is_hosting != null ? <DossierRow label="HOSTING" value={fmt(rep.is_hosting)} /> : null}
+      {rep.is_vpn != null ? <DossierRow label="VPN" value={fmt(rep.is_vpn)} /> : null}
+      {rep.is_tor != null ? <DossierRow label="TOR" value={fmt(rep.is_tor)} /> : null}
+      {rep.is_relay != null ? (
+        <DossierRow label="RELAY" value={fmt(rep.relay_provider || rep.is_relay)} />
+      ) : null}
+      {rep.source ? (
+        <DossierRow
+          label="VPN CHECK"
+          value={`IP sent to ${rep.source}${rep.is_vpn != null ? '' : ', no answer'}`}
+          href={rep.source_url ? String(rep.source_url) : undefined}
+          highlight="amber"
+        />
+      ) : null}
       {geo.attribution ? (
         <DossierRow
           label="SOURCE"

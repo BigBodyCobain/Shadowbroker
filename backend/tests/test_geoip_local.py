@@ -224,6 +224,89 @@ def test_ip_dossier_uses_the_offline_database(geo, monkeypatch):
     assert "reputation" not in result  # the offline data has no proxy or hosting flags
 
 
+def test_ip_dossier_sends_nothing_to_vpndetection_by_default(geo, monkeypatch):
+    from services.osint import lookups
+
+    monkeypatch.delenv("VPNDETECTION_ENABLED", raising=False)
+    sent = []
+    monkeypatch.setattr(lookups, "fetch_with_curl", lambda url, *a, **k: sent.append(url))
+    _store(geo.folder, "city", "2026-11")
+    _store(geo.folder, "asn", "2026-11")
+    result = lookups.lookup_ip("8.8.8.8")
+    assert sent == []
+    assert "reputation" not in result
+
+
+def test_ip_dossier_adds_vpndetection_flags_once_opted_in(geo, monkeypatch):
+    from services.osint import lookups
+
+    monkeypatch.setenv("VPNDETECTION_ENABLED", "true")
+    monkeypatch.setenv("VPNDETECTION_API_KEY", "unit-test-key")
+    calls = []
+    answer = {
+        "ip": "8.8.8.8",
+        "is_vpn": True,
+        "is_tor": False,
+        "is_relay": False,
+        "relay": {},
+        "location": {"country": "US", "city": "Somewhere Else"},
+        "asn": {"asn": 9009, "name": "Not The Offline Network"},
+    }
+
+    def fake_get(url, *, timeout=8.0, headers=None):
+        calls.append((url, headers))
+        return answer
+
+    monkeypatch.setattr(lookups, "_json_get", fake_get)
+    _store(geo.folder, "city", "2026-11")
+    _store(geo.folder, "asn", "2026-11")
+    result = lookups.lookup_ip("8.8.8.8")
+    assert [url for url, _ in calls] == ["https://api.vpndetection.io/8.8.8.8"]
+    assert calls[0][1]["Authorization"] == "Bearer unit-test-key"
+    assert result["reputation"] == {
+        "source": "VPNDetection",
+        "source_url": "https://vpndetection.io",
+        "is_vpn": True,
+        "is_tor": False,
+        "is_relay": False,
+        "relay_provider": None,
+    }
+    # Location and network still come from the offline database alone.
+    assert result["geo"]["city"] == "Mountain View"
+    assert result["geo"]["as_number"] == "AS15169"
+
+
+def test_ip_dossier_says_the_ip_was_sent_when_vpndetection_has_no_answer(geo, monkeypatch):
+    from services.osint import lookups
+
+    monkeypatch.setenv("VPNDETECTION_ENABLED", "1")
+    monkeypatch.delenv("VPNDETECTION_API_KEY", raising=False)
+    monkeypatch.setattr(lookups, "_json_get", lambda url, **kw: None)
+    _store(geo.folder, "city", "2026-11")
+    _store(geo.folder, "asn", "2026-11")
+    result = lookups.lookup_ip("8.8.8.8")
+    assert result["reputation"] == {"source": "VPNDetection", "source_url": "https://vpndetection.io"}
+
+
+def test_ip_dossier_survives_an_open_vpndetection_circuit_breaker(geo, monkeypatch):
+    from services.network_utils import UpstreamCircuitBreakerError
+    from services.osint import lookups
+
+    monkeypatch.setenv("VPNDETECTION_ENABLED", "true")
+    monkeypatch.delenv("VPNDETECTION_API_KEY", raising=False)
+
+    def breaker_open(url, *a, **k):
+        raise UpstreamCircuitBreakerError("api.vpndetection.io circuit open")
+
+    monkeypatch.setattr(lookups, "fetch_with_curl", breaker_open)
+    _store(geo.folder, "city", "2026-11")
+    _store(geo.folder, "asn", "2026-11")
+    result = lookups.lookup_ip("8.8.8.8")
+    assert result["reputation"] == {"source": "VPNDetection", "source_url": "https://vpndetection.io"}
+    assert result["geo"]["city"] == "Mountain View"
+    assert result["geo"]["as_number"] == "AS15169"
+
+
 def test_ip_dossier_explains_while_the_database_downloads(geo, monkeypatch):
     from services.osint import lookups
 
