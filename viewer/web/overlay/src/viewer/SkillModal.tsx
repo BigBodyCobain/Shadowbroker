@@ -171,7 +171,8 @@ export default function SkillModal({ onClose }: { onClose: () => void }) {
                 <li>Read the instructions tab. It is short, and it is all your agent is told.</li>
                 <li>
                   Skim the code tabs. sb_public.py downloads the data files from one address and searches them.
-                  sb_camera.py fetches one camera picture and lists every check it makes at the top.
+                  sb_camera.py fetches one camera picture and lists every check it makes at the top. sb_route.py
+                  asks the three free routing servers it names for a driving route.
                 </li>
                 <li>
                   Compare each file&apos;s fingerprint with{' '}

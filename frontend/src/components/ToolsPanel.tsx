@@ -1,20 +1,21 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Wrench, Radar, ScanSearch, Target, AlertTriangle, Brain, Minus } from 'lucide-react';
+import { Wrench, Radar, ScanSearch, Target, AlertTriangle, Brain, Minus, Navigation } from 'lucide-react';
 
-export type ToolId = 'shodan' | 'recon' | 'scm' | 'cyber' | 'ai';
+export type ToolId = 'shodan' | 'recon' | 'scm' | 'cyber' | 'route' | 'ai';
 
 const TOOLS: { id: ToolId; name: string; Icon: typeof Radar; tint: string }[] = [
   { id: 'shodan', name: 'SHODAN CONNECTOR', Icon: Radar, tint: 'text-green-400' },
   { id: 'recon', name: 'RECON TOOLKIT', Icon: ScanSearch, tint: 'text-cyan-400' },
   { id: 'scm', name: 'SUPPLY CHAIN', Icon: Target, tint: 'text-cyan-400' },
   { id: 'cyber', name: 'CYBER THREATS', Icon: AlertTriangle, tint: 'text-amber-400' },
+  { id: 'route', name: 'ROUTE & TRAFFIC', Icon: Navigation, tint: 'text-emerald-400' },
   { id: 'ai', name: 'AI INTEL', Icon: Brain, tint: 'text-violet-400' },
 ];
 
 /**
- * One card for the five operator tools. Collapsed it is a single bar of icon tabs; clicking a
+ * One card for the operator tools. Collapsed it is a single bar of icon tabs; clicking a
  * tab opens that tool below (clicking it again, or the minus, closes it). Every tool stays
  * mounted while hidden so its polling, results and map overlays carry on as before.
  */

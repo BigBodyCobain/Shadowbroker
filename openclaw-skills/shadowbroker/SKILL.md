@@ -212,6 +212,24 @@ network is refused), redirects re-checked, size capped, and the file must
 really be a picture or MP4. `camera_snapshot` takes a camera id or a
 position, never a URL.
 
+### Route and traffic reports (old-school driving directions)
+
+| Method | What It Returns |
+|--------|----------------|
+| `await sb.route_report("Denver, CO", "Boulder, CO")` | Directions, incidents and closures along the route, live speeds (if the operator set `TOMTOM_API_KEY`) and up to 8 public cameras spread from start to end |
+| `await sb.send_command("route_report", {"from": "39.74,-104.99", "to": "40.01,-105.27", "cameras": 5})` | Same, from coordinates |
+
+The answer has `summary` (plain text, ready to quote), `route` (distance,
+time without traffic, `steps`), `incidents` (each with `along_km`, how far
+along the route it is), `cameras.picked` (each with an `id`) and `traffic`.
+
+For a full traffic picture: read `summary`, then call
+`camera_snapshot(camera_id=...)` on two or three of the picked cameras near
+any reported incident or slow spot, look at the pictures, and say what you
+see next to what the reports say. Say how old the pictures are, and that
+incident feeds can lag. Place lookups and routing use the free Photon and
+Valhalla/OSRM servers from the backend; ask once per trip, do not loop.
+
 ### Strategic Risk Analytics (GT early warning)
 
 Requires `GT_ANALYTICS_ENABLED=true` on the ShadowBroker backend.

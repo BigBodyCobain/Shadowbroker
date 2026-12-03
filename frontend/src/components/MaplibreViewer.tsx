@@ -212,6 +212,7 @@ import { WastewaterPopup } from '@/components/MaplibreViewer/popups/WastewaterPo
 import { MilitaryBasePopup } from '@/components/MaplibreViewer/popups/MilitaryBasePopup';
 import { RegionDossierPanel } from '@/components/MaplibreViewer/popups/RegionDossierPanel';
 import { GtRiskPopup } from '@/components/MaplibreViewer/popups/GtRiskPopup';
+import { routeReportGeoJSON, useRouteReport } from '@/lib/routeReport';
 import { TelegramOsintPopup } from '@/components/MaplibreViewer/popups/TelegramOsintPopup';
 import {
   buildSentinelTileUrl,
@@ -1960,6 +1961,10 @@ const MaplibreViewer = ({
   useImperativeSource(mapForHook, 'trains', trainsGeoJSON, 60);
   useImperativeSource(mapForHook, 'sar-aois', sarAoisGeoJSON, 120);
   useImperativeSource(mapForHook, 'sar-anomalies', sarAnomaliesGeoJSON, 120);
+  // Route & traffic report: the one route the operator asked for, until cleared
+  const routeReport = useRouteReport();
+  const routeReportFC = useMemo(() => routeReportGeoJSON(routeReport), [routeReport]);
+  useImperativeSource(mapForHook, 'route-report', routeReportFC);
   // Remaining reactive sources → imperative (avoids React reconciling FeatureCollections)
   useImperativeSource(mapForHook, 'night-overlay', nightGeoJSON, 250);
   // Twilight feather: the terminator line alone (no polygon closing edges), drawn wide and
@@ -3304,6 +3309,56 @@ const MaplibreViewer = ({
                 />
             </Source>
         )}
+
+        {/* Route & traffic report — route line, A/B ends, incidents, numbered cameras, slow spots */}
+        <Source id="route-report" type="geojson" data={EMPTY_FC}>
+          <Layer
+            id="route-report-casing"
+            type="line"
+            filter={['==', ['get', 'kind'], 'route']}
+            layout={{ 'line-join': 'round', 'line-cap': 'round' }}
+            paint={{ 'line-color': '#022c22', 'line-width': 7, 'line-opacity': 0.85 }}
+          />
+          <Layer
+            id="route-report-line"
+            type="line"
+            filter={['==', ['get', 'kind'], 'route']}
+            layout={{ 'line-join': 'round', 'line-cap': 'round' }}
+            paint={{ 'line-color': '#34d399', 'line-width': 3.5 }}
+          />
+          <Layer
+            id="route-report-points"
+            type="circle"
+            filter={['!=', ['get', 'kind'], 'route']}
+            paint={{
+              'circle-radius': ['match', ['get', 'kind'], 'end', 9, 'camera', 8, 'incident', 6, 5],
+              'circle-color': [
+                'match',
+                ['get', 'kind'],
+                'end', '#10b981',
+                'camera', '#0891b2',
+                'incident', '#ef4444',
+                'slow', '#f59e0b',
+                '#ffffff',
+              ],
+              'circle-stroke-width': 1.5,
+              'circle-stroke-color': '#000000',
+            }}
+          />
+          <Layer
+            id="route-report-labels"
+            type="symbol"
+            filter={['in', ['get', 'kind'], ['literal', ['end', 'camera']]]}
+            layout={{
+              'text-field': ['get', 'label'],
+              'text-font': ['Noto Sans Bold'],
+              'text-size': 10,
+              'text-allow-overlap': true,
+              'text-ignore-placement': true,
+            }}
+            paint={{ 'text-color': '#ffffff' }}
+          />
+        </Source>
 
         {/* SAR AOIs — operator watchbox circles, drawn beneath anomaly pins */}
         {sarAoisGeoJSON && (

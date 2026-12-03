@@ -1169,6 +1169,27 @@ class ShadowBrokerClient:
         )
         return {"ok": True, **found}
 
+    async def route_report(
+        self,
+        start: str,
+        destination: str,
+        cameras: int = 8,
+        traffic: bool = True,
+        compact: bool = True,
+    ) -> dict:
+        """Driving report from ``start`` to ``destination`` (place names or "lat,lon").
+
+        Built by your ShadowBroker backend: turn-by-turn directions, the
+        incidents and closures near the route, live speeds if the operator set
+        TOMTOM_API_KEY, and up to ``cameras`` public cameras spread along the
+        way. Look at those with camera_snapshot(camera_id=...) to see the
+        traffic, then combine what you see with the reports.
+        """
+        return await self.send_command(
+            "route_report",
+            {"from": start, "to": destination, "cameras": cameras, "traffic": traffic, "compact": compact},
+        )
+
     async def camera_snapshot(
         self,
         camera_id: str = "",

@@ -1029,7 +1029,7 @@ async def live_data_slow(
             "firms_fires", "datacenters", "military_bases", "power_plants", "viirs_change_nodes",
             "scanners", "weather_alerts", "ukraine_alerts", "air_quality", "volcanoes",
             "fishing_activity", "psk_reporter", "correlations", "uap_sightings", "wastewater",
-            "crowdthreat", "threat_level", "trending_markets", "road_corridor_trends",
+            "crowdthreat", "threat_level", "trending_markets", "road_corridor_trends", "traffic_incidents",
             "malware_threats", "cyber_threats", "scm_suppliers", "telegram_osint", "gt_risk",
             "sar_scenes", "sar_anomalies", "sar_aoi_coverage",
         )
@@ -1071,6 +1071,7 @@ async def live_data_slow(
             "correlations": (d.get("correlations") or []) if active_layers.get("correlations", True) else [],
             "uap_sightings": (d.get("uap_sightings") or []) if active_layers.get("uap_sightings", True) else [],
             "wastewater": (d.get("wastewater") or []) if active_layers.get("wastewater", True) else [],
+            "traffic_incidents": (d.get("traffic_incidents") or []) if active_layers.get("traffic_incidents", False) else [],
             # The map draws SAR pins and pass counts from this feed, so they must ship here.
             "sar_scenes": (d.get("sar_scenes") or []) if active_layers.get("sar", True) else [],
             "sar_anomalies": (d.get("sar_anomalies") or []) if active_layers.get("sar", True) else [],

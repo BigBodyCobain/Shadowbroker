@@ -89,6 +89,8 @@ READ_COMMANDS = frozenset({
     # Recon / OSINT toolkit (server-side proxies, SSRF guarded)
     "osint_lookup",
     "osint_tools",
+    # Driving route + incidents + cameras along it
+    "route_report",
     "entity_expand",
     # Agent routing helpers
     "route_query",
@@ -1301,6 +1303,24 @@ def _dispatch_command(cmd: str, args: dict[str, Any], access_tier: str = "full")
         tool = str(args.get("tool", "") or args.get("lookup", "") or args.get("type", "") or "")
         result = run_osint_lookup(tool, args)
         return {"ok": True, "data": result, "tool": tool.strip().lower()}
+
+    if cmd == "route_report":
+        from services.route_report import RouteReportError, report_from_store
+        start = str(args.get("from", "") or args.get("start", "") or args.get("origin", "") or "")
+        dest = str(args.get("to", "") or args.get("destination", "") or "")
+        try:
+            cams = int(args.get("cameras", 8))
+        except (TypeError, ValueError):
+            cams = 8
+        try:
+            report = report_from_store(start, dest, max(0, min(cams, 20)), bool(args.get("traffic", True)))
+        except RouteReportError as exc:
+            return {"ok": False, "detail": str(exc)}
+        if _wants_compact(args):
+            slim = {k: v for k, v in report.items() if k != "route"}
+            slim["route"] = {k: v for k, v in report["route"].items() if k != "geometry"}
+            return {"ok": True, "data": slim, "format": "compact"}
+        return {"ok": True, "data": report}
 
     if cmd == "osint_tools":
         from services.osint.openclaw_recon import osint_tool_help

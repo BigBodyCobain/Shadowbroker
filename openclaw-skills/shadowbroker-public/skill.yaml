@@ -2,10 +2,10 @@ name: shadowbroker-public
 description: >-
   Read-only ShadowBroker for any agent. Answers questions about live
   aircraft, ships, satellites, hazards and news from the ShadowBroker public
-  data feed, and can save a current picture from a public camera for a vision
-  model. No account, API key or ShadowBroker install required.
+  data feed, can save a current picture from a public camera for a vision
+  model, and gives driving reports with the incidents and cameras along a route. No account, API key or ShadowBroker install required.
 
-version: 1.1.0
+version: 1.2.0
 author: ShadowBroker AI Module
 
 # No background monitor: the public skill only answers when asked.
@@ -35,6 +35,7 @@ capabilities:
   - news_aggregation        # News + GDELT by topic or location
   - proximity_monitoring    # Radius search around coordinates
   - camera_vision           # Current picture from a public camera, saved for a vision model
+  - route_reports           # Driving directions plus incidents and cameras along the route
 
 # The only setting: where the public feed lives. Nothing here is a secret.
 config:

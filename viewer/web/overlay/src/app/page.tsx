@@ -14,6 +14,7 @@ import FindLocateBar from '@/components/FindLocateBar';
 import MapLegend from '@/components/MapLegend';
 import ScaleBar from '@/components/ScaleBar';
 import ScmPanel from '@/components/ScmPanel';
+import RouteReportPanel from '@/components/RouteReportPanel';
 import CyberThreatPanel from '@/components/CyberThreatPanel';
 import ErrorBoundary from '@/components/ErrorBoundary';
 import WatchlistWidget from '@/components/WatchlistWidget';
@@ -480,6 +481,14 @@ export default function ViewerDashboard() {
               panels={{
                 scm: <ScmPanel embedded layerEnabled />,
                 cyber: <CyberThreatPanel embedded layerEnabled />,
+                route: (
+                  <RouteReportPanel
+                    onFlyTo={(lat, lng) => setFlyToLocation({ lat, lng, zoom: 13, ts: Date.now() })}
+                    onFitRoute={(bounds) =>
+                      setFlyToLocation({ lat: (bounds[1] + bounds[3]) / 2, lng: (bounds[0] + bounds[2]) / 2, bounds, ts: Date.now() })
+                    }
+                  />
+                ),
               }}
             />
           </div>

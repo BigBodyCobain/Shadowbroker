@@ -90,6 +90,8 @@ function isSensitiveProxyPath(pathSegments: string[]): boolean {
   if (joined === 'mesh/send') return true;
   if (joined === 'mesh/infonet/swarm/join') return true;
   if (joined === 'road-corridors/analyze') return true;
+  // Route reports make outbound requests (geocoder, routing, optional TomTom).
+  if (joined === 'route-report') return true;
   // mesh/peers and all tools/* use require_local_operator on the backend and
   // need X-Admin-Key injected on the server-side proxy leg.
   if (pathSegments[0] === 'mesh' && pathSegments[1] === 'peers') return true;

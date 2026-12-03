@@ -100,6 +100,7 @@ from services.fetchers.meshtastic_map import (
 from services.fetchers.fimi import fetch_fimi  # noqa: F401
 from services.fetchers.crowdthreat import fetch_crowdthreat  # noqa: F401
 from services.fetchers.wastewater import fetch_wastewater  # noqa: F401
+from services.fetchers.traffic_incidents import fetch_traffic_incidents  # noqa: F401
 from services.fetchers.sar_catalog import fetch_sar_catalog  # noqa: F401
 from services.fetchers.sar_products import fetch_sar_products  # noqa: F401
 from services.fetchers.malware import fetch_malware_threats  # noqa: F401
@@ -571,6 +572,7 @@ def _run_delayed_startup_heavy_refresh() -> None:
             fetch_fimi,
             fetch_uap_sightings,
             fetch_wastewater,
+            fetch_traffic_incidents,
             fetch_sar_catalog,
             fetch_sar_products,
         ],
@@ -885,6 +887,17 @@ def start_scheduler():
         id="weather_alerts",
         max_instances=1,
         misfire_grace_time=60,
+    )
+
+    # Road incidents, closures and work zones — every 5 minutes; the big
+    # work-zone files refresh themselves at most every 30 minutes.
+    _scheduler.add_job(
+        lambda: _run_task_with_health(fetch_traffic_incidents, "fetch_traffic_incidents"),
+        "interval",
+        minutes=5,
+        id="traffic_incidents",
+        max_instances=1,
+        misfire_grace_time=120,
     )
 
     # Ukraine air raid alerts — every 2 minutes (time-critical)

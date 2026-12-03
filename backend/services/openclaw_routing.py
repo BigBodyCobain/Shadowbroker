@@ -38,6 +38,7 @@ LATENCY_TIER_MS: dict[str, int] = {
     "get_entity_profile": 35,
     "entity_expand": 40,
     "osint_lookup": 200,
+    "route_report": 60,
     "run_playbook": 120,
     "gt_risk_heatmap": 20,
     "gt_dossier": 25,
