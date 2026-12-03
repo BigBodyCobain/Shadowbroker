@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const { spawnSync } = require('node:child_process');
 
 const scriptDir = __dirname;
@@ -100,10 +102,40 @@ function runExportBuild() {
   }
 }
 
+// Webpack turns `import.meta.url` into a file:// URL of this machine's
+// checkout (maplibre-gl's worker fallback does this). That URL never resolves
+// on a user's machine, so a neutral root changes nothing at runtime and keeps
+// the build path out of the shipped bundle.
+function scrubBuildPaths(dir) {
+  const replacements = [
+    [pathToFileURL(repoRoot).href, 'file:///shadowbroker'],
+    [pathToFileURL(os.homedir()).href, 'file:///~'],
+  ];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      scrubBuildPaths(full);
+      continue;
+    }
+    if (!/\.(?:js|mjs|html|json|txt|map|css)$/i.test(entry.name)) {
+      continue;
+    }
+    const text = fs.readFileSync(full, 'utf8');
+    let scrubbed = text;
+    for (const [from, to] of replacements) {
+      scrubbed = scrubbed.split(from).join(to);
+    }
+    if (scrubbed !== text) {
+      fs.writeFileSync(full, scrubbed);
+    }
+  }
+}
+
 function syncBuildOutput() {
   if (!fs.existsSync(buildOutDir)) {
     throw new Error(`Desktop export did not produce ${buildOutDir}`);
   }
+  scrubBuildPaths(buildOutDir);
   fs.rmSync(liveOutDir, { recursive: true, force: true });
   fs.cpSync(buildOutDir, liveOutDir, {
     recursive: true,
