@@ -66,6 +66,7 @@ class DashboardData(TypedDict, total=False):
     correlations: List[Dict[str, Any]]
     uap_sightings: List[Dict[str, Any]]
     wastewater: List[Dict[str, Any]]
+    traffic_incidents: List[Dict[str, Any]]
     crowdthreat: List[Dict[str, Any]]
     sar_scenes: List[Dict[str, Any]]
     sar_anomalies: List[Dict[str, Any]]
@@ -122,6 +123,7 @@ latest_data: DashboardData = {
     "correlations": [],
     "uap_sightings": [],
     "wastewater": [],
+    "traffic_incidents": [],
     "crowdthreat": [],
     "sar_scenes": [],
     "sar_anomalies": [],
@@ -493,6 +495,8 @@ active_layers: dict[str, bool] = {
     "contradictions": True,
     "uap_sightings": True,
     "wastewater": True,
+    # off by default; a route report still fetches incidents when asked
+    "traffic_incidents": False,
     "ai_intel": True,
     "crowdthreat": False,
     "sar": True,

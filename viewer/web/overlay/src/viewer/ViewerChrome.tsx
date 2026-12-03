@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Eye, Info, X, Target, AlertTriangle, Minus, Wrench, MessagesSquare, ChevronRight } from 'lucide-react';
+import { Eye, Info, X, Target, AlertTriangle, Minus, Wrench, MessagesSquare, ChevronRight, Navigation } from 'lucide-react';
 import { VIEWER_LINKS, VIEWER_REPO_URL, type ViewerLinkId } from './config';
 import { feedAgeMs, feedIsStale, useFeedStatus } from './feedStatus';
 import { SkillButton } from './SkillModal';
@@ -172,13 +172,14 @@ export function StaleBanner() {
   );
 }
 
-type ViewerToolId = 'scm' | 'cyber';
+type ViewerToolId = 'scm' | 'cyber' | 'route';
 const VIEWER_TOOLS: { id: ViewerToolId; name: string; Icon: typeof Target; tint: string }[] = [
   { id: 'scm', name: 'SUPPLY CHAIN', Icon: Target, tint: 'text-cyan-400' },
   { id: 'cyber', name: 'CYBER THREATS', Icon: AlertTriangle, tint: 'text-amber-400' },
+  { id: 'route', name: 'ROUTE & TRAFFIC', Icon: Navigation, tint: 'text-emerald-400' },
 ];
 
-/** The two read-only tools. The owner tools (Shodan, Recon, AI) are not in the viewer. */
+/** The viewer's tools: two reference lists and the route report. The owner tools (Shodan, Recon, AI) are not in the viewer. */
 export function ViewerToolsPanel({ panels }: { panels: Record<ViewerToolId, React.ReactNode> }) {
   const [active, setActive] = useState<ViewerToolId | null>(null);
   const current = VIEWER_TOOLS.find((tool) => tool.id === active);
@@ -188,8 +189,8 @@ export function ViewerToolsPanel({ panels }: { panels: Record<ViewerToolId, Reac
         className={`flex items-center gap-2 px-3 py-2 bg-[rgba(var(--sb-accent-rgb),0.035)] ${active ? 'border-b border-[var(--border-primary)]' : ''}`}
       >
         <Wrench size={15} className="text-cyan-400 shrink-0" />
-        <span className="sb-title text-cyan-300">REFERENCE</span>
-        <div role="tablist" aria-label="Reference lists" className="ml-auto flex items-center gap-1">
+        <span className="sb-title text-cyan-300">TOOLS</span>
+        <div role="tablist" aria-label="Viewer tools" className="ml-auto flex items-center gap-1">
           {VIEWER_TOOLS.map(({ id, name, Icon, tint }) => {
             const on = active === id;
             return (

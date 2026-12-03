@@ -125,7 +125,8 @@
     "scm_suppliers": true,
     "cyber_threats": true,
     "telegram_osint": false,
-    "gt_risk": false
+    "gt_risk": false,
+    "traffic_incidents": true
   },
   "keys": {
     "commercial_flights": {
@@ -281,6 +282,11 @@
     "wastewater": {
       "tier": "slow",
       "public": true
+    },
+    "traffic_incidents": {
+      "tier": "slow",
+      "public": true,
+      "why": "Road incidents, closures and work zones from keyless public agency feeds (US state DOTs, Caltrans, TfL, NDW)."
     },
     "internet_outages": {
       "tier": "slow",

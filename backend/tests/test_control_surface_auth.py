@@ -87,6 +87,9 @@ import pytest
         # STAC search + remote SWIR raster reads. Unauthenticated abuse
         # could burn Sentinel-Hub quota and outbound bandwidth.
         ("get", "/api/thermal/verify?lat=0&lng=0&radius_km=10", None),
+        # Route reports make outbound requests to the geocoder, the routing
+        # service and (with a key) TomTom on the operator's behalf.
+        ("get", "/api/route-report?from=Denver&to=Boulder", None),
         # Issue #213 (tg12): /api/radio/openmhz/calls/{sys_name} — rotating
         # sys_name bypasses the 20s cache and hammers OpenMHZ. Risks an
         # IP-ban for the project.

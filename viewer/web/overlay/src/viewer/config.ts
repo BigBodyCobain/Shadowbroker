@@ -30,6 +30,9 @@ export const VIEWER_CONNECT_HOSTS = [
   'en.wikipedia.org', // summaries, straight from the visitor's browser
   'planetarycomputer.microsoft.com', // right-click: open Sentinel-2 satellite scenes, no key
   'api.geckoterminal.com', // token card: public price figures, no key
+  'photon.komoot.io', // route report: place-name lookup, no key
+  'valhalla1.openstreetmap.de', // route report: driving directions (FOSSGIS), no key
+  'router.project-osrm.org', // route report: fallback directions, no key
 ] as const;
 
 /** Layer switches that never appear in the viewer. */

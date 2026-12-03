@@ -69,6 +69,7 @@ All return `{"ok": true, "data": ...}` or `{"ok": false, "detail": "..."}`.
 | `search_news` | News and incident search | `query`, `limit`, `include_gdelt` |
 | `find_cameras` | Public cameras near a point or by name | `lat`, `lng`, `radius_km` (default 5), `query`, `media_type`, `limit` |
 | `camera_snapshot` | **Look through a camera**: save its current picture to a file | `id` (from `find_cameras`), or `lat` + `lng` for the nearest; `inline`, `out_dir`, `frame` |
+| `route_report` | Driving directions plus incidents, closures and cameras along the route | `from`, `to` (place names or `lat,lon`), `cameras` (default 8, max 20), `geometry` |
 | `get_summary` | Which layers exist and how many records each has | none |
 | `get_layer_slice` | Raw records for named layers | `layers`, `limit_per_layer` |
 | `channel_status` | Feed age and health | none |
@@ -158,6 +159,40 @@ computer; redirects are re-checked; size is capped; and the file must really
 be a picture or MP4 clip, judged by its first bytes. The camera's operator
 sees the request come from this computer, as with opening it in a browser.
 
+## Route and traffic reports
+
+Ask for a drive and get old-school driving directions plus what is on the
+road:
+
+```python
+trip = await sb.route_report("Denver, CO", "Colorado Springs, CO")
+print(trip["data"]["summary"])
+for step in trip["data"]["look_next"][:3]:      # cameras spread along the route
+    shot = await sb.send_command(step["cmd"], step["args"])
+```
+
+```bash
+python sb_public.py route --from "Denver, CO" --to "Boulder, CO"
+python sb_public.py ask "traffic from Denver to Boulder"
+```
+
+- **What you get.** `summary` (plain text), `route` (distance, time without
+  traffic, turn-by-turn `steps`), `incidents` (crashes, closures and work
+  zones within 1.5 km of the route, each with `along_km`), `cameras.picked`
+  (public cameras within 600 m, spread from start to end) and `look_next`
+  (ready-made `camera_snapshot` calls for them).
+- **Holistic answers.** Read the incidents, then look at the cameras nearest
+  to them and say what you see next to what the reports say. Say how old the
+  pictures and reports are.
+- **Coverage.** Incidents come from keyless public feeds: US state DOT work
+  zones (WZDx), Caltrans lane closures, Transport for London and the Dutch
+  NDW. Elsewhere you may only have cameras. No live speeds here: those need a
+  TomTom key and are only in the full app.
+- **Where requests go.** Place names go to Photon (photon.komoot.io), unless
+  you pass `"lat,lon"`; the route comes from the FOSSGIS Valhalla server or
+  the OSRM demo server. These are free community servers: one report per
+  trip, no loops.
+
 ## How to answer well
 
 1. **Check freshness when it matters.** `channel_status` gives `age_seconds`
@@ -187,7 +222,8 @@ sees the request come from this computer, as with opening it in a browser.
   not use it, or its cameras, to locate, identify or follow a private
   individual.
 - **No fetching arbitrary addresses.** `camera_snapshot` takes a camera id
-  or a position, never a URL.
+  or a position, never a URL. `route_report` only talks to the three fixed
+  routing servers named above.
 - **No safety-of-life use.** Positions come from public broadcasts and can be
   late, missing or wrong. Never use them for navigation or emergencies.
 

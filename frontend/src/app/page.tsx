@@ -26,6 +26,7 @@ import EntityGraphPanel from '@/components/EntityGraphPanel';
 import { isEntityGraphEligible } from '@/lib/entityGraph';
 import AIIntelPanel from '@/components/AIIntelPanel';
 import ToolsPanel from '@/components/ToolsPanel';
+import RouteReportPanel from '@/components/RouteReportPanel';
 import GlobalTicker from '@/components/GlobalTicker';
 import ErrorBoundary from '@/components/ErrorBoundary';
 import OnboardingModal, { useOnboarding } from '@/components/OnboardingModal';
@@ -808,7 +809,7 @@ export default function Dashboard() {
                 </div>
               )}
 
-              {/* 3. TOOLS — Shodan, Recon, Supply Chain, Cyber Threats and AI Intel share one tabbed card */}
+              {/* 3. TOOLS — Shodan, Recon, Supply Chain, Cyber Threats, Route & Traffic and AI Intel share one tabbed card */}
               {secondaryBootReady && (
                 <div className="contents" style={{ direction: 'ltr' }}>
                   <ToolsPanel
@@ -831,6 +832,14 @@ export default function Dashboard() {
                       recon: <ReconPanel embedded />,
                       scm: <ScmPanel embedded layerEnabled={activeLayers.scm_suppliers} />,
                       cyber: <CyberThreatPanel embedded layerEnabled={activeLayers.cyber_threats} />,
+                      route: (
+                        <RouteReportPanel
+                          onFlyTo={(lat, lng) => setFlyToLocation({ lat, lng, zoom: 13, ts: Date.now() })}
+                          onFitRoute={(bounds) =>
+                            setFlyToLocation({ lat: (bounds[1] + bounds[3]) / 2, lng: (bounds[0] + bounds[2]) / 2, bounds, ts: Date.now() })
+                          }
+                        />
+                      ),
                       ai: (
                         <AIIntelPanel
                           embedded

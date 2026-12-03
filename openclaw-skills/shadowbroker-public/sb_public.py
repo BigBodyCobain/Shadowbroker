@@ -9,9 +9,11 @@ data files, and, when asked to look at a camera, that camera's current picture.
 
 That makes it safe to hand to anyone and any agent:
   * no API key, token, account or secret is needed or used;
-  * every request is a plain HTTPS GET of a published file, with one
-    exception you ask for by name: ``camera_snapshot`` downloads one current
-    picture from a public camera's own address (see ``sb_camera.py``);
+  * every request is a plain HTTPS GET of a published file, with two
+    exceptions you ask for by name: ``camera_snapshot`` downloads one current
+    picture from a public camera's own address (see ``sb_camera.py``), and
+    ``route_report`` asks the free Photon and Valhalla/OSRM servers for the
+    places and the driving route (see ``sb_route.py``);
   * there is nothing to send, post, pin or change. Write commands from the
     full skill are refused with a clear message.
 
@@ -24,6 +26,7 @@ Standard library only (Python 3.10+).
     python sb_public.py ask "ships near 36.8, -76.3"
     python sb_public.py cmd find_flights '{"callsign": "RCH"}'
     python sb_public.py look --lat 40.758 --lng -73.9855
+    python sb_public.py route --from "Denver, CO" --to "Boulder, CO"
 """
 
 from __future__ import annotations
@@ -44,9 +47,10 @@ from typing import Any
 from urllib.parse import urlsplit
 
 try:  # packaged as a module, or run as a plain script next to sb_camera.py
-    from . import sb_camera
+    from . import sb_camera, sb_route
 except ImportError:
     import sb_camera
+    import sb_route
 
 __all__ = ["ShadowBrokerPublicClient", "PublicSkillError", "READ_COMMANDS", "WRITE_COMMANDS"]
 
@@ -119,6 +123,7 @@ READ_COMMANDS = frozenset({
     "get_sigint_totals",
     "find_cameras",
     "camera_snapshot",
+    "route_report",
 })
 
 # Commands of the full skill that need your own ShadowBroker install.
@@ -142,6 +147,13 @@ RE_RADIUS = re.compile(
 )
 CAMERA_WORDS = ("camera", "cctv", "webcam", "traffic cam")
 LOOK_WORDS = ("look at", "look", "see", "show me", "snapshot", "picture", "photo", "image", "view", "watch")
+TRIP_WORDS = ("route", "drive", "driving", "directions", "traffic", "trip", "commute", "road conditions")
+RE_TRIP = re.compile(r"\bfrom\s+(.+?)\s+to\s+(.+?)\s*[?.!]*\s*$", re.I)
+RE_TRIP_TAIL = re.compile(r"(?:\s+(?:right now|now|today|tonight|currently|by car|please))+$", re.I)
+
+
+def _trip_place(text: str) -> str:
+    return RE_TRIP_TAIL.sub("", text.strip(" ,.?!")).strip(" ,.")
 RE_LATLNG = re.compile(r"(-?\d{1,2}(?:\.\d+)?)\s*[, ]\s*(-?\d{1,3}(?:\.\d+)?)")
 
 
@@ -502,6 +514,11 @@ class ShadowBrokerPublicClient:
     async def camera_snapshot(self, camera_id: str = "", lat: float | None = None, lng: float | None = None,
                               **options: Any) -> dict[str, Any]:
         return await self.send_command("camera_snapshot", {"id": camera_id, "lat": lat, "lng": lng, **options})
+
+    async def route_report(self, start: str, destination: str, cameras: int = 8, geometry: bool = False) -> dict[str, Any]:
+        return await self.send_command(
+            "route_report", {"from": start, "to": destination, "cameras": cameras, "geometry": geometry}
+        )
 
     def __getattr__(self, name: str) -> Any:
         if name in WRITE_COMMANDS:
@@ -885,6 +902,29 @@ class ShadowBrokerPublicClient:
             return {"ok": False, "detail": str(exc), "public_skill": True}
         return {"ok": True, "data": {**shot, "version": self._version()}}
 
+    def _cmd_route_report(self, args: dict[str, Any]) -> dict[str, Any]:
+        start = str(args.get("from") or args.get("start") or args.get("origin") or "").strip()
+        dest = str(args.get("to") or args.get("destination") or "").strip()
+        if not start or not dest:
+            return {"ok": False, "detail": "from and to required, e.g. {\"from\": \"Denver, CO\", \"to\": \"Boulder, CO\"}"}
+        try:
+            cams = self.feed.layer("cctv")
+        except PublicSkillError:
+            cams = []
+        try:
+            incidents = self.feed.layer("traffic_incidents")
+        except PublicSkillError:
+            incidents = []
+        try:
+            report = sb_route.build_report(
+                start, dest, cams, incidents,
+                max_cameras=_coerce_limit(args.get("cameras"), default=8, maximum=20),
+                geometry=bool(args.get("geometry")),
+            )
+        except sb_route.RouteError as exc:
+            return {"ok": False, "detail": str(exc), "public_skill": True}
+        return {"ok": True, "data": {**report, "version": self._version()}}
+
     def _cmd_route_query(self, args: dict[str, Any]) -> dict[str, Any]:
         return {"ok": True, "data": route_query(
             str(args.get("text") or args.get("query") or ""),
@@ -957,6 +997,10 @@ def route_query(text: str, lat: float | None = None, lng: float | None = None,
 
     def plan(intent: str, cmd: str, args: dict[str, Any], alternates: list[dict[str, Any]] | None = None):
         return {"intent": intent, "recommended": {"cmd": cmd, "args": args}, "alternates": alternates or []}
+
+    trip = RE_TRIP.search(raw)
+    if trip and (any(k in lowered for k in TRIP_WORDS) or lowered.startswith("from ")):
+        return plan("route_report", "route_report", {"from": _trip_place(trip.group(1)), "to": _trip_place(trip.group(2))})
 
     stated = RE_RADIUS.search(raw)
     if stated:
@@ -1063,6 +1107,10 @@ def main(argv: list[str] | None = None) -> int:
     look.add_argument("--lng", type=float)
     look.add_argument("--radius-km", type=float, default=5)
     look.add_argument("--out-dir", default=None)
+    route = sub.add_parser("route", help='driving report: --from "Denver, CO" --to "Boulder, CO"')
+    route.add_argument("--from", dest="start", required=True)
+    route.add_argument("--to", dest="dest", required=True)
+    route.add_argument("--cameras", type=int, default=8)
     options = parser.parse_args(argv)
     try:
         client = ShadowBrokerPublicClient(base_url=options.url)
@@ -1070,6 +1118,8 @@ def main(argv: list[str] | None = None) -> int:
             result = client.command(
                 "ask", {"text": options.text, "lat": options.lat, "lng": options.lng, "radius_km": options.radius_km}
             )
+        elif options.mode == "route":
+            result = client.command("route_report", {"from": options.start, "to": options.dest, "cameras": options.cameras})
         elif options.mode == "status":
             result = client.command("channel_status")
         elif options.mode == "look":
