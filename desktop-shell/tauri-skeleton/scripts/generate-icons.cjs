@@ -209,20 +209,33 @@ function writeIcns(targetPath, pngBySize) {
 
 fs.mkdirSync(iconsDir, { recursive: true });
 
+// The committed icons are the real logo. Only draw placeholders for files that
+// are missing, so a build never replaces the branding.
+const missing = (name) => !fs.existsSync(path.join(iconsDir, name));
+const generated = [];
+
 const pngBySize = new Map();
 for (const size of internalPngSizes) {
   pngBySize.set(size, encodePng(size, drawIcon(size)));
 }
 
 for (const [filename, size] of Object.entries(pngOutputs)) {
+  if (!missing(filename)) continue;
   fs.writeFileSync(path.join(iconsDir, filename), pngBySize.get(size) ?? encodePng(size, drawIcon(size)));
+  generated.push(filename);
 }
 
-writeIco(path.join(iconsDir, 'icon.ico'), pngBySize.get(256));
-writeIcns(path.join(iconsDir, 'icon.icns'), pngBySize);
+if (missing('icon.ico')) {
+  writeIco(path.join(iconsDir, 'icon.ico'), pngBySize.get(256));
+  generated.push('icon.ico');
+}
+if (missing('icon.icns')) {
+  writeIcns(path.join(iconsDir, 'icon.icns'), pngBySize);
+  generated.push('icon.icns');
+}
 
-const created = fs.readdirSync(iconsDir).sort();
-console.log(`Generated ${created.length} desktop icons in ${iconsDir}`);
-for (const name of created) {
-  console.log(`  - ${name}`);
+const kept = fs.readdirSync(iconsDir).length - generated.length;
+console.log(`Desktop icons in ${iconsDir}: kept ${kept}, generated ${generated.length}`);
+for (const name of generated) {
+  console.log(`  + ${name}`);
 }

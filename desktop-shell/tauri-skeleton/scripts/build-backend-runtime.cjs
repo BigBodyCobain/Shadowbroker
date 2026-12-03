@@ -395,10 +395,14 @@ function verifyRelocatableWindowsRuntime() {
     const env = { ...process.env };
     delete env.PYTHONHOME;
     delete env.PYTHONPATH;
+    // -B: the probe must not leave .pyc files behind; they record this
+    // machine's build path and would ship in the bundle.
+    env.PYTHONDONTWRITEBYTECODE = '1';
     result = spawnSync(
       path.join(probeDir, 'python', 'python.exe'),
       [
         '-I',
+        '-B',
         '-c',
         [
           'import sys',

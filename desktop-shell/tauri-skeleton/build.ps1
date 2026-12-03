@@ -16,7 +16,7 @@ $iconsScript = Join-Path $scriptDir "scripts\generate-icons.cjs"
 $exportScript = Join-Path $scriptDir "scripts\build-frontend-export.cjs"
 $backendRuntimeScript = Join-Path $scriptDir "scripts\build-backend-runtime.cjs"
 $manifestScript = Join-Path $scriptDir "scripts\write-release-manifest.cjs"
-$privacyScript = Join-Path $scriptDir "scriptsuild-privacy.cjs"
+$privacyScript = Join-Path $scriptDir "scripts\build-privacy.cjs"
 $localUpdaterKey = Join-Path $repoRoot "release-secrets\shadowbroker-updater.key"
 $localUpdaterKeyPassword = Join-Path $repoRoot "release-secrets\shadowbroker-updater.key.pass"
 
@@ -80,7 +80,6 @@ if ($Clean) {
     $frontendOut,
     $companionDir,
     $backendRuntimeDir,
-    (Join-Path $srcTauriDir "icons"),
     (Join-Path $srcTauriDir "target\\release\\bundle"),
     (Join-Path $srcTauriDir "target\\release\\wix"),
     (Join-Path $srcTauriDir "target\\release\\nsis")
@@ -165,7 +164,7 @@ try {
   if ($LASTEXITCODE -ne 0) {
     throw "cargo tauri build failed."
   }
-  Invoke-External -Command @("node", $privacyScript, "check", (Join-Path $srcTauriDir "targetelease\shadowbroker-tauri-shell.exe"))
+  Invoke-External -Command @("node", $privacyScript, "check", (Join-Path $srcTauriDir "target\release\shadowbroker-tauri-shell.exe"))
 
   $bundleDir = Join-Path $srcTauriDir "target\release\bundle"
   if (Test-Path $bundleDir) {
