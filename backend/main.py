@@ -197,7 +197,6 @@ for _var in _SECRET_VARS:
             logger.error(f"Failed to read secret file {_file_path} for {_var}: {_e}")
 
 from fastapi import APIRouter, FastAPI, Request, Response, Query, Depends, HTTPException
-from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.responses import HTMLResponse
 from fastapi.exception_handlers import http_exception_handler as fastapi_http_exception_handler
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -2940,55 +2939,82 @@ app = FastAPI(
     openapi_url="/openapi.json",
 )
 
-# Pinned doc UI assets (npm). Bump versions intentionally.
+# Pinned doc UI assets (npm). Bump versions intentionally; update SRI hashes if changed.
 _SWAGGER_UI_CSS = "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.36.0/swagger-ui.css"
 _SWAGGER_UI_JS = "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.36.0/swagger-ui-bundle.js"
+_SWAGGER_UI_CSS_SRI = "sha384-z/AtSaOHGn5MJ5auAHXUypohywlIWLBZo1jeGmhdpVIbCnFhxAH92cwdV41oyINc"
+_SWAGGER_UI_JS_SRI = "sha384-fUpRgC19yPykTqzdrUbdAg8NTiu16NEKf9U12J+IJWCg8/1mEI8f2+PEIz60Wyd+"
 _REDOC_JS = "https://cdn.jsdelivr.net/npm/redoc@3.2.0/bundles/redoc.standalone.js"
-_SCALAR_JS = "https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.85.0/dist/browser/standalone.js"
+_REDOC_JS_SRI = "sha384-soePwl0x1c2YjeKh+y64SAmVdaWUku+jlcELfXN/40dlTLEP+0/c3Bn+NrkOjL19"
+
+_DOCS_CSP = (
+    "default-src 'self'; "
+    "script-src 'self' https://cdn.jsdelivr.net; "
+    "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+    "img-src 'self' data: blob: https://cdn.jsdelivr.net https://fastapi.tiangolo.com; "
+    "connect-src 'self'; "
+    "font-src 'self' data: https://cdn.jsdelivr.net; "
+    "worker-src 'self' blob:; "
+    "object-src 'none'; "
+    "frame-ancestors 'none'; "
+    "base-uri 'self'"
+)
+
+
+def _docs_html_response(html: str) -> HTMLResponse:
+    return HTMLResponse(html, headers={"Content-Security-Policy": _DOCS_CSP})
 
 
 @app.get("/docs", include_in_schema=False)
 async def swagger_ui_html():
-    return get_swagger_ui_html(
-        openapi_url=app.openapi_url or "/openapi.json",
-        title=f"{app.title} - Swagger UI",
-        swagger_js_url=_SWAGGER_UI_JS,
-        swagger_css_url=_SWAGGER_UI_CSS,
-    )
+    html = f"""<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{app.title} - Swagger UI</title>
+    <link rel="stylesheet" href="{_SWAGGER_UI_CSS}" integrity="{_SWAGGER_UI_CSS_SRI}" crossorigin="anonymous">
+  </head>
+  <body>
+    <div id="swagger-ui"></div>
+    <script src="{_SWAGGER_UI_JS}" integrity="{_SWAGGER_UI_JS_SRI}" crossorigin="anonymous"></script>
+    <script>
+      window.onload = () => {{
+        window.ui = SwaggerUIBundle({{
+          url: '{app.openapi_url or "/openapi.json"}',
+          dom_id: '#swagger-ui',
+          presets: [SwaggerUIBundle.presets.apis, SwaggerUIBundle.SwaggerUIStandalonePreset],
+          layout: 'BaseLayout'
+        }});
+      }};
+    </script>
+  </body>
+</html>"""
+    return _docs_html_response(html)
 
 
 @app.get("/redoc", include_in_schema=False)
 async def redoc_html():
-    return get_redoc_html(
-        openapi_url=app.openapi_url or "/openapi.json",
-        title=f"{app.title} - ReDoc",
-        redoc_js_url=_REDOC_JS,
-    )
-
-
-@app.get("/scalar", include_in_schema=False)
-async def scalar_html():
-    return HTMLResponse(f"""<!DOCTYPE html>
-<html>
+    html = f"""<!DOCTYPE html>
+<html lang="en">
   <head>
-    <title>{app.title} - Scalar</title>
     <meta charset="utf-8"/>
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <style>body {{ margin: 0; }}</style>
+    <title>{app.title} - ReDoc</title>
+    <style>body {{ margin: 0; padding: 0; }}</style>
   </head>
   <body>
-    <div id="app"></div>
-    <script src="{_SCALAR_JS}"></script>
-    <script>
-      Scalar.createApiReference('#app', {{ url: '{app.openapi_url or "/openapi.json"}' }})
-    </script>
+    <redoc spec-url="{app.openapi_url or "/openapi.json"}"></redoc>
+    <script src="{_REDOC_JS}" integrity="{_REDOC_JS_SRI}" crossorigin="anonymous"></script>
   </body>
-</html>""")
+</html>"""
+    return _docs_html_response(html)
 
 
 @app.get("/help", include_in_schema=False)
-async def api_help():
-    return HTMLResponse(f"""<!DOCTYPE html>
+async def api_help(request: Request):
+    base_url = str(request.base_url).rstrip("/")
+    html = f"""<!DOCTYPE html>
 <html lang="en">
   <head>
     <title>{app.title} - Help</title>
@@ -3032,8 +3058,8 @@ async def api_help():
         <section class="card links">
           <h2>Access</h2>
           <ul>
-            <li><a href="http://127.0.0.1:3000">Frontend</a> <span class="muted">— web interface (<code>http://127.0.0.1:3000</code>)</span></li>
-            <li><a href="http://127.0.0.1:8000">Backend</a> <span class="muted">— API service (<code>http://127.0.0.1:8000</code>)</span></li>
+            <li><a href="/">Web UI</a> <span class="muted">— dashboard (if served on this host)</span></li>
+            <li><a href="{base_url}">Backend API</a> <span class="muted">— this API service (<code>{base_url}</code>)</span></li>
           </ul>
         </section>
 
@@ -3042,7 +3068,6 @@ async def api_help():
           <ul>
             <li><a href="/docs">Swagger UI</a> <span class="muted">— interactive API explorer (<code>/docs</code>)</span></li>
             <li><a href="/redoc">ReDoc</a> <span class="muted">— readable API reference (<code>/redoc</code>)</span></li>
-            <li><a href="/scalar">Scalar</a> <span class="muted">— modern API reference (<code>/scalar</code>)</span></li>
             <li><a href="/openapi.json">OpenAPI JSON</a> <span class="muted">— machine-readable schema (<code>/openapi.json</code>)</span></li>
           </ul>
         </section>
@@ -3059,7 +3084,8 @@ async def api_help():
       </div>
     </main>
   </body>
-</html>""")
+</html>"""
+    return _docs_html_response(html)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
