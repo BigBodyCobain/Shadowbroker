@@ -9,101 +9,102 @@ import {
   Shield,
   Bug,
   Heart,
-  MessageSquare,
-  Radio,
   Radar,
-  Plane,
-  Languages,
   Layers,
-  Bot,
+  Palette,
+  Mic,
+  Camera,
+  Globe,
 } from 'lucide-react';
 
-const CURRENT_VERSION = '0.9.84';
+const CURRENT_VERSION = '0.9.85';
 const STORAGE_KEY = `shadowbroker_changelog_v${CURRENT_VERSION}`;
-const RELEASE_TITLE = 'GT Analytics + Telegram Translate + Full Telemetry + Saved Layout';
+const RELEASE_TITLE = 'Infonet Comms Live + New Look + Voice Agent + 32K Cameras';
 
 const HEADLINE_FEATURES = [
   {
-    icon: <Radar size={20} className="text-purple-400" />,
+    icon: <Network size={20} className="text-cyan-400" />,
+    accent: 'cyan' as const,
+    title: 'Infonet: Private Comms That Work',
+    subtitle:
+      'Gates and end-to-end encrypted DMs now work between any two nodes, fresh installs included, over Tor by default and with no admin login (#758, #760, #761, #762).',
+    details: [
+      'Communication: DMs and gate posts deliver in both directions between nodes that only reach each other over Tor, even when neither knows the other. Secure mail sessions survive a restart on either side, and gate invites bring other nodes into a room (#621).',
+      'Privacy: message content is end-to-end encrypted on every route. Tor hides your IP address by default. Opt-in Maximum Privacy sends only over Reticulum inside Tor, which makes senders harder to match to recipients (#758). Compare SAS words to verify a contact.',
+      'Honest limits: this is still unaudited testnet code. Gate id, timing and sender tags stay visible, anyone holding a gate key reads that room, and it does not protect against a global network observer or a compromised computer.',
+    ],
+    callToAction: 'TERMINAL → ACTIVATE WORMHOLE',
+  },
+  {
+    icon: <Palette size={20} className="text-purple-400" />,
     accent: 'purple' as const,
-    title: 'GT Analytics & Strategic Risk Layer',
+    title: 'New Look, Matched to shadowbroker.dev',
     subtitle:
-      'OpenClaw-driven geopolitical analytics now power a Strategic Risk map layer — risk scoring, signal triage, and overlays wired into the dashboard (#392).',
+      'The dashboard now shares the website’s look: deep-navy glass panels, new type, cyan accents and the new logo (#690, #711).',
     details: [
-      'GT analytics pipeline feeds live risk indicators onto the worldview map so operators can correlate OSINT feeds with strategic posture.',
-      'OpenClaw integration exposes entity profile and trail views for agent-assisted analysis without leaving the command surface.',
-      'Layer toggles, scoring thresholds, and panel state persist across refreshes via the new dashboard preferences store.',
+      'VIEW → Display adds EO, FLIR, NVG and CRT sensor modes that re-tint the interface and grade the map, plus basemap, map tone and HUD colour options.',
+      'Shodan, Recon, Supply Chain, Cyber Threats and AI Intel share one tabbed TOOLS card, so Data Layers gets the full column.',
+      'Map callouts stay clear of the side rails and banners, labels declutter, and the HUD scales properly at 1440p and 4K.',
     ],
-    callToAction: 'LEFT PANEL → LAYERS → STRATEGIC RISK',
+    callToAction: 'VIEW → DISPLAY',
   },
   {
-    icon: <MessageSquare size={20} className="text-cyan-400" />,
+    icon: <Mic size={20} className="text-cyan-400" />,
     accent: 'cyan' as const,
-    title: 'Telegram OSINT Auto-Translate',
+    title: 'Voice Agent + Mission Workspace',
     subtitle:
-      'Telegram posts in map popups now auto-translate with source-language labels — Persian (fa) joins English, French, and Chinese.',
+      'Talk to the AI agent with push-to-talk, and keep longer tasks in a saved mission workspace (#690).',
     details: [
-      'Backend translate service detects source language and returns localized text for popup rendering without manual copy-paste.',
-      'Persian locale pack (#472) ships full RTL layout support across the dashboard, not just Telegram labels.',
-      'Source badges in popups show the detected language so analysts know when a machine translation is in play.',
+      'Realtime speech with a Gemini Live provider, a model picker and spending budgets.',
+      'Saved missions keep their objective, use specialist roles, and ask before acting.',
+      'The agent can fly the map, zoom to what it finds and switch layers (#485, #488, #493). OpenClaw is now called “AI Agent” in the app (#618).',
     ],
-    callToAction: 'MAP → TELEGRAM MARKER → VIEW TRANSLATED POST',
-  },
-  {
-    icon: <Plane size={20} className="text-amber-400" />,
-    accent: 'cyan' as const,
-    title: 'ACARS Datalink + Full-World Telemetry',
-    subtitle:
-      'Plane dossiers now surface Airframes ACARS datalink with summarizer support, and world telemetry caps are removed so dense regions render completely.',
-    details: [
-      'ACARS messages attach to aircraft profiles with optional LLM summarization for long datalink bursts.',
-      'Telemetry truncation limits lifted — high-density air and surface tracks no longer silently drop contacts at the map edge.',
-      'Incremental live-data deltas and map render tuning reduce flicker when feeds update at high frequency.',
-    ],
-    callToAction: 'MAP → AIRCRAFT → OPEN DOSSIER → ACARS TAB',
+    callToAction: 'HOLD V → VOICE CONSOLE',
   },
 ];
 
 const NEW_FEATURES = [
   {
-    icon: <Languages size={18} className="text-purple-400" />,
-    title: 'Persian (fa) Locale + RTL',
-    desc: 'Full Persian translation pack with right-to-left layout across the dashboard (#472).',
-  },
-  {
-    icon: <Layers size={18} className="text-cyan-400" />,
-    title: 'Saved Dashboard Layout',
-    desc: 'Layer toggles, filter panel, map style, and section expand/collapse persist in localStorage across refreshes.',
-  },
-  {
-    icon: <Bot size={18} className="text-green-400" />,
-    title: 'OpenClaw Agent Hardening',
-    desc: 'Fetch-health endpoint (#470), Docker HMAC bootstrap, entity profile/trail, and agent-shell WebSocket token auth (#409).',
-  },
-  {
-    icon: <Radio size={18} className="text-amber-400" />,
-    title: 'SAR UI + Mesh Bootstrap',
-    desc: 'SAR layer polish, mesh private outbox bootstrap, and live-data delta streaming for smoother map updates.',
-  },
-  {
-    icon: <Network size={18} className="text-cyan-400" />,
-    title: 'Infonet Tab Fix',
-    desc: 'Infonet routing regression resolved (#404); README collapsible sections (#393) and contributor map docs (#435).',
+    icon: <Camera size={18} className="text-cyan-400" />,
+    title: '~32,000 More CCTV Cameras',
+    desc: 'Keyless public road-camera feeds across the US, Canada, Europe and Asia-Pacific (#710, #730).',
   },
   {
     icon: <Shield size={18} className="text-green-400" />,
-    title: 'Security & Stability',
-    desc: 'Agent-shell WS tokens, GDELT thread safety (#388), and store/SIGINT snapshot hardening (#389).',
+    title: 'Threat Intel Sources',
+    desc: 'Malware C2 adds ViriBack and C2IntelFeeds (#730); sanctions now index US lists beyond the SDN (#734).',
+  },
+  {
+    icon: <Radar size={18} className="text-amber-400" />,
+    title: 'Radar Watch Areas + APRS Regions',
+    desc: 'The Radar layer works on a fresh install with built-in watch areas; APRS can listen to extra regions (#742, #743).',
+  },
+  {
+    icon: <Globe size={18} className="text-purple-400" />,
+    title: 'Offline IP Geolocation',
+    desc: 'Recon locates IPs from a local DB-IP Lite database, so lookups are never sent to anyone (#753).',
+  },
+  {
+    icon: <Layers size={18} className="text-cyan-400" />,
+    title: 'Home Dashboard Widget',
+    desc: '/api/summary gives start pages like Homepage the threat level and headline counts (#665).',
+  },
+  {
+    icon: <KeyRound size={18} className="text-green-400" />,
+    title: 'Security & Signed Updates',
+    desc: 'Endpoint and local-request hardening (#515, #737), and ZIP installs now verify signed releases (#764).',
   },
 ];
 
 const BUG_FIXES = [
-  'GDELT mutation race under concurrent fetches (#388).',
-  'Store/SIGINT snapshot consistency under load (#389).',
-  'Spain DGT CCTV endpoint routing (#413).',
-  'Python 3.13 feedparser compatibility for RSS ingestion.',
-  'Layer preference hydration overwriting saved state on page load.',
-  'Infonet tab routing regression (#404).',
+  'Wormhole stuck at “not ready” after a slow first Tor start (#763).',
+  'Keyless default map restored; CCTV and correlation overlays render again (#592, #615).',
+  'Clicking a ship opens the right vessel; stale aircraft no longer fly across the map (#616, #619).',
+  'Right-click dossier shows recent Sentinel-2 scenes (#617).',
+  'Empty cyber-threats layer and false AIS outage notices (#683).',
+  'APRS-IS load bounded, with fallback to another server (#534, #743).',
+  'Map data filters apply to carriers, aircraft and yacht labels (#558–#562).',
+  'Liveuamap enrichment and layer restart sync restored (#518, #529).',
 ];
 
 type ChangelogContributor = {
@@ -114,29 +115,48 @@ type ChangelogContributor = {
 
 const CONTRIBUTORS: ChangelogContributor[] = [
   {
+    name: 'Sylvester Kaczmarek',
+    desc: 'Infonet, agent and store hardening',
+    pr: '#491, #492, #506–#514',
+  },
+  {
+    name: 'C3B2W23',
+    desc: 'Map filter fixes and CARTO basemap key',
+    pr: '#558–#562',
+  },
+  {
+    name: 'Ethan Morchy',
+    desc: 'Agent map control: fly-to, locate zoom, layer overrides',
+    pr: '#485, #488, #493',
+  },
+  {
     name: 'esmaeelE',
-    desc: 'Persian (fa) locale + RTL, README collapsible sections',
-    pr: '#472, #393',
+    desc: 'stop.sh, markets ticker offline state, OSM fixes',
+    pr: '#693, #708, #709',
   },
   {
-    name: 'nzinci',
-    desc: 'Agent fetch health endpoint for OpenClaw monitoring',
-    pr: '#470',
+    name: 'Beau Boorman',
+    desc: 'Layer pin guard, failure logging, AIS stream reconcile',
+    pr: '#666',
   },
   {
-    name: 'Javier Andreo Zapata',
-    desc: 'Spain DGT CCTV endpoint fix',
-    pr: '#413',
+    name: 'Matthew Busel',
+    desc: 'US sanctions lists beyond the SDN',
+    pr: '#734',
   },
   {
-    name: 'TheYellowBeanieGuy',
-    desc: 'GDELT thread safety and store/SIGINT snapshot hardening',
-    pr: '#388, #389',
+    name: 'Clint Bodungen',
+    desc: 'Fleet key lookups off the event loop',
+    pr: '#582',
   },
   {
-    name: 'anntr1k3',
-    desc: 'Contributor map and frontend README documentation',
-    pr: '#435',
+    name: 'Piero Maddaleni',
+    desc: 'Amtraker API terms compliance',
+    pr: '#591',
+  },
+  {
+    name: 'kriptoburak',
+    desc: 'Opt-in Xquik news search source',
   },
 ];
 
@@ -272,18 +292,18 @@ const ChangelogModal = React.memo(function ChangelogModal({ onClose }: Changelog
               );
             })}
 
-            {/* Auto-update note for v0.9.83+ installs */}
+            {/* How each install type reaches this release */}
             <div className="rounded-xl border border-green-500/30 bg-green-950/15 p-3 flex items-start gap-3">
               <KeyRound size={18} className="text-green-400 mt-0.5 flex-shrink-0" />
               <div className="space-y-1">
                 <div className="text-xs font-mono text-green-300 font-bold tracking-wide uppercase">
-                  One-click update from v0.9.83
+                  Signed updates for every install
                 </div>
                 <div className="sb-prose text-[13px] !leading-relaxed text-green-100/85">
-                  If you installed v0.9.83, the in-app Update button verifies this release via the
-                  signed Tauri updater (`latest.json` + minisign). Desktop installs on v0.9.83 or
-                  later should auto-apply v0.9.84 without a manual MSI hop once the release is
-                  published.
+                  Desktop installs on v0.9.83 or later update in one click, verified by the signed
+                  Tauri updater. ZIP installs now check a signed release file before updating, so
+                  future updates are verified the same way. Docker installs update with
+                  `docker compose pull` and `docker compose up -d`.
                 </div>
               </div>
             </div>
