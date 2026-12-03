@@ -288,6 +288,25 @@ def test_ip_dossier_says_the_ip_was_sent_when_vpndetection_has_no_answer(geo, mo
     assert result["reputation"] == {"source": "VPNDetection", "source_url": "https://vpndetection.io"}
 
 
+def test_ip_dossier_survives_an_open_vpndetection_circuit_breaker(geo, monkeypatch):
+    from services.network_utils import UpstreamCircuitBreakerError
+    from services.osint import lookups
+
+    monkeypatch.setenv("VPNDETECTION_ENABLED", "true")
+    monkeypatch.delenv("VPNDETECTION_API_KEY", raising=False)
+
+    def breaker_open(url, *a, **k):
+        raise UpstreamCircuitBreakerError("api.vpndetection.io circuit open")
+
+    monkeypatch.setattr(lookups, "fetch_with_curl", breaker_open)
+    _store(geo.folder, "city", "2026-11")
+    _store(geo.folder, "asn", "2026-11")
+    result = lookups.lookup_ip("8.8.8.8")
+    assert result["reputation"] == {"source": "VPNDetection", "source_url": "https://vpndetection.io"}
+    assert result["geo"]["city"] == "Mountain View"
+    assert result["geo"]["as_number"] == "AS15169"
+
+
 def test_ip_dossier_explains_while_the_database_downloads(geo, monkeypatch):
     from services.osint import lookups
 

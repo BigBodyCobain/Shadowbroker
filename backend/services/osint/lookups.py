@@ -64,7 +64,10 @@ def _vpndetection_flags(ip: str) -> dict[str, Any]:
     key = str(os.environ.get("VPNDETECTION_API_KEY", "")).strip()
     if key:
         headers["Authorization"] = f"Bearer {key}"
-    data = _json_get(f"https://api.vpndetection.io/{quote(ip)}", timeout=5, headers=headers)
+    try:
+        data = _json_get(f"https://api.vpndetection.io/{quote(ip)}", timeout=5, headers=headers)
+    except OSError:  # includes the open circuit breaker; keep the offline dossier
+        data = None
     flags: dict[str, Any] = {"source": "VPNDetection", "source_url": "https://vpndetection.io"}
     if isinstance(data, dict) and "is_vpn" in data:
         relay = data.get("relay") or {}
