@@ -20,8 +20,8 @@ npm --prefix desktop-shell run build:desktop
 ```
 
 Use `--clean` when you want to wipe the previous static export, companion
-bundle, managed backend bundle, generated icons, and old installer outputs
-before rebuilding.
+bundle, managed backend bundle, and old installer outputs before rebuilding.
+The committed icons in `src-tauri/icons/` are the logo and are never wiped.
 
 Prerequisites:
 
@@ -52,7 +52,8 @@ See [RELEASE_INPUTS.md](./RELEASE_INPUTS.md) for the plain-language answer to
 
 ## What the build does
 
-1. Generates the desktop icon set in `src-tauri/icons/`
+1. Fills in any missing desktop icons in `src-tauri/icons/` (committed icons
+   are kept as they are)
 2. Stages a desktop-only frontend export tree that omits Next server-only
    routes/proxy (`src/app/api`, `src/proxy.ts`)
 3. Stages a managed backend runtime bundle into `src-tauri/backend-runtime/`.

@@ -80,7 +80,6 @@ if ($Clean) {
     $frontendOut,
     $companionDir,
     $backendRuntimeDir,
-    (Join-Path $srcTauriDir "icons"),
     (Join-Path $srcTauriDir "target\\release\\bundle"),
     (Join-Path $srcTauriDir "target\\release\\wix"),
     (Join-Path $srcTauriDir "target\\release\\nsis")

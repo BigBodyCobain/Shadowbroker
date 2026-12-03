@@ -85,7 +85,6 @@ if [ "$CLEAN" -eq 1 ]; then
         "$FRONTEND_OUT" \
         "$SCRIPT_DIR/src-tauri/companion-www" \
         "$SCRIPT_DIR/src-tauri/backend-runtime" \
-        "$SCRIPT_DIR/src-tauri/icons" \
         "$SCRIPT_DIR/src-tauri/target/release/bundle" \
         "$SCRIPT_DIR/src-tauri/target/release/wix" \
         "$SCRIPT_DIR/src-tauri/target/release/nsis"
