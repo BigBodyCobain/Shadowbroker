@@ -61,5 +61,10 @@
     "ShadowBroker_v0.9.84.zip": "b9cf09754949febb85c9ea967e53c867627b85343b9391af1ff67eb8f129d479",
     "ShadowBroker_0.9.84_x64-setup.exe": "37d5bcb087b7a669668b2eb85a37413242b4579efb4444a36df8f8515be4a5e4",
     "ShadowBroker_0.9.84_x64_en-US.msi": "83edd9074469f034660d0ab81197c9a0bf3ba92b101693101217b2cd39444223"
+  },
+  "v0.9.85": {
+    "ShadowBroker_v0.9.85.zip": "177d5430bd874c6208364ad5bd3b0f514cf573676997844451bff399ad0a657d",
+    "ShadowBroker_0.9.85_x64-setup.exe": "0a3bda9b2b1706446939301e78ccdea841e457bd6fbe19441823a215377fadf5",
+    "ShadowBroker_0.9.85_x64_en-US.msi": "efb6c3863853d79409a5a87e6415eeb9d69e53f6dd83753287a9a23cd020d0b0"
   }
 }
