@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from json import JSONDecodeError
 
-APP_VERSION = "0.9.85"
+APP_VERSION = "0.9.86"
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)

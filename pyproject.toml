@@ -1,6 +1,6 @@
 [project]
 name = "shadowbroker"
-version = "0.9.85"
+version = "0.9.86"
 readme = "README.md"
 requires-python = ">=3.11.5"
 dependencies = []

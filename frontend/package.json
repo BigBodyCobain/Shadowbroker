@@ -1,6 +1,6 @@
 {
   "name": "frontend",
-  "version": "0.9.85",
+  "version": "0.9.86",
   "private": true,
   "engines": {
     "node": "^20.19.0 || >=22.12.0"

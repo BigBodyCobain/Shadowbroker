@@ -36,7 +36,7 @@ shows, the same as `/api/health`.
   "fires": 0,
   "cctv": 0,
   "last_updated": "2026-11-04T22:24:00.853760",
-  "version": "0.9.85"
+  "version": "0.9.86"
 }
 ```
 
