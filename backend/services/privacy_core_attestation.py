@@ -1,7 +1,8 @@
 """Authoritative privacy-core attestation policy.
 
 This module classifies the loaded privacy-core artifact against an explicit
-local trust policy. It does not mutate trust anchors automatically.
+local trust policy: PRIVACY_CORE_ALLOWED_SHA256 plus the hash the desktop build
+writes to privacy_core.sha256. It does not mutate trust anchors automatically.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ logger = logging.getLogger(__name__)
 
 _VERSION_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 _DEFAULT_MIN_VERSION = "0.1.0"
+_BUNDLED_PIN_NAME = "privacy_core.sha256"
 
 
 def candidate_library_paths() -> Iterable[Path]:
@@ -66,10 +68,35 @@ def _configured_allowed_hashes(settings: Any | None = None) -> set[str]:
         raw = getattr(snapshot, "PRIVACY_CORE_ALLOWED_SHA256", "")
     allowed: set[str] = set()
     for item in str(raw or "").split(","):
-        digest = item.strip().lower()
-        if len(digest) == 64 and all(ch in "0123456789abcdef" for ch in digest):
+        digest = _parse_sha256(item)
+        if digest:
             allowed.add(digest)
+    bundled = _bundled_pinned_hash()
+    if bundled:
+        allowed.add(bundled)
     return allowed
+
+
+def _parse_sha256(raw: str) -> str:
+    digest = str(raw or "").strip().lower()
+    if len(digest) == 64 and all(ch in "0123456789abcdef" for ch in digest):
+        return digest
+    return ""
+
+
+def bundled_pin_path() -> Path:
+    # Written by the desktop build next to the bundled library; it lives in the
+    # backend root, so pointing PRIVACY_CORE_LIB elsewhere does not move it.
+    return Path(__file__).resolve().parents[1] / _BUNDLED_PIN_NAME
+
+
+def _bundled_pinned_hash() -> str:
+    try:
+        text = bundled_pin_path().read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    first = text.split()[0] if text.split() else ""
+    return _parse_sha256(first)
 
 
 def _configured_development_override(settings: Any | None = None) -> bool:
@@ -216,8 +243,35 @@ def validate_privacy_core_startup(settings: Any | None = None) -> None:
     if state in {"attested_current", "development_override"}:
         return
 
-    logger.critical(
-        "privacy-core startup validation failed for private-lane startup: %s",
-        str(attestation.get("detail", "") or state or "unknown validation failure"),
+    detail = str(attestation.get("detail", "") or state or "unknown validation failure")
+    if bool(getattr(snapshot, "MESH_ARTI_ENABLED", False)):
+        # Tor was turned on on purpose; refuse to start rather than run it
+        # with an unverified privacy-core.
+        logger.critical(
+            "privacy-core startup validation failed for private-lane startup: %s",
+            detail,
+        )
+        raise SystemExit(1)
+
+    # Only Reticulum needs privacy-core here. Keep that lane off for this run
+    # (it never starts with an unverified library) and start everything else.
+    logger.error(
+        "privacy-core could not be verified (%s); Reticulum stays off until it is",
+        detail,
     )
-    raise SystemExit(1)
+    _disable_reticulum_lane(snapshot)
+
+
+def _disable_reticulum_lane(snapshot: Any | None) -> None:
+    os.environ["MESH_RNS_ENABLED"] = "false"
+    if snapshot is not None:
+        try:
+            setattr(snapshot, "MESH_RNS_ENABLED", False)
+        except Exception:
+            pass
+    try:
+        from services.config import get_settings
+
+        get_settings.cache_clear()
+    except Exception:
+        pass

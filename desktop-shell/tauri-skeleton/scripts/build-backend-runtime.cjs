@@ -468,6 +468,13 @@ function stagePrivacyCoreArtifact() {
   const artifact = ensurePrivacyCoreArtifact();
   const stagedPath = path.join(outputDir, path.basename(artifact));
   fs.copyFileSync(artifact, stagedPath);
+  // Pin the bundled library: the backend trusts this hash, so Reticulum can
+  // start on a fresh install without a hand-set PRIVACY_CORE_ALLOWED_SHA256.
+  fs.writeFileSync(
+    path.join(outputDir, 'privacy_core.sha256'),
+    `${sha256File(stagedPath)}  ${path.basename(artifact)}\n`,
+    'utf8',
+  );
 }
 
 function stageReleaseAttestation() {

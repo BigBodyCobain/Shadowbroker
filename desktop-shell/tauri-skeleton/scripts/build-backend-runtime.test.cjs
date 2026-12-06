@@ -42,7 +42,7 @@ test('site-packages staging strips host-bound path files and editable metadata',
   assert.equal(
     shouldCopySitePackagePath(
       sitePackages,
-      path.join(sitePackages, 'backend-0.9.85.dist-info', 'METADATA'),
+      path.join(sitePackages, 'backend-0.9.86.dist-info', 'METADATA'),
     ),
     false,
   );

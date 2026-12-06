@@ -17,7 +17,7 @@ import {
   Globe,
 } from 'lucide-react';
 
-const CURRENT_VERSION = '0.9.85';
+const CURRENT_VERSION = '0.9.86';
 const STORAGE_KEY = `shadowbroker_changelog_v${CURRENT_VERSION}`;
 const RELEASE_TITLE = 'Infonet Comms Live + New Look + Voice Agent + 32K Cameras';
 
@@ -85,6 +85,11 @@ const NEW_FEATURES = [
     desc: 'Recon locates IPs from a local DB-IP Lite database, so lookups are never sent to anyone (#753).',
   },
   {
+    icon: <Radar size={18} className="text-cyan-400" />,
+    title: 'Route & Traffic Report',
+    desc: 'Directions with the incidents, closures and cameras along the way, plus a keyless traffic-incidents layer (#774).',
+  },
+  {
     icon: <Layers size={18} className="text-cyan-400" />,
     title: 'Home Dashboard Widget',
     desc: '/api/summary gives start pages like Homepage the threat level and headline counts (#665).',
@@ -97,6 +102,7 @@ const NEW_FEATURES = [
 ];
 
 const BUG_FIXES = [
+  'v0.9.86: the desktop app starts again (it stopped with “the bundled local backend failed to launch”). Reticulum checks the bundled privacy-core instead of blocking startup.',
   'Wormhole stuck at “not ready” after a slow first Tor start (#763).',
   'Keyless default map restored; CCTV and correlation overlays render again (#592, #615).',
   'Clicking a ship opens the right vessel; stale aircraft no longer fly across the map (#616, #619).',

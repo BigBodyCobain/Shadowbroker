@@ -1,6 +1,6 @@
 [package]
 name = "shadowbroker-tauri-shell"
-version = "0.9.85"
+version = "0.9.86"
 edition = "2021"
 
 [build-dependencies]
