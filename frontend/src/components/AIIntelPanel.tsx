@@ -28,6 +28,7 @@ import {
   Rss,
 } from 'lucide-react';
 import { API_BASE } from '@/lib/api';
+import { PIN_FOCUS_ZOOM } from '@/lib/mapZoom';
 import type { AIIntelPin, AIIntelLayer, SatelliteScene } from '@/types/aiIntel';
 import { useTranslation } from '@/i18n';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
@@ -41,7 +42,7 @@ import {
 
 interface AIIntelPanelProps {
   embedded?: boolean;
-  onFlyTo?: (lat: number, lng: number) => void;
+  onFlyTo?: (lat: number, lng: number, zoom?: number) => void;
   isMinimized?: boolean;
   onMinimizedChange?: (minimized: boolean) => void;
   pinPlacementMode?: boolean;
@@ -1658,7 +1659,7 @@ export default function AIIntelPanel({
                               <div
                                 key={pin.id}
                                 className="flex items-center justify-between px-3 py-1 hover:bg-violet-500/5 transition-colors group cursor-pointer"
-                                onClick={() => onFlyTo?.(pin.lat, pin.lng)}
+                                onClick={() => onFlyTo?.(pin.lat, pin.lng, PIN_FOCUS_ZOOM)}
                               >
                                 <div className="flex items-center gap-1.5 min-w-0">
                                   <div
@@ -1720,7 +1721,7 @@ export default function AIIntelPanel({
                         <div
                           key={pin.id}
                           className="flex items-center justify-between px-3 py-1 hover:bg-violet-500/5 transition-colors group cursor-pointer"
-                          onClick={() => onFlyTo?.(pin.lat, pin.lng)}
+                          onClick={() => onFlyTo?.(pin.lat, pin.lng, PIN_FOCUS_ZOOM)}
                         >
                           <div className="flex items-center gap-1.5 min-w-0">
                             <div
