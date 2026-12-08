@@ -17,6 +17,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Marker } from 'react-map-gl/maplibre';
 import { API_BASE } from '@/lib/api';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
+import { PinLayerSelect } from '@/components/map/PinLayerSelect';
+import { useMarkerFormControls } from '@/components/map/useMarkerFormControls';
 import {
   fetchAIIntelPin,
   updateAIIntelPin,
@@ -54,7 +56,10 @@ export const AIIntelPinDetail: React.FC<Props> = ({ pinId, onClose, onDeleted, o
   const [editLabel, setEditLabel] = useState('');
   const [editDescription, setEditDescription] = useState('');
   const [editCategory, setEditCategory] = useState<PinCategory>('custom');
+  const [editLayer, setEditLayer] = useState('');
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const popupRef = useMarkerFormControls();
 
   const [newComment, setNewComment] = useState('');
   const [replyTo, setReplyTo] = useState<string>('');
@@ -75,6 +80,7 @@ export const AIIntelPinDetail: React.FC<Props> = ({ pinId, onClose, onDeleted, o
         setEditLabel(res.pin.label);
         setEditDescription(res.pin.description || '');
         setEditCategory(res.pin.category);
+        setEditLayer(res.pin.layer_id || '');
       } catch (err) {
         console.error('Failed to load pin:', err);
       }
@@ -113,20 +119,25 @@ export const AIIntelPinDetail: React.FC<Props> = ({ pinId, onClose, onDeleted, o
   const handleSaveEdit = useCallback(async () => {
     if (!pin || !editLabel.trim()) return;
     setSaving(true);
+    setSaveError('');
     try {
       const res = await updateAIIntelPin(pin.id, {
         label: editLabel.trim(),
         description: editDescription.trim(),
         category: editCategory,
+        // Only send the layer when it changed: the backend refuses moves into
+        // a feed layer, and a pin that already lives in one must stay editable.
+        ...(editLayer !== (pin.layer_id || '') ? { layer_id: editLayer } : {}),
       });
       setPin(res.pin);
       setEditing(false);
       onUpdated?.();
     } catch (err) {
       console.error('Failed to update pin:', err);
+      setSaveError("Couldn't save the pin. Try again.");
     }
     setSaving(false);
-  }, [pin, editLabel, editDescription, editCategory, onUpdated]);
+  }, [pin, editLabel, editDescription, editCategory, editLayer, onUpdated]);
 
   const handlePostComment = useCallback(async () => {
     if (!pin || !newComment.trim()) return;
@@ -206,6 +217,7 @@ export const AIIntelPinDetail: React.FC<Props> = ({ pinId, onClose, onDeleted, o
       style={{ zIndex: 9995 }}
     >
       <div
+        ref={popupRef}
         className="relative"
         onClick={(e) => e.stopPropagation()}
         onMouseDown={(e) => e.stopPropagation()}
@@ -330,6 +342,11 @@ export const AIIntelPinDetail: React.FC<Props> = ({ pinId, onClose, onDeleted, o
                     </option>
                   ))}
                 </select>
+                <PinLayerSelect
+                  value={editLayer}
+                  onChange={setEditLayer}
+                  className="w-full px-2 py-1 text-[11px] font-mono bg-black/60 border border-violet-500/40 outline-none focus:border-violet-500"
+                />
                 <textarea
                   value={editDescription}
                   onChange={(e) => setEditDescription(e.target.value)}
@@ -358,12 +375,19 @@ export const AIIntelPinDetail: React.FC<Props> = ({ pinId, onClose, onDeleted, o
                       setEditLabel(pin.label);
                       setEditDescription(pin.description || '');
                       setEditCategory(pin.category);
+                      setEditLayer(pin.layer_id || '');
+                      setSaveError('');
                     }}
                     className="px-3 py-1 text-[11px] border border-gray-600/40 text-gray-400 hover:text-white"
                   >
                     CANCEL
                   </button>
                 </div>
+                {saveError && (
+                  <div role="alert" className="text-[10px] text-red-400">
+                    {saveError}
+                  </div>
+                )}
               </>
             ) : (
               <>
@@ -467,7 +491,7 @@ export const AIIntelPinDetail: React.FC<Props> = ({ pinId, onClose, onDeleted, o
                   aria-label="Comment as"
                   value={commentAuthor}
                   onChange={(e) => setCommentAuthor(e.target.value as 'user' | 'agent')}
-                  className="text-[10px] font-mono bg-black/60 border border-violet-500/30 px-1 py-0.5 outline-none"
+                  className="text-[10px] font-mono bg-black/60 border border-violet-500/30 px-1 py-0.5 outline-none focus:border-violet-500 focus-visible:ring-1 focus-visible:ring-violet-400"
                 >
                   <option value="user">as USER</option>
                   <option value="agent">as AGENT</option>
