@@ -1,4 +1,4 @@
-"""Offline IP geolocation (DB-IP Lite): lookups, the monthly download and the three callers.
+"""Offline IP geolocation (DB-IP Lite, opt-in IP2Location LITE): lookups, downloads and the three callers.
 
 The database reader and the download are faked, so no network is used.
 """
@@ -6,6 +6,9 @@ The database reader and the download are faked, so no network is used.
 from __future__ import annotations
 
 import gzip
+import io
+import logging
+import zipfile
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -30,6 +33,17 @@ ASN = {
     "8.8.8.8": {"autonomous_system_number": 15169, "autonomous_system_organization": "Google LLC"},
     "1.1.1.1": {"autonomous_system_number": 13335, "autonomous_system_organization": "Cloudflare, Inc."},
 }
+# IP2Location LITE DB11 MMDB uses the same layout and adds location.time_zone.
+LITE_CITY = {
+    "8.8.8.8": {
+        "city": {"names": {"en": "Mountain View"}},
+        "continent": {"names": {"en": "North America"}},
+        "country": {"iso_code": "US", "names": {"en": "United States of America"}},
+        "location": {"latitude": 37.38605, "longitude": -122.08385, "time_zone": "America/Los_Angeles"},
+        "subdivisions": [{"names": {"en": "California"}}],
+    },
+    "1.1.1.1": {"country": {"iso_code": "AU", "names": {"en": "Australia"}}, "location": {"latitude": -27.5, "longitude": 153.0}},
+}
 
 
 class FakeReader:
@@ -38,25 +52,35 @@ class FakeReader:
     def __init__(self, path):
         content = open(path, "rb").read()
         self.kind = "asn" if b"asn" in content else "city"
+        self.lite = b"lite" in content
         self.broken = b"broken" in content
         self.closed = False
 
     def metadata(self):
-        label = "DBIP-ASN-Lite (compat=GeoLite2-ASN)" if self.kind == "asn" else "DBIP-City-Lite"
+        if self.lite:
+            label = "GeoLite2-ASN" if self.kind == "asn" else "GeoLite2-City"
+        else:
+            label = "DBIP-ASN-Lite (compat=GeoLite2-ASN)" if self.kind == "asn" else "DBIP-City-Lite"
         return SimpleNamespace(database_type="something-else" if self.broken else label)
 
     def get(self, ip):
         assert not self.closed, "lookup on a closed reader"
-        return (ASN if self.kind == "asn" else CITY).get(ip)
+        if self.kind == "asn":
+            return ASN.get(ip)
+        return (LITE_CITY if self.lite else CITY).get(ip)
 
     def close(self):
         self.closed = True
 
 
 class FakeResponse:
-    def __init__(self, status, body=b""):
+    def __init__(self, status, body=b"", headers=None):
         self.status_code = status
         self._body = body
+        self.headers = headers or {}
+
+    def close(self):
+        pass
 
     def __enter__(self):
         return self
@@ -73,6 +97,8 @@ def geo(tmp_path, monkeypatch):
     """Empty data folder, fake reader, and a fake DB-IP server that records requests."""
     monkeypatch.setenv("SB_DATA_DIR", str(tmp_path))
     monkeypatch.delenv("SB_GEOIP_AUTO_UPDATE", raising=False)
+    monkeypatch.delenv("SB_GEOIP_PROVIDER", raising=False)
+    monkeypatch.delenv("SB_IP2LOCATION_TOKEN", raising=False)
     monkeypatch.setattr(g, "_open_reader", FakeReader)
     g._reset_for_tests()
     server = {"published": {"2026-11"}, "requests": [], "content": None}
@@ -357,3 +383,198 @@ def test_entity_graph_uses_the_offline_database_and_skips_the_cache_while_downlo
     assert {"Google LLC", "United States"} <= labels
     assert graph["nodes"][0]["properties"]["source"].startswith("DB-IP Lite")
     assert "ip:8.8.8.8" in saved
+
+
+# ── Opt-in IP2Location LITE ────────────────────────────────────────────────
+
+TOKEN = "unit-test-download-token"
+SIGNED = "https://ip2location.example-bucket.r2.cloudflarestorage.com/lite.zip?sig=abc"
+
+
+def _lite_zip(kind, released=(2026, 12, 1), content=None):
+    name = "DB11" if kind == "city" else "ASN"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as archive:
+        archive.writestr("LICENSE-CC-BY-SA-4.0.TXT", "CC BY-SA 4.0")
+        archive.writestr(zipfile.ZipInfo(f"IP2LOCATION-LITE-{name}.MMDB", released + (8, 0, 0)), content or f"lite {kind}")
+    return buf.getvalue()
+
+
+def _store_lite(folder, kind, release):
+    folder.mkdir(parents=True, exist_ok=True)
+    name = "db11" if kind == "city" else "asn"
+    (folder / f"ip2location-lite-{name}-{release}.mmdb").write_bytes(f"lite {kind}".encode())
+
+
+@pytest.fixture
+def lite(geo, monkeypatch):
+    """IP2Location selected, a download token, and a fake token link that redirects to a signed link."""
+    monkeypatch.setenv("SB_GEOIP_PROVIDER", "ip2location")
+    monkeypatch.setenv("SB_IP2LOCATION_TOKEN", TOKEN)
+    server = {"requests": [], "released": (2026, 12, 1), "answer": None, "redirect": SIGNED, "content": None}
+
+    def fake_get(url, params=None, **kwargs):
+        assert kwargs.get("allow_redirects") is False
+        server["requests"].append((url, params))
+        if url == g.IP2LOCATION_DOWNLOAD_URL:
+            assert params["token"] == TOKEN
+            if server["answer"] is not None:
+                return FakeResponse(200, server["answer"])
+            kind = "asn" if params["file"] == "DBASNLITEMMDB" else "city"
+            server["last_kind"] = kind
+            return FakeResponse(302, headers={"Location": server["redirect"]})
+        assert url == SIGNED
+        return FakeResponse(200, _lite_zip(server["last_kind"], server["released"], server["content"]))
+
+    import requests
+
+    monkeypatch.setattr(requests, "get", fake_get)
+    yield SimpleNamespace(folder=geo.folder, server=server, dbip=geo.server)
+
+
+def test_db_ip_stays_the_default_even_with_ip2location_files_on_disk(geo):
+    _store(geo.folder, "city", "2026-11")
+    _store(geo.folder, "asn", "2026-11")
+    _store_lite(geo.folder, "city", "2026-12-01")
+    _store_lite(geo.folder, "asn", "2026-12-01")
+    assert g.provider() == "dbip"
+    hit = g.lookup("8.8.8.8")
+    assert hit["attribution"] == "IP Geolocation by DB-IP"
+    assert hit["time_zone"] is None
+
+
+def test_ip2location_reads_its_own_files_with_time_zone_and_credit(lite):
+    _store(lite.folder, "city", "2026-11")
+    _store(lite.folder, "asn", "2026-11")
+    _store_lite(lite.folder, "city", "2026-12-01")
+    _store_lite(lite.folder, "asn", "2026-12-01")
+    hit = g.lookup("8.8.8.8")
+    assert (hit["city"], hit["country"], hit["time_zone"]) == ("Mountain View", "United States of America", "America/Los_Angeles")
+    assert (hit["as_number"], hit["as_name"]) == ("AS15169", "Google LLC")
+    assert hit["source"] == "IP2Location LITE (offline), 2026-12-01"
+    assert "IP2Location LITE database" in hit["attribution"] and "CC BY-SA 4.0" in hit["attribution"]
+    assert hit["attribution_url"] == "https://www.ip2location.com"
+    assert g.status()["provider"] == "ip2location"
+    assert lite.server["requests"] == []
+    # The DB-IP files are left alone for when the operator switches back.
+    assert (lite.folder / "dbip-city-lite-2026-11.mmdb").exists()
+
+
+def test_ip2location_without_files_says_so_and_never_falls_back_to_db_ip(lite, monkeypatch):
+    from services.osint import lookups
+
+    monkeypatch.delenv("SB_IP2LOCATION_TOKEN")
+    _no_ip_api(monkeypatch, lookups)
+    _store(lite.folder, "city", "2026-11")
+    _store(lite.folder, "asn", "2026-11")
+    assert g.lookup("8.8.8.8") is None
+    reason = g.unavailable_reason()
+    assert "IP2Location LITE is selected" in reason and "DB-IP is not used" in reason
+    assert "SB_IP2LOCATION_TOKEN" in reason
+    result = lookups.lookup_ip("8.8.8.8")
+    assert "geo" not in result and result["geo_note"] == reason
+    assert g.update_databases(DEC) == {"ok": True, "city": None, "asn": None}
+    assert lite.server["requests"] == [] and lite.dbip["requests"] == []
+
+
+def test_ip2location_honours_auto_update_off(lite, monkeypatch):
+    monkeypatch.setenv("SB_GEOIP_AUTO_UPDATE", "0")
+    assert g.lookup("8.8.8.8") is None
+    assert g.update_databases(DEC)["city"] is None
+    assert lite.server["requests"] == []
+    reason = g.unavailable_reason()
+    assert "SB_GEOIP_AUTO_UPDATE" in reason and "ip2location-lite-db11-YYYY-MM-DD.mmdb" in reason
+
+
+def test_ip2location_download_follows_the_signed_link_and_stores_both(lite, caplog):
+    caplog.set_level(logging.DEBUG)
+    result = g.update_databases(DEC)
+    assert result == {"ok": True, "city": "2026-12-01", "asn": "2026-12-01"}
+    assert sorted(p.name for p in lite.folder.iterdir()) == [
+        "ip2location-lite-asn-2026-12-01.mmdb",
+        "ip2location-lite-db11-2026-12-01.mmdb",
+    ]
+    codes = [params["file"] for url, params in lite.server["requests"] if params]
+    assert codes == ["DB11LITEMMDB", "DBASNLITEMMDB"]
+    assert lite.dbip["requests"] == []
+    assert g.lookup("8.8.8.8")["time_zone"] == "America/Los_Angeles"
+    assert TOKEN not in caplog.text
+
+
+def test_ip2location_no_request_until_the_next_release(lite):
+    _store_lite(lite.folder, "city", "2026-12-01")
+    _store_lite(lite.folder, "asn", "2026-12-01")
+    g.update_databases(DEC)
+    assert lite.server["requests"] == []
+    lite.server["released"] = (2026, 12, 15)
+    result = g.update_databases(datetime(2026, 12, 16, tzinfo=timezone.utc))
+    assert result == {"ok": True, "city": "2026-12-15", "asn": "2026-12-15"}
+    assert sorted(p.name for p in lite.folder.iterdir()) == [
+        "ip2location-lite-asn-2026-12-15.mmdb",
+        "ip2location-lite-db11-2026-12-15.mmdb",
+    ]
+
+
+def test_ip2location_refusal_is_reported_without_the_token(lite, caplog):
+    lite.server["answer"] = b"NO PERMISSION"
+    result = g.update_databases(DEC)
+    assert result["ok"] is False and result["city"] is None
+    assert "NO PERMISSION" in g.status()["last_error"]
+    assert "NO PERMISSION" in g.unavailable_reason()
+    assert TOKEN not in g.unavailable_reason() and TOKEN not in caplog.text
+    assert not lite.folder.exists() or not any(lite.folder.iterdir())
+
+
+def test_ip2location_network_errors_do_not_leak_the_token(lite, monkeypatch, caplog):
+    import requests
+
+    def boom(url, params=None, **kwargs):
+        raise requests.ConnectionError(f"Max retries exceeded with url: /download/?token={TOKEN}&file=DB11LITEMMDB")
+
+    monkeypatch.setattr(requests, "get", boom)
+    assert g.update_databases(DEC)["ok"] is False
+    assert "ConnectionError" in g.status()["last_error"]
+    assert TOKEN not in g.status()["last_error"] and TOKEN not in caplog.text
+
+
+def test_ip2location_redirect_to_another_host_is_refused(lite):
+    lite.server["redirect"] = "https://elsewhere.example.com/lite.zip"
+    assert g.update_databases(DEC)["ok"] is False
+    assert "unexpected host" in g.status()["last_error"]
+    assert all(url != "https://elsewhere.example.com/lite.zip" for url, _ in lite.server["requests"])
+
+
+def test_ip2location_download_uses_the_same_size_caps(lite, monkeypatch):
+    monkeypatch.setattr(g, "MAX_COMPRESSED_BYTES", 10)
+    assert g.update_databases(DEC)["ok"] is False
+    assert "download larger than expected" in g.status()["last_error"]
+    monkeypatch.setattr(g, "MAX_COMPRESSED_BYTES", 250 * 1024 * 1024)
+    monkeypatch.setattr(g, "MAX_UNPACKED_BYTES", 5)
+    assert g.update_databases(DEC)["ok"] is False
+    assert "unpacked file larger than expected" in g.status()["last_error"]
+    assert not any(lite.folder.iterdir())
+
+
+def test_ip2location_file_that_fails_the_check_is_not_stored(lite):
+    lite.server["content"] = b"lite broken"
+    assert g.update_databases(DEC)["ok"] is False
+    assert "unexpected database type" in g.status()["last_error"]
+    assert not any(lite.folder.iterdir())
+
+
+def test_ip2location_release_dates():
+    assert g._this_release(datetime(2026, 12, 14, tzinfo=timezone.utc)) == "2026-12-01"
+    assert g._this_release(datetime(2026, 12, 15, tzinfo=timezone.utc)) == "2026-12-15"
+    assert g._this_release(datetime(2027, 1, 1, tzinfo=timezone.utc)) == "2027-01-01"
+
+
+def test_ip_dossier_shows_the_ip2location_time_zone_and_credit(lite, monkeypatch):
+    from services.osint import lookups
+
+    _no_ip_api(monkeypatch, lookups)
+    _store_lite(lite.folder, "city", "2026-12-01")
+    _store_lite(lite.folder, "asn", "2026-12-01")
+    result = lookups.lookup_ip("8.8.8.8")
+    assert result["geo"]["time_zone"] == "America/Los_Angeles"
+    assert result["geo"]["attribution_url"] == "https://www.ip2location.com"
+    assert result["geo"]["source"].startswith("IP2Location LITE")

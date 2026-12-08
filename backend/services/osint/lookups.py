@@ -103,6 +103,7 @@ def lookup_ip(ip: str) -> dict[str, Any]:
             "city": geo["city"],
             "lat": geo["lat"],
             "lon": geo["lon"],
+            "time_zone": geo["time_zone"],
             "isp": geo["as_name"],
             "org": geo["as_name"],
             "as_number": geo["as_number"],

@@ -62,6 +62,7 @@ These sources have their own terms; consult each link before redistributing.
 | OpenFreeMap / OpenMapTiles | https://openfreemap.org | OSM/OpenMapTiles attribution | Default dark/light vector basemap |\n| CARTO basemaps | https://carto.com | CARTO attribution required | Optional keyed raster basemap override |
 | Esri World Imagery | https://www.arcgis.com | Esri terms | High-res satellite basemap |
 | IODA (Georgia Tech) | https://ioda.inetintel.cc.gatech.edu | Research/academic terms | Internet outage data |
+| IP2Location LITE DB11 and ASN LITE | https://www.ip2location.com | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), attribution required | Opt-in offline IP geolocation for recon (`SB_GEOIP_PROVIDER=ip2location`). Credit shown in the IP dossier SOURCE row: "ShadowBroker uses the IP2Location LITE database for IP geolocation" and "the IP2Location ASN LITE database for autonomous system lookup", linked to https://www.ip2location.com |
 
 ---
 
