@@ -107,7 +107,9 @@ export default function NetworkStats() {
     <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-1 mt-5 text-sm font-mono text-gray-500">
       <span title={nodeTitle}>NODE <span className={nodeColor}>{nodeLabel}</span></span>
       <span className="text-gray-700">|</span>
-      <span>MESH <span className={stats.meshtastic > 0 ? 'text-green-400' : 'text-gray-600'}>{stats.meshtastic.toLocaleString()}</span></span>
+      <span title="Local Meshtastic radio packet count from nearby RF nodes. This is not Infonet ledger consensus — different radios will show different numbers.">
+        MESH <span className={stats.meshtastic > 0 ? 'text-green-400' : 'text-gray-600'}>{stats.meshtastic.toLocaleString()}</span>
+      </span>
       <span className="text-gray-700">|</span>
       <span>APRS <span className={stats.aprs > 0 ? 'text-green-400' : 'text-gray-600'}>{stats.aprs.toLocaleString()}</span></span>
       <span className="text-gray-700">|</span>
@@ -115,9 +117,11 @@ export default function NetworkStats() {
         LEDGER NODES <span className="text-white">{stats.ledgerNodes}</span>
       </span>
       <span className="text-gray-700">|</span>
-      <span>EVENTS <span className="text-white">{stats.infonetEvents}</span></span>
+      <span title="Events on this node's accepted Infonet ledger. Peers should converge toward the same count over time.">
+        EVENTS <span className="text-white">{stats.infonetEvents}</span>
+      </span>
       <span className="text-gray-700">|</span>
-      <span title="Peers this node syncs from (seed + swarm-discovered participants).">
+      <span title="Peers this node syncs from (seed + swarm-discovered participants). The list can include peers that are stale or unreachable.">
         SYNC PEERS <span className="text-white">{stats.syncPeers}</span>
       </span>
       {stats.seedPeers > stats.syncPeers ? (

@@ -356,15 +356,15 @@
     "micAria": {
       "opt-in-required": "语音未开启 — 点击进行设置",
       "lean-unavailable": "精简模式下语音不可用",
-      "idle": "语音控制台 — 按住 V 说话，或点击打开",
+      "idle": "语音控制台 — 按住 Ctrl 说话，或点击打开",
       "connecting": "正在连接语音链路",
-      "listening": "监听中 — 松开 V 发送",
+      "listening": "监听中 — 松开 Ctrl 发送",
       "thinking": "正在处理请求",
       "speaking": "代理播报中",
       "error": "语音链路故障",
       "quota-capped": "已达会话费用上限"
     },
-    "hint": { "ptt": "按住 V 说话 · 点击打开控制台" },
+    "hint": { "ptt": "按住 Ctrl 说话 · 点击打开控制台" },
     "badge": {
       "txtTitle": "文本模式 — 未连接语音服务商",
       "noAiTitle": "未连接任何 AI — 点击“语音”进行设置",
@@ -381,7 +381,7 @@
       "costIncomplete": "会话在响应中途被中断 — 未捏造令牌用量",
       "changeModel": "更换模型"
     },
-    "composer": { "placeholder": "输入指令，或按住 V 讲话" },
+    "composer": { "placeholder": "输入指令，或按住 Ctrl 讲话" },
     "tooltip": { "optInRequired": "点击设置语音。" },
     "dictation": {
       "start": "说出命令",
@@ -447,7 +447,7 @@
       "clearKey": "清除已保存的密钥",
       "cleared": "已清除保存的密钥。",
       "currentProvider": "当前使用：",
-      "done": "语音已开启——按住 V 说话。"
+      "done": "语音已开启——按住 Ctrl 说话。"
     },
     "freshness": { "fresh": "实时", "stale": "老化", "offline": "过期", "unknown": "未知" },
     "turn": { "you": "操作员", "sys": "系统", "toolOk": "成功", "toolFail": "失败", "faultLeadIn": "语音遇到问题：" },
