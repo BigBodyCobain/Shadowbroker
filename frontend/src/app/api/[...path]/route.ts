@@ -391,21 +391,14 @@ async function proxy(req: NextRequest, pathSegments: string[]): Promise<NextResp
   }
 }
 
-export async function GET(req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
+async function handler(req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
   return proxy(req, (await params).path);
 }
 
-export async function POST(req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
-  return proxy(req, (await params).path);
-}
-
-export async function PUT(req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
-  return proxy(req, (await params).path);
-}
-
-export async function DELETE(
-  req: NextRequest,
-  { params }: { params: Promise<{ path: string[] }> },
-) {
-  return proxy(req, (await params).path);
-}
+export {
+  handler as GET,
+  handler as POST,
+  handler as PUT,
+  handler as PATCH,
+  handler as DELETE,
+};
