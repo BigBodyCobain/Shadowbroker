@@ -37,7 +37,7 @@ export default function ToolsPanel({ panels }: { panels: Record<ToolId, React.Re
       >
         <Wrench size={15} className="text-cyan-400 shrink-0" />
         <span className="sb-title text-cyan-300">TOOLS</span>
-        <div role="tablist" aria-label="Operator tools" className="ml-auto flex items-center gap-1">
+        <div role="tablist" aria-label="Operator tools" className="ml-auto flex min-w-0 items-center gap-1">
           {TOOLS.map(({ id, name, Icon, tint }) => {
             const on = active === id;
             return (
@@ -49,7 +49,7 @@ export default function ToolsPanel({ panels }: { panels: Record<ToolId, React.Re
                 aria-label={name}
                 title={name}
                 onClick={() => setActive((prev) => (prev === id ? null : id))}
-                className={`grid place-items-center w-8 h-8 rounded-lg border transition-colors ${
+                className={`grid place-items-center w-8 min-w-5 shrink h-8 rounded-lg border transition-colors ${
                   on
                     ? 'border-[rgba(var(--sb-accent-rgb),0.55)] bg-[rgba(var(--sb-accent-rgb),0.14)]'
                     : 'border-transparent hover:border-[var(--border-primary)] hover:bg-white/5'
