@@ -7,6 +7,7 @@ import logging
 import asyncio
 import base64
 import hmac
+import html as _html
 import importlib
 import ipaddress
 import secrets
@@ -2944,12 +2945,17 @@ _SWAGGER_UI_CSS = "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.36.0/swagger-u
 _SWAGGER_UI_JS = "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.36.0/swagger-ui-bundle.js"
 _SWAGGER_UI_CSS_SRI = "sha384-z/AtSaOHGn5MJ5auAHXUypohywlIWLBZo1jeGmhdpVIbCnFhxAH92cwdV41oyINc"
 _SWAGGER_UI_JS_SRI = "sha384-fUpRgC19yPykTqzdrUbdAg8NTiu16NEKf9U12J+IJWCg8/1mEI8f2+PEIz60Wyd+"
-_REDOC_JS = "https://cdn.jsdelivr.net/npm/redoc@3.2.0/bundles/redoc.standalone.js"
-_REDOC_JS_SRI = "sha384-soePwl0x1c2YjeKh+y64SAmVdaWUku+jlcELfXN/40dlTLEP+0/c3Bn+NrkOjL19"
+# ReDoc 2.x ships a classic (non-module) standalone bundle; 3.2.0 uses import.meta and fails as a classic script.
+_REDOC_JS = "https://cdn.jsdelivr.net/npm/redoc@2.5.0/bundles/redoc.standalone.js"
+_REDOC_JS_SRI = "sha384-4vOjrBu7SuDWXcAw1qFznVLA/sKL+0l4nn+J1HY8w7cpa6twQEYuh4b0Cwuo7CyX"
+
+# Inline Swagger bootstrap script. Kept as a constant so its CSP hash stays in sync.
+_SWAGGER_INIT_JS = """window.onload=()=>{window.ui=SwaggerUIBundle({url:'/openapi.json',dom_id:'#swagger-ui',presets:[SwaggerUIBundle.presets.apis,SwaggerUIBundle.SwaggerUIStandalonePreset],layout:'BaseLayout'});};"""
+_SWAGGER_INIT_JS_HASH = "sha256-" + base64.b64encode(_hashlib_mod.sha256(_SWAGGER_INIT_JS.encode()).digest()).decode()
 
 _DOCS_CSP = (
     "default-src 'self'; "
-    "script-src 'self' https://cdn.jsdelivr.net; "
+    f"script-src 'self' https://cdn.jsdelivr.net '{_SWAGGER_INIT_JS_HASH}'; "
     "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
     "img-src 'self' data: blob: https://cdn.jsdelivr.net https://fastapi.tiangolo.com; "
     "connect-src 'self'; "
@@ -2967,6 +2973,8 @@ def _docs_html_response(html: str) -> HTMLResponse:
 
 @app.get("/docs", include_in_schema=False)
 async def swagger_ui_html():
+    # _SWAGGER_INIT_JS is a fixed bootstrap script (no dynamic interpolation) so its SHA-256
+    # can be allowlisted in _DOCS_CSP. The OpenAPI URL is fixed to /openapi.json by app config.
     html = f"""<!DOCTYPE html>
 <html lang="en">
   <head>
@@ -2978,16 +2986,7 @@ async def swagger_ui_html():
   <body>
     <div id="swagger-ui"></div>
     <script src="{_SWAGGER_UI_JS}" integrity="{_SWAGGER_UI_JS_SRI}" crossorigin="anonymous"></script>
-    <script>
-      window.onload = () => {{
-        window.ui = SwaggerUIBundle({{
-          url: '{app.openapi_url or "/openapi.json"}',
-          dom_id: '#swagger-ui',
-          presets: [SwaggerUIBundle.presets.apis, SwaggerUIBundle.SwaggerUIStandalonePreset],
-          layout: 'BaseLayout'
-        }});
-      }};
-    </script>
+    <script>{_SWAGGER_INIT_JS}</script>
   </body>
 </html>"""
     return _docs_html_response(html)
@@ -3013,11 +3012,13 @@ async def redoc_html():
 
 @app.get("/help", include_in_schema=False)
 async def api_help(request: Request):
-    base_url = str(request.base_url).rstrip("/")
+    base_url = _html.escape(str(request.base_url).rstrip("/"), quote=True)
+    title = _html.escape(app.title, quote=True)
+    version = _html.escape(str(APP_VERSION), quote=True)
     html = f"""<!DOCTYPE html>
 <html lang="en">
   <head>
-    <title>{app.title} - Help</title>
+    <title>{title} - Help</title>
     <meta charset="utf-8"/>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <style>
@@ -3044,9 +3045,9 @@ async def api_help(request: Request):
   <body>
     <main>
       <div class="header">
-        <h1>{app.title}</h1>
+        <h1>{title}</h1>
         <p class="muted">Live risk intelligence API</p>
-        <div class="version">Version {APP_VERSION}</div>
+        <div class="version">Version {version}</div>
       </div>
 
       <div class="grid">
