@@ -1143,7 +1143,7 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
                   {meshQuickStatus?.text || meshActivationText}
                 </div>
               )}
-              <div className="flex items-center gap-2 px-3 pb-2 pt-1">
+              <div className="flex flex-wrap items-center gap-2 px-3 pb-2 pt-1">
                 {activeTab === 'meshtastic' && !canUsePublicMeshInput ? (
                   <button
                     onClick={handleMeshActivationAction}
@@ -1172,7 +1172,7 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
                     <span className="text-[11px] text-cyan-400 select-none shrink-0 font-mono" style={{ textShadow: '0 0 6px rgba(34,211,238,0.4)' }}>
                       &gt;
                     </span>
-                    <div className="relative flex-1">
+                    <div className="relative flex-1 min-w-[12rem]">
                       <div
                         ref={cursorMirrorRef}
                         aria-hidden="true"
