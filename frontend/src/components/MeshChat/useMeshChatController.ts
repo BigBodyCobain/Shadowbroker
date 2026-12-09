@@ -2699,7 +2699,6 @@ export function useMeshChatController({
                 : 'Quick fix: create a public mesh identity below, then retry your send.',
             });
             setTimeout(() => setSendError(''), 4000);
-            setBusy(false);
             return;
           }
           if (!meshSessionActive) {
@@ -2716,7 +2715,6 @@ export function useMeshChatController({
             });
             setMeshView('settings');
             setTimeout(() => setSendError(''), 4000);
-            setBusy(false);
             return;
           }
           const meshDestination = meshDirectTarget.trim() || 'broadcast';
@@ -2734,7 +2732,6 @@ export function useMeshChatController({
             setLastSendTime(0);
             setSendError(`invalid payload: ${v.reason}`);
             setTimeout(() => setSendError(''), 4000);
-            setBusy(false);
             return;
           }
           const sendRes = await fetch(`${API_BASE}/api/mesh/meshtastic/send`, {
@@ -2800,7 +2797,6 @@ export function useMeshChatController({
             setLastSendTime(0);
             setSendError('hidden transport required for anonymous dm');
             setTimeout(() => setSendError(''), 4000);
-            setBusy(false);
             return;
           }
           const contactInfo = contacts[selectedContact];
@@ -2810,7 +2806,6 @@ export function useMeshChatController({
             setShowSas(true);
             setSendError('remote prekey changed — verify before sending');
             setTimeout(() => setSendError(''), 5000);
-            setBusy(false);
             return;
           }
           if (contactInfo?.verify_mismatch) {
@@ -2819,7 +2814,6 @@ export function useMeshChatController({
             setShowSas(true);
             setSendError('contact key mismatch — verify before sending');
             setTimeout(() => setSendError(''), 5000);
-            setBusy(false);
             return;
           }
           if (contactInfo?.dhPubKey) {
@@ -2871,7 +2865,6 @@ export function useMeshChatController({
               }
               setSendError(detail || 'secure dm send failed');
               setTimeout(() => setSendError(''), 4000);
-              setBusy(false);
               return;
             }
           }
@@ -2897,8 +2890,9 @@ export function useMeshChatController({
         setSendError(nativeDetail || detail || 'send failed');
       }
       setTimeout(() => setSendError(''), 4000);
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
   };
 
   const sendDecoy = useCallback(async () => {
