@@ -10,8 +10,10 @@ collections.deque (thread-safe, bounded). The SIGINTGrid orchestrator merges
 and deduplicates all signals on demand.
 """
 
+import base64
 import json
 import os
+import re
 import socket
 import struct
 import threading
@@ -626,6 +628,47 @@ class MeshtasticBridge:
                     return MeshtasticBridge._repair_text_mojibake(text)
         return ""
 
+    _NON_TEXT_JSON_TYPES = frozenset(
+        {
+            "nodeinfo",
+            "position",
+            "telemetry",
+            "neighborinfo",
+            "traceroute",
+            "waypoint",
+            "mapreport",
+            "routing",
+            "admin",
+            "store_forward",
+            "range_test",
+            "paxcounter",
+        }
+    )
+    _BASE64_BLOB_RE = re.compile(r"^[A-Za-z0-9+/]{24,}={0,2}$")
+
+    @staticmethod
+    def _normalize_text_payload(text: str) -> str:
+        """Return readable chat text, or "" for a base64 blob that is not text.
+
+        Some JSON bridges carry the raw Data payload base64 encoded. Text
+        packets decode to readable UTF-8; telemetry, position and other
+        protobuf payloads do not and must never reach the chat feed.
+        """
+        compact = text.strip()
+        if (
+            len(compact) % 4
+            or not MeshtasticBridge._BASE64_BLOB_RE.match(compact)
+            or not any(ch.isdigit() or ch in "+/=" for ch in compact)
+        ):
+            return text
+        try:
+            decoded = base64.b64decode(compact, validate=True).decode("utf-8")
+        except (ValueError, UnicodeDecodeError):
+            return ""
+        if decoded and all(ch.isprintable() or ch in "\n\t" for ch in decoded):
+            return decoded.strip()
+        return ""
+
     @staticmethod
     def _repair_text_mojibake(text: str) -> str:
         """Repair common UTF-8-as-Latin-1 mojibake from MQTT JSON bridges."""
@@ -679,6 +722,12 @@ class MeshtasticBridge:
             decoded_payload.get("message"),
             decoded_payload.get("msg"),
         )
+        message_type = str(
+            self._first_present(data.get("type"), decoded.get("portnum"), data.get("portnum")) or ""
+        ).strip().lower()
+        if message_type in self._NON_TEXT_JSON_TYPES:
+            return None
+        text = self._normalize_text_payload(text) if text else ""
         if not text:
             return None
 
