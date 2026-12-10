@@ -102,6 +102,7 @@ jobs:
             tests/test_sentinel_routes_auth_gate.py \
             tests/test_agent_shell_ws_auth.py \
             tests/test_p0_security.py \
+            tests/test_docs_pages.py \
             tests/test_voice_setup_api.py \
             tests/test_voice_provider_catalog.py \
             tests/test_agent_article_actions.py \

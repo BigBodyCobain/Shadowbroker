@@ -7,6 +7,7 @@ import logging
 import asyncio
 import base64
 import hmac
+import html as _html
 import importlib
 import ipaddress
 import secrets
@@ -197,6 +198,7 @@ for _var in _SECRET_VARS:
             logger.error(f"Failed to read secret file {_file_path} for {_var}: {_e}")
 
 from fastapi import APIRouter, FastAPI, Request, Response, Query, Depends, HTTPException
+from fastapi.responses import HTMLResponse
 from fastapi.exception_handlers import http_exception_handler as fastapi_http_exception_handler
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -2999,7 +3001,161 @@ async def lifespan(app: FastAPI):
         pass
 
 
-app = FastAPI(title="Live Risk Dashboard API", lifespan=lifespan)
+app = FastAPI(
+    title="Live Risk Dashboard API",
+    lifespan=lifespan,
+    docs_url=None,
+    redoc_url=None,
+    openapi_url="/openapi.json",
+)
+
+# Pinned doc UI assets (npm). Bump versions intentionally; update SRI hashes if changed.
+_SWAGGER_UI_CSS = "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.36.0/swagger-ui.css"
+_SWAGGER_UI_JS = "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.36.0/swagger-ui-bundle.js"
+_SWAGGER_UI_CSS_SRI = "sha384-z/AtSaOHGn5MJ5auAHXUypohywlIWLBZo1jeGmhdpVIbCnFhxAH92cwdV41oyINc"
+_SWAGGER_UI_JS_SRI = "sha384-fUpRgC19yPykTqzdrUbdAg8NTiu16NEKf9U12J+IJWCg8/1mEI8f2+PEIz60Wyd+"
+# ReDoc 2.x ships a classic (non-module) standalone bundle; 3.2.0 uses import.meta and fails as a classic script.
+_REDOC_JS = "https://cdn.jsdelivr.net/npm/redoc@2.5.0/bundles/redoc.standalone.js"
+_REDOC_JS_SRI = "sha384-4vOjrBu7SuDWXcAw1qFznVLA/sKL+0l4nn+J1HY8w7cpa6twQEYuh4b0Cwuo7CyX"
+
+# Inline Swagger bootstrap script. Kept as a constant so its CSP hash stays in sync.
+_SWAGGER_INIT_JS = """window.onload=()=>{window.ui=SwaggerUIBundle({url:'/openapi.json',dom_id:'#swagger-ui',presets:[SwaggerUIBundle.presets.apis,SwaggerUIBundle.SwaggerUIStandalonePreset],layout:'BaseLayout'});};"""
+_SWAGGER_INIT_JS_HASH = "sha256-" + base64.b64encode(_hashlib_mod.sha256(_SWAGGER_INIT_JS.encode()).digest()).decode()
+
+_DOCS_CSP = (
+    "default-src 'self'; "
+    f"script-src 'self' https://cdn.jsdelivr.net '{_SWAGGER_INIT_JS_HASH}'; "
+    "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+    "img-src 'self' data: blob: https://cdn.jsdelivr.net https://fastapi.tiangolo.com; "
+    "connect-src 'self'; "
+    "font-src 'self' data: https://cdn.jsdelivr.net; "
+    "worker-src 'self' blob:; "
+    "object-src 'none'; "
+    "frame-ancestors 'none'; "
+    "base-uri 'self'"
+)
+
+
+def _docs_html_response(html: str) -> HTMLResponse:
+    return HTMLResponse(html, headers={"Content-Security-Policy": _DOCS_CSP})
+
+
+@app.get("/docs", include_in_schema=False)
+async def swagger_ui_html():
+    # _SWAGGER_INIT_JS is a fixed bootstrap script (no dynamic interpolation) so its SHA-256
+    # can be allowlisted in _DOCS_CSP. The OpenAPI URL is fixed to /openapi.json by app config.
+    html = f"""<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{app.title} - Swagger UI</title>
+    <link rel="stylesheet" href="{_SWAGGER_UI_CSS}" integrity="{_SWAGGER_UI_CSS_SRI}" crossorigin="anonymous">
+  </head>
+  <body>
+    <div id="swagger-ui"></div>
+    <script src="{_SWAGGER_UI_JS}" integrity="{_SWAGGER_UI_JS_SRI}" crossorigin="anonymous"></script>
+    <script>{_SWAGGER_INIT_JS}</script>
+  </body>
+</html>"""
+    return _docs_html_response(html)
+
+
+@app.get("/redoc", include_in_schema=False)
+async def redoc_html():
+    html = f"""<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{app.title} - ReDoc</title>
+    <style>body {{ margin: 0; padding: 0; }}</style>
+  </head>
+  <body>
+    <redoc spec-url="{app.openapi_url or "/openapi.json"}"></redoc>
+    <script src="{_REDOC_JS}" integrity="{_REDOC_JS_SRI}" crossorigin="anonymous"></script>
+  </body>
+</html>"""
+    return _docs_html_response(html)
+
+
+@app.get("/help", include_in_schema=False)
+async def api_help(request: Request):
+    base_url = _html.escape(str(request.base_url).rstrip("/"), quote=True)
+    title = _html.escape(app.title, quote=True)
+    version = _html.escape(str(APP_VERSION), quote=True)
+    html = f"""<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <title>{title} - Help</title>
+    <meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>
+      :root {{ --bg:#f8fafc; --card:#ffffff; --text:#0f172a; --muted:#475569; --border:#e2e8f0; --accent:#2563eb; --code:#f1f5f9; }}
+      * {{ box-sizing: border-box; }}
+      body {{ margin:0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--text); line-height:1.6; }}
+      main {{ max-width: 860px; margin: 0 auto; padding: 48px 20px 64px; }}
+      h1 {{ margin:0 0 6px; font-size: 2rem; letter-spacing:-0.02em; }}
+      h2 {{ margin:0 0 12px; font-size: 1.05rem; letter-spacing:-0.01em; }}
+      p {{ margin:0; }}
+      a {{ color:var(--accent); text-decoration:none; }} a:hover {{ text-decoration:underline; }}
+      code {{ background:var(--code); padding:2px 6px; border-radius:6px; font-size:0.92em; }}
+      ul {{ margin:0; padding-left:20px; }}
+      li {{ margin:10px 0; }}
+      .muted {{ color:var(--muted); }}
+      .header {{ margin-bottom: 28px; }}
+      .version {{ display:inline-block; margin-top:8px; padding:2px 10px; border:1px solid var(--border); border-radius:999px; font-size:0.85rem; color:var(--muted); background:var(--card); }}
+      .grid {{ display:grid; gap:16px; }}
+      .card {{ background:var(--card); border:1px solid var(--border); border-radius:14px; padding:20px 22px; box-shadow:0 1px 2px rgba(15,23,42,.03); }}
+      .links a {{ font-weight:500; }}
+      .footer {{ margin-top:14px; font-size:0.92rem; }}
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="header">
+        <h1>{title}</h1>
+        <p class="muted">Live risk intelligence API</p>
+        <div class="version">Version {version}</div>
+      </div>
+
+      <div class="grid">
+        <section class="card">
+          <h2>About</h2>
+          <p class="muted">ShadowBroker aggregates OSINT and sensor data into a map-first operational view. The backend combines flight, maritime, satellite, SIGINT, CCTV, news, geospatial, and mesh/wormhole workflows behind a FastAPI service.</p>
+        </section>
+
+        <section class="card links">
+          <h2>Access</h2>
+          <ul>
+            <li><a href="/">Web UI</a> <span class="muted">— dashboard (if served on this host)</span></li>
+            <li><a href="{base_url}">Backend API</a> <span class="muted">— this API service (<code>{base_url}</code>)</span></li>
+          </ul>
+        </section>
+
+        <section class="card links">
+          <h2>API Documentation</h2>
+          <ul>
+            <li><a href="/docs">Swagger UI</a> <span class="muted">— interactive API explorer (<code>/docs</code>)</span></li>
+            <li><a href="/redoc">ReDoc</a> <span class="muted">— readable API reference (<code>/redoc</code>)</span></li>
+            <li><a href="/openapi.json">OpenAPI JSON</a> <span class="muted">— machine-readable schema (<code>/openapi.json</code>)</span></li>
+          </ul>
+        </section>
+
+        <section class="card links">
+          <h2>Useful Endpoints</h2>
+          <ul>
+            <li><a href="/api/health">Health</a> <span class="muted">— status, SLO, freshness, uptime (<code>/api/health</code>)</span></li>
+            <li><a href="/api/layers">Layers</a> <span class="muted">— active layer configuration (<code>/api/layers</code>)</span></li>
+            <li><a href="/api/live-data/fast">Live Data (fast)</a> <span class="muted">— high-frequency snapshot (<code>/api/live-data/fast</code>)</span></li>
+            <li><a href="/api/live-data/slow">Live Data (slow)</a> <span class="muted">— enrichment snapshot (<code>/api/live-data/slow</code>)</span></li>
+          </ul>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>"""
+    return _docs_html_response(html)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
