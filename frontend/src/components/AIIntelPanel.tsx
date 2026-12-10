@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import ReactDOM from 'react-dom';
+import Image from 'next/image';
 import { getBackendEndpoint } from '@/lib/backendEndpoint';
 import { motion, AnimatePresence } from '@/lib/motion';
 import {
@@ -28,7 +29,7 @@ import {
   Rss,
 } from 'lucide-react';
 import { API_BASE } from '@/lib/api';
-import type { AIIntelPin, AIIntelLayer, SatelliteScene } from '@/types/aiIntel';
+import type { AIIntelPin, AIIntelLayer, NewsNearResult, SatelliteScene } from '@/types/aiIntel';
 import { useTranslation } from '@/i18n';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import {
@@ -1217,7 +1218,7 @@ export default function AIIntelPanel({
 
   // Near Me
   const [nearMeRadius, setNearMeRadius] = useState(100);
-  const [nearMeResults, setNearMeResults] = useState<any>(null);
+  const [nearMeResults, setNearMeResults] = useState<NewsNearResult | null>(null);
 
   // Satellite imagery search
   const [satLat, setSatLat] = useState('');
@@ -1779,12 +1780,12 @@ export default function AIIntelPanel({
                 </button>
                 {nearMeResults && (
                   <div className="space-y-0.5 max-h-32 overflow-y-auto">
-                    {(nearMeResults.gdelt || []).slice(0, 3).map((g: any, i: number) => (
+                    {(nearMeResults.gdelt || []).slice(0, 3).map((g, i) => (
                       <div key={i} className="text-[10px] font-mono text-amber-300 px-2 py-1 bg-amber-500/10 border border-amber-500/20">
                         {g.name} ({g.count} events) -- {g.distance_miles}mi
                       </div>
                     ))}
-                    {(nearMeResults.news || []).slice(0, 3).map((n: any, i: number) => (
+                    {(nearMeResults.news || []).slice(0, 3).map((n, i) => (
                       <div key={i} className="text-[10px] font-mono text-sky-300 px-2 py-1 bg-sky-500/10 border border-sky-500/20">
                         {n.title?.slice(0, 60)} -- {n.distance_miles}mi
                       </div>
@@ -1872,11 +1873,13 @@ export default function AIIntelPanel({
                         {/* Thumbnail */}
                         {scene.thumbnail_url && (
                           <a href={scene.fullres_url || scene.thumbnail_url} target="_blank" rel="noopener noreferrer">
-                            <img
+                            <Image
                               src={scene.thumbnail_url}
                               alt={scene.scene_id}
+                              width={400}
+                              height={96}
+                              unoptimized
                               className="w-full h-24 object-cover hover:opacity-80 transition-opacity"
-                              loading="lazy"
                             />
                           </a>
                         )}
