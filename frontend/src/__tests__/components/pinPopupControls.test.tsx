@@ -60,9 +60,9 @@ describe('useMarkerFormControls', () => {
     expect(mouseDown(screen.getByLabelText('Notes')).defaultPrevented).toBe(false);
   });
 
-  it('leaves the marker behaviour alone for clicks that are not on a form control', () => {
+  it('lets popup text keep its default mousedown action so it can be selected', () => {
     renderInMarker();
-    expect(mouseDown(screen.getByText('label text')).defaultPrevented).toBe(true);
+    expect(mouseDown(screen.getByText('label text')).defaultPrevented).toBe(false);
   });
 });
 
