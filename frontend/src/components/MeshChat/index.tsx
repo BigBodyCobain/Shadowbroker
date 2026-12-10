@@ -52,6 +52,7 @@ import {
 } from '@/mesh/requestSenderRecovery';
 import { useMeshChatController } from './useMeshChatController';
 import { RepBadge } from './RepBadge';
+import { MeshDirectTargetChip } from './MeshDirectTargetChip';
 import { timeAgo } from './utils';
 import { MSG_COLORS } from './types';
 import type { MeshChatProps, Tab } from './types';
@@ -1134,7 +1135,7 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
                   {meshQuickStatus?.text || meshActivationText}
                 </div>
               )}
-              <div className="flex items-center gap-2 px-3 pb-2 pt-1">
+              <div className="flex flex-wrap items-center gap-2 px-3 pb-2 pt-1">
                 {activeTab === 'meshtastic' && !canUsePublicMeshInput ? (
                   <button
                     onClick={handleMeshActivationAction}
@@ -1149,26 +1150,21 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
                       {meshActivationSideLabel}
                     </span>
                   </button>
-                ) : activeTab === 'meshtastic' && meshDirectTarget ? (
-                  <button
-                    onClick={() => {
-                      setMeshDirectTarget('');
-                      setMeshAddressDraft('');
-                    }}
-                    className="w-full flex items-center justify-between gap-2 px-3 py-2 border border-amber-700/40 bg-amber-950/10 text-amber-200 hover:bg-amber-950/20 hover:border-amber-500/50 transition-colors"
-                  >
-                    <span className="inline-flex items-center gap-2 text-sm font-mono tracking-[0.2em]">
-                      <Send size={11} />
-                      DIRECT TO {meshDirectTarget.toUpperCase()}
-                    </span>
-                    <span className="text-[12px] font-mono text-amber-200/70">RETURN TO CHANNEL</span>
-                  </button>
                 ) : (
                   <>
+                    {activeTab === 'meshtastic' && meshDirectTarget && (
+                      <MeshDirectTargetChip
+                        target={meshDirectTarget}
+                        onClear={() => {
+                          setMeshDirectTarget('');
+                          setMeshAddressDraft('');
+                        }}
+                      />
+                    )}
                     <span className="text-[11px] text-cyan-400 select-none shrink-0 font-mono" style={{ textShadow: '0 0 6px rgba(34,211,238,0.4)' }}>
                       &gt;
                     </span>
-                    <div className="relative flex-1">
+                    <div className="relative flex-1 min-w-[12rem]">
                       <div
                         ref={cursorMirrorRef}
                         aria-hidden="true"
