@@ -381,13 +381,37 @@ def get_pin(pin_id: str) -> Optional[dict[str, Any]]:
     return None
 
 
+class PinLayerError(ValueError):
+    """A pin can't be moved into the requested layer."""
+
+
+def _check_pin_target_layer(layer_id: str) -> None:
+    """Raise PinLayerError unless ``layer_id`` names a layer a pin may be moved
+    into. Call with ``_lock`` held. Feed layers are refused: each feed refresh
+    replaces all of that layer's pins, so a moved pin would silently vanish."""
+    for layer in _layers:
+        if layer["id"] == layer_id:
+            if layer.get("feed_url"):
+                raise PinLayerError(
+                    f"Layer '{layer_id}' is filled from a feed; its pins are replaced on each refresh"
+                )
+            return
+    raise PinLayerError(f"Layer '{layer_id}' not found")
+
+
 def update_pin(pin_id: str, **updates) -> Optional[dict[str, Any]]:
-    """Update a pin's editable fields (label, description, category, color)."""
-    allowed = {"label", "description", "category", "color"}
+    """Update a pin's editable fields (label, description, category, color,
+    layer_id). An empty ``layer_id`` moves the pin to ungrouped. Returns None
+    when the pin doesn't exist; raises PinLayerError for a layer it can't
+    be moved into."""
+    allowed = {"label", "description", "category", "color", "layer_id"}
     with _lock:
         for pin in _pins:
             if pin.get("id") != pin_id:
                 continue
+            target_layer = updates.get("layer_id")
+            if target_layer:
+                _check_pin_target_layer(str(target_layer))
             for k, v in updates.items():
                 if k not in allowed or v is None:
                     continue
@@ -404,6 +428,8 @@ def update_pin(pin_id: str, **updates) -> Optional[dict[str, Any]]:
                             pin["color"] = PIN_COLORS.get(cat, pin.get("color", "#3b82f6"))
                 elif k == "color":
                     pin[k] = str(v)[:20]
+                elif k == "layer_id":
+                    pin[k] = str(v)
             pin["updated_at"] = time.time()
             _save_to_disk()
             return dict(pin)

@@ -1046,11 +1046,7 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
                                 </div>
                               </div>
                               <span className="text-[var(--text-muted)] shrink-0 text-[11px]">
-                                {timeAgo(
-                                  typeof m.timestamp === 'number'
-                                    ? m.timestamp
-                                    : Date.parse(m.timestamp || ''),
-                                )}
+                                {timeAgo(m.timestamp)}
                               </span>
                             </div>
                           </div>
@@ -1073,11 +1069,7 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
                               {m.text}
                             </span>
                             <span className="text-[var(--text-muted)] shrink-0 text-[11px]">
-                              {timeAgo(
-                                typeof m.timestamp === 'number'
-                                  ? m.timestamp
-                                  : Date.parse(m.timestamp || ''),
-                              )}
+                              {timeAgo(m.timestamp)}
                             </span>
                           </div>
                         </div>

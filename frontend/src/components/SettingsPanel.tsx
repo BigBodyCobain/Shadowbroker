@@ -2408,7 +2408,10 @@ const SettingsPanel = React.memo(function SettingsPanel({
                     return (
                       <div
                         key={category}
-                        className="border border-[var(--border-primary)]/60 overflow-hidden"
+                        // shrink-0: in this scrolling flex column, overflow-hidden
+                        // lets items shrink below their content, which squashed and
+                        // clipped every category instead of scrolling the list.
+                        className="shrink-0 border border-[var(--border-primary)]/60 overflow-hidden"
                       >
                         <button
                           onClick={() => toggleCategory(category)}

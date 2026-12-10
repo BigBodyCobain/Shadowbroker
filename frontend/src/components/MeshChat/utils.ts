@@ -62,9 +62,27 @@ export function gateDecryptCacheKey(message: InfoNetMessage): string {
   ].join('|');
 }
 
-export function timeAgo(ts: number): string {
-  const now = Date.now() / 1000;
-  const diff = now - ts;
+/** Seconds since the Unix epoch, from either form a mesh message carries:
+ *  a number (seconds, or milliseconds when it is clearly too large to be
+ *  seconds) or an ISO date string as the backend sends it. Null when the
+ *  value is missing or unparseable. */
+export function toEpochSeconds(ts: number | string | null | undefined): number | null {
+  if (typeof ts === 'number') {
+    if (!Number.isFinite(ts)) return null;
+    return ts > 1e12 ? ts / 1000 : ts;
+  }
+  if (typeof ts === 'string' && ts.trim()) {
+    const ms = Date.parse(ts);
+    return Number.isFinite(ms) ? ms / 1000 : null;
+  }
+  return null;
+}
+
+export function timeAgo(ts: number | string | null | undefined): string {
+  const seconds = toEpochSeconds(ts);
+  if (seconds === null) return '—';
+  // A clock slightly ahead of ours would give a negative age; show it as now.
+  const diff = Math.max(0, Date.now() / 1000 - seconds);
   if (diff < 60) return `${Math.floor(diff)}s`;
   if (diff < 3600) return `${Math.floor(diff / 60)}m`;
   if (diff < 86400) return `${Math.floor(diff / 3600)}h`;
