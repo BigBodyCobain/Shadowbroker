@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Popup } from 'react-map-gl/maplibre';
+import { HudAwarePopup as Popup } from '@/components/map/HudAwarePopup';
 import type { Ship } from '@/types/dashboard';
 
 export interface ShipPopupProps {
