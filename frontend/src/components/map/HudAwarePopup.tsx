@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Popup, useMap } from 'react-map-gl/maplibre';
 import type { PopupProps } from 'react-map-gl/maplibre';
+import { hudObservables, hudRects } from '@/components/map/hudRects';
 import {
   anchorFromClassName,
   baseOffsetFor,
@@ -22,18 +23,6 @@ interface Displacement {
 
 function toRect(r: DOMRect): Rect {
   return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
-}
-
-function hudRects(): Rect[] {
-  const rects: Rect[] = [];
-  document.querySelectorAll('.hud-zone').forEach((zone) => {
-    const targets = zone.children.length > 0 ? Array.from(zone.children) : [zone];
-    for (const el of targets) {
-      const r = el.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0) rects.push(toRect(r));
-    }
-  });
-  return rects;
 }
 
 export function HudAwarePopup(props: PopupProps) {
@@ -116,9 +105,10 @@ export function HudAwarePopup(props: PopupProps) {
     const observer = new ResizeObserver(schedule);
     const el = popupRef.current?.getElement();
     if (el) observer.observe(el);
+    hudObservables().forEach((node) => observer.observe(node));
+    const mutations = new MutationObserver(schedule);
     document.querySelectorAll('.hud-zone').forEach((zone) => {
-      observer.observe(zone);
-      Array.from(zone.children).forEach((child) => observer.observe(child));
+      mutations.observe(zone, { childList: true, subtree: true, attributes: true });
     });
     return () => {
       cancelAnimationFrame(frameRef.current);
@@ -126,6 +116,7 @@ export function HudAwarePopup(props: PopupProps) {
       map.off('resize', schedule);
       window.removeEventListener('resize', schedule);
       observer.disconnect();
+      mutations.disconnect();
     };
   }, [map, measure]);
 
@@ -135,7 +126,7 @@ export function HudAwarePopup(props: PopupProps) {
         const [bx, by] = baseOffsetFor(props.offset, displacement.anchor);
         return [bx + displacement.dx, by + displacement.dy] as [number, number];
       })()
-    : props.offset;
+    : (props.offset ?? [0, 0]);
   const anchor = displacement ? displacement.anchor : props.anchor;
 
   return (

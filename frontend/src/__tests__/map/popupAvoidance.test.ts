@@ -55,9 +55,34 @@ describe('computeDisplacement', () => {
     expect(popup.left + result[0]).toBeGreaterThanOrEqual(bounds.left);
   });
 
-  it('returns null when no placement clears the panels', () => {
-    const wide: Rect = { left: 0, top: 0, right: 1200, bottom: 800 };
-    expect(computeDisplacement(wide, [leftPanel], bounds)).toBeNull();
+  it('falls back to the least overlapping spot when nothing clears every panel', () => {
+    const wide: Rect = { left: 0, top: 100, right: 1200, bottom: 300 };
+    const result = computeDisplacement(wide, [leftPanel, rightPanel], bounds)!;
+    expect(result).not.toBeNull();
+    const moved: Rect = {
+      left: wide.left + result[0],
+      top: wide.top + result[1],
+      right: wide.right + result[0],
+      bottom: wide.bottom + result[1],
+    };
+    expect(moved.left).toBeGreaterThanOrEqual(bounds.left);
+    expect(moved.right).toBeLessThanOrEqual(bounds.right);
+    expect(moved.top).toBeGreaterThanOrEqual(bounds.top);
+    expect(moved.bottom).toBeLessThanOrEqual(bounds.bottom);
+  });
+
+  it('moves a wide popup left of a right-hand panel when there is room', () => {
+    const popup: Rect = { left: 167, top: 127, right: 625, bottom: 600 };
+    const dataFilters: Rect = { left: 538, top: 122, right: 1186, bottom: 190 };
+    const card: Rect = { left: 538, top: 220, right: 1186, bottom: 620 };
+    const result = computeDisplacement(popup, [dataFilters, card], {
+      left: 0,
+      top: 0,
+      right: 1212,
+      bottom: 753,
+    })!;
+    expect(popup.right + result[0]).toBeLessThanOrEqual(dataFilters.left - 8);
+    expect(popup.left + result[0]).toBeGreaterThanOrEqual(0);
   });
 });
 

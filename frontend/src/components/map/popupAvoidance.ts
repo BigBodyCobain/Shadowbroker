@@ -45,13 +45,24 @@ function shifted(rect: Rect, dx: number, dy: number): Rect {
   };
 }
 
-function within(inner: Rect, outer: Rect): boolean {
-  return (
-    inner.left >= outer.left &&
-    inner.top >= outer.top &&
-    inner.right <= outer.right &&
-    inner.bottom <= outer.bottom
-  );
+function clampInto(rect: Rect, bounds: Rect): Point {
+  let dx = 0;
+  let dy = 0;
+  if (rect.right > bounds.right) dx -= rect.right - bounds.right;
+  if (rect.bottom > bounds.bottom) dy -= rect.bottom - bounds.bottom;
+  if (rect.left + dx < bounds.left) dx = bounds.left - rect.left;
+  if (rect.top + dy < bounds.top) dy = bounds.top - rect.top;
+  return [dx, dy];
+}
+
+function overlapArea(rect: Rect, blockers: Rect[], margin: number): number {
+  let total = 0;
+  for (const b of blockers) {
+    const width = Math.min(rect.right, b.right + margin) - Math.max(rect.left, b.left - margin);
+    const height = Math.min(rect.bottom, b.bottom + margin) - Math.max(rect.top, b.top - margin);
+    if (width > 0 && height > 0) total += width * height;
+  }
+  return total;
 }
 
 export function computeDisplacement(
@@ -60,25 +71,29 @@ export function computeDisplacement(
   bounds: Rect,
   margin: number = HUD_MARGIN,
 ): Point | null {
-  const hit = blockers.filter((b) => overlaps(natural, b, 0));
-  if (hit.length === 0) return null;
-  const candidates: Point[] = [];
-  for (const b of hit) {
-    candidates.push([b.right + margin - natural.left, 0]);
-    candidates.push([b.left - margin - natural.right, 0]);
-    candidates.push([0, b.bottom + margin - natural.top]);
-    candidates.push([0, b.top - margin - natural.bottom]);
+  if (!blockers.some((b) => overlaps(natural, b, 0))) return null;
+  const xs = [0];
+  const ys = [0];
+  for (const b of blockers) {
+    xs.push(b.right + margin - natural.left, b.left - margin - natural.right);
+    ys.push(b.bottom + margin - natural.top, b.top - margin - natural.bottom);
   }
+  const naturalCost = overlapArea(natural, blockers, margin);
   let best: Point | null = null;
+  let bestCost = naturalCost;
   let bestDistance = Infinity;
-  for (const [dx, dy] of candidates) {
-    const moved = shifted(natural, dx, dy);
-    if (!within(moved, bounds)) continue;
-    if (blockers.some((b) => overlaps(moved, b, margin))) continue;
-    const distance = Math.hypot(dx, dy);
-    if (distance < bestDistance) {
-      best = [dx, dy];
-      bestDistance = distance;
+  for (const x of xs) {
+    for (const y of ys) {
+      const [cx, cy] = clampInto(shifted(natural, x, y), bounds);
+      const dx = x + cx;
+      const dy = y + cy;
+      const cost = overlapArea(shifted(natural, dx, dy), blockers, margin);
+      const distance = Math.hypot(dx, dy);
+      if (cost < bestCost || (cost === bestCost && best !== null && distance < bestDistance)) {
+        best = [dx, dy];
+        bestCost = cost;
+        bestDistance = distance;
+      }
     }
   }
   return best;
