@@ -10,12 +10,12 @@ import Map, {
   Layer,
   MapRef,
   ViewState,
-  Popup,
   Marker,
   MapLayerMouseEvent,
   AttributionControl,
 } from 'react-map-gl/maplibre';
 import 'maplibre-gl/dist/maplibre-gl.css';
+import { HudAwarePopup as Popup } from '@/components/map/HudAwarePopup';
 import { createPortal } from 'react-dom';
 
 /** One consistent, local-time format for feed timestamps (sources mix GMT / +0000 / ISO). */

@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Popup } from 'react-map-gl/maplibre';
+import { HudAwarePopup as Popup } from '@/components/map/HudAwarePopup';
 import WikiImage from '@/components/WikiImage';
 import type { Satellite, SatManeuverAlert } from '@/types/dashboard';
 
