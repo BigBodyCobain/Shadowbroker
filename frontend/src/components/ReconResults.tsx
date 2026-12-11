@@ -141,6 +141,7 @@ function IpDossier({ data }: { data: Record<string, unknown> }) {
         label="LOCATION"
         value={[geo.city, geo.region, geo.country].filter(Boolean).join(', ') || '—'}
       />
+      {geo.time_zone ? <DossierRow label="TIMEZONE" value={String(geo.time_zone)} /> : null}
       <DossierRow label="ISP" value={fmt(geo.isp)} />
       {geo.org && geo.org !== geo.isp ? <DossierRow label="ORG" value={fmt(geo.org)} /> : null}
       <DossierRow label="ASN" value={fmt(geo.as_number)} />
