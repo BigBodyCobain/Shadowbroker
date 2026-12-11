@@ -17,6 +17,7 @@ export const ZOOM_MIN = 2;
 export const ZOOM_MAX = 17;
 /** OSM.org's own default for a bare coordinate: "somewhere around here". */
 export const ZOOM_FALLBACK = 11;
+export const PIN_FOCUS_ZOOM = 10.5;
 
 const KM_PER_DEGREE = 111.32;
 

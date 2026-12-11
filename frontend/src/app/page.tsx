@@ -545,7 +545,8 @@ export default function Dashboard() {
   } | null>(null);
 
   const handleFlyTo = useCallback(
-    (lat: number, lng: number) => setFlyToLocation({ lat, lng, ts: Date.now() }),
+    (lat: number, lng: number, zoom?: number) =>
+      setFlyToLocation({ lat, lng, ...(zoom === undefined ? {} : { zoom }), ts: Date.now() }),
     [],
   );
 
