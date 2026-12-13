@@ -128,6 +128,9 @@ jobs:
             tests/test_summary_endpoint.py \
             tests/test_cyber_status_kev_dates.py \
             tests/test_ais_upstream_health.py \
+            tests/test_json_bytes.py \
+            tests/test_live_data_etag_cache.py \
+            tests/test_perf_p2_p8_p12.py::test_hashchain_flush_uses_compact_json \
             -v --tb=short
 
 
