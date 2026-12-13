@@ -356,15 +356,15 @@
     "micAria": {
       "opt-in-required": "La voix est désactivée — cliquez pour la configurer",
       "lean-unavailable": "Voix indisponible en mode allégé",
-      "idle": "Console vocale — maintenez V pour parler ou cliquez pour ouvrir",
+      "idle": "Console vocale — maintenez Ctrl pour parler ou cliquez pour ouvrir",
       "connecting": "Connexion de la liaison vocale",
-      "listening": "Écoute — relâchez V pour envoyer",
+      "listening": "Écoute — relâchez Ctrl pour envoyer",
       "thinking": "Traitement de la demande",
       "speaking": "L'agent parle",
       "error": "Défaillance de la liaison vocale",
       "quota-capped": "Plafond de coût de session atteint"
     },
-    "hint": { "ptt": "MAINTENEZ V POUR PARLER · CLIQUEZ POUR LA CONSOLE" },
+    "hint": { "ptt": "MAINTENEZ CTRL POUR PARLER · CLIQUEZ POUR LA CONSOLE" },
     "badge": {
       "txtTitle": "Mode texte — aucun fournisseur vocal",
       "noAiTitle": "Aucune IA connectée — cliquez sur VOIX pour la configurer",
@@ -381,7 +381,7 @@
       "costIncomplete": "session interrompue en pleine réponse — aucun jeton fabriqué",
       "changeModel": "Changer de modèle"
     },
-    "composer": { "placeholder": "Tapez une commande, ou maintenez V pour parler" },
+    "composer": { "placeholder": "Tapez une commande, ou maintenez Ctrl pour parler" },
     "tooltip": { "optInRequired": "Cliquez pour configurer la voix." },
     "dictation": {
       "start": "Dicter une commande",
@@ -447,7 +447,7 @@
       "clearKey": "Effacer la clé enregistrée",
       "cleared": "Clé enregistrée effacée.",
       "currentProvider": "Actif :",
-      "done": "La voix est activée — maintenez V et parlez."
+      "done": "La voix est activée — maintenez Ctrl et parlez."
     },
     "freshness": { "fresh": "direct", "stale": "vieillissant", "offline": "périmé", "unknown": "inconnu" },
     "turn": { "you": "OP", "sys": "SYS", "toolOk": "OK", "toolFail": "ÉCHEC", "faultLeadIn": "La voix a rencontré un problème :" },

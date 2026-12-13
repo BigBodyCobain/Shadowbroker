@@ -245,7 +245,6 @@ import uvicorn
 import hashlib
 import math
 import json as json_mod
-import orjson
 import socket
 from cachetools import TTLCache
 import threading
@@ -903,7 +902,7 @@ def _release_attestation_snapshot() -> dict[str, Any]:
     file_required = bool(explicit_raw)
     if candidate.exists():
         try:
-            payload = orjson.loads(candidate.read_bytes())
+            payload = json_mod.loads(candidate.read_bytes())
             if not isinstance(payload, dict):
                 raise ValueError("release attestation payload must be an object")
             source = "file"
