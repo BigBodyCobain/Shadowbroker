@@ -43,6 +43,8 @@ import { useTheme } from '@/lib/ThemeContext';
 import { PIN_CATEGORY_LABELS, PIN_CATEGORY_COLORS, type PinCategory } from '@/types/aiIntel';
 import { getAllPinIcons } from '@/components/map/pinIcons';
 import { AIIntelPinDetail } from '@/components/map/AIIntelPinDetail';
+import { PinLayerSelect } from '@/components/map/PinLayerSelect';
+import { useMarkerFormControls } from '@/components/map/useMarkerFormControls';
 
 import {
   svgPlaneCyan,
@@ -489,7 +491,9 @@ const MaplibreViewer = ({
   const [pinLabel, setPinLabel] = useState('');
   const [pinNotes, setPinNotes] = useState('');
   const [pinCategory, setPinCategory] = useState<PinCategory>('custom');
+  const [pinLayer, setPinLayer] = useState(''); // "" = ungrouped
   const [pinSaving, setPinSaving] = useState(false);
+  const pinDialogRef = useMarkerFormControls();
   const [aiIntelPins, setAiIntelPins] = useState<AIIntelPinData[]>([]);
   const [aiIntelRefreshTick, setAiIntelRefreshTick] = useState(0);
   // Currently-open AI Intel pin detail popup (pin id)
@@ -515,6 +519,7 @@ const MaplibreViewer = ({
         description: pinNotes.trim(),
         source: 'user',
         category: pinCategory,
+        layer_id: pinLayer,
       };
       if (pendingPin.entity) {
         body.entity_attachment = pendingPin.entity;
@@ -528,13 +533,14 @@ const MaplibreViewer = ({
       setPinLabel('');
       setPinNotes('');
       setPinCategory('custom');
+      setPinLayer('');
       setAiIntelRefreshTick((t) => t + 1);
       onPinPlaced?.();
     } catch (err) {
       console.error('Failed to save pin:', err);
     }
     setPinSaving(false);
-  }, [pendingPin, pinLabel, pinNotes, pinCategory, onPinPlaced]);
+  }, [pendingPin, pinLabel, pinNotes, pinCategory, pinLayer, onPinPlaced]);
 
   const showImageryReferenceOverlay =
     activeLayers.highres_satellite ||
@@ -6709,6 +6715,7 @@ const MaplibreViewer = ({
             style={{ zIndex: 9990 }}
           >
             <div
+              ref={pinDialogRef}
               className="relative"
               onClick={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
@@ -6816,6 +6823,11 @@ const MaplibreViewer = ({
                     </option>
                   ))}
                 </select>
+                <PinLayerSelect
+                  value={pinLayer}
+                  onChange={setPinLayer}
+                  className="w-full px-2 py-1.5 text-[11px] font-mono bg-black/50 border border-violet-500/30 text-white focus:border-violet-500/60 outline-none mb-1.5"
+                />
                 <input
                   ref={pinLabelInputRef}
                   type="text"
