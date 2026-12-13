@@ -27,7 +27,7 @@ def _request(path: str):
 def _json_request(path: str, payload: dict):
     from starlette.requests import Request
 
-    body = main.orjson.dumps(payload)
+    body = main.json_mod.dumps(payload).encode("utf-8")
 
     async def receive():
         return {"type": "http.request", "body": body, "more_body": False}

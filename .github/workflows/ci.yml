@@ -91,12 +91,9 @@ jobs:
           sed -E 's/ ;.*$//' "$RUNNER_TEMP/req.txt" | grep -vE '^\s*(#|$)' | sort -u > "$RUNNER_TEMP/req-all.txt"
           # A package locked at two versions (one per Python range) is a duplicate
           # requirement to pip-audit, so audit the extra versions in a second pass.
-          # orjson 3.13.0 (latest) has no fixed release yet for PYSEC-2026-4403..4406
-          # (published 2026-12-10). Remove these ignores once orjson ships a fix.
-          ORJSON_IGNORES="--ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4404 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406"
           awk -F'==' '!seen[$1]++' "$RUNNER_TEMP/req-all.txt" > "$RUNNER_TEMP/req-audit.txt"
           awk -F'==' 'seen[$1]++' "$RUNNER_TEMP/req-all.txt" > "$RUNNER_TEMP/req-audit-extra.txt"
-          uvx --python 3.11 --with "filelock>=4.2.1" pip-audit -r "$RUNNER_TEMP/req-audit.txt" --no-deps --disable-pip --progress-spinner off $ORJSON_IGNORES
+          uvx --python 3.11 --with "filelock>=4.2.1" pip-audit -r "$RUNNER_TEMP/req-audit.txt" --no-deps --disable-pip --progress-spinner off
           if [ -s "$RUNNER_TEMP/req-audit-extra.txt" ]; then
             uvx --python 3.11 --with "filelock>=4.2.1" pip-audit -r "$RUNNER_TEMP/req-audit-extra.txt" --no-deps --disable-pip --progress-spinner off
           fi
@@ -131,6 +128,9 @@ jobs:
             tests/test_summary_endpoint.py \
             tests/test_cyber_status_kev_dates.py \
             tests/test_ais_upstream_health.py \
+            tests/test_json_bytes.py \
+            tests/test_live_data_etag_cache.py \
+            tests/test_perf_p2_p8_p12.py::test_hashchain_flush_uses_compact_json \
             -v --tb=short
 
 

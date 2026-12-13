@@ -397,7 +397,7 @@ def get_latest_data_deepcopy_snapshot() -> DashboardData:
     """Deep-copy the full dashboard for callers that need an isolated mutate-safe snap.
 
     Prefer ``get_latest_data_refs_snapshot`` / ``get_latest_data_subset_refs`` on
-    read-only hot paths (legacy ``/api/live-data`` uses refs + orjson).
+    read-only hot paths (legacy ``/api/live-data`` uses refs + compact JSON).
 
     The per-value deepcopy runs OUTSIDE ``_data_lock`` so a large clone cannot
     block fetcher writers (#375). The store contract is replace-don't-mutate,
@@ -438,7 +438,7 @@ def get_latest_data_refs_snapshot() -> DashboardData:
     """Return a shallow dict of all top-level store refs (read-only callers).
 
     Copies the mapping under the lock without deep-copying values. Safe for
-    orjson serialization and other read-only consumers; callers MUST NOT
+    JSON serialization and other read-only consumers; callers MUST NOT
     mutate nested objects.
     """
     with _data_lock:
