@@ -358,13 +358,13 @@
       "lean-unavailable": "Voice unavailable in mesh lean mode",
       "idle": "Voice console — hold Ctrl to talk or click to open",
       "connecting": "Connecting voice link",
-      "listening": "Listening — release V to send",
+      "listening": "Listening — release Ctrl to send",
       "thinking": "Processing request",
       "speaking": "Agent speaking",
       "error": "Voice link fault",
       "quota-capped": "Session cost cap reached"
     },
-    "hint": { "ptt": "HOLD V TO SPEAK · CLICK FOR CONSOLE" },
+    "hint": { "ptt": "HOLD CTRL TO SPEAK · CLICK FOR CONSOLE" },
     "badge": {
       "txtTitle": "Text mode — no voice provider",
       "noAiTitle": "No AI connected — click VOICE to set up",
