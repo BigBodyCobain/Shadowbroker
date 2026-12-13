@@ -108,7 +108,7 @@ def test_live_data_fast_delta_mode(client, monkeypatch):
     assert data["deltas"]["ships"]["delete"] == ["20"]
 
 
-def test_hashchain_flush_uses_orjson_compact(tmp_path, monkeypatch):
+def test_hashchain_flush_uses_compact_json(tmp_path, monkeypatch):
     from services.mesh import mesh_hashchain as hc
 
     monkeypatch.setattr(hc, "DATA_DIR", tmp_path)
