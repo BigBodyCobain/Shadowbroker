@@ -1,4 +1,4 @@
-"""Unit tests for ETag-keyed live-data orjson byte cache (P4)."""
+"""Unit tests for ETag-keyed live-data JSON byte cache (P4)."""
 from __future__ import annotations
 
 from routers import data as data_router

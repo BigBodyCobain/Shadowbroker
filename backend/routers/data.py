@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from limiter import limiter
 from auth import require_admin, require_local_operator
 from services.data_fetcher import update_all_data
-import orjson
+from services import json_bytes
 import json as json_mod
 
 logger = logging.getLogger(__name__)
@@ -188,16 +188,12 @@ def _sanitize_payload(value):
 
 
 def _live_data_json_bytes(payload: dict) -> bytes:
-    """Serialize dashboard payloads with the same defensive orjson options everywhere."""
-    return orjson.dumps(
-        _sanitize_payload(payload),
-        default=str,
-        option=orjson.OPT_NON_STR_KEYS,
-    )
+    """Serialize dashboard payloads with the same defensive options everywhere."""
+    return json_bytes.dumps(_sanitize_payload(payload), default=str)
 
 
 def _cached_live_data_bytes(etag: str, build_payload_fn: Callable[[], dict]) -> bytes:
-    """Return orjson bytes for etag, building+serializing only on cache miss.
+    """Return JSON bytes for etag, building+serializing only on cache miss.
 
     Cache key is the full ETag string (includes version/bbox/prefix), so a
     store version bump naturally misses without explicit invalidation.
