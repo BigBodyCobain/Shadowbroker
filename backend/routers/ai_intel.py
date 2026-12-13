@@ -96,6 +96,8 @@ class PinUpdate(BaseModel):
     description: str | None = Field(None, max_length=2000)
     category: str | None = None
     color: str | None = None
+    # Move the pin to another layer; "" moves it to ungrouped.
+    layer_id: str | None = Field(None, max_length=64)
 
 
 class PinCommentCreate(BaseModel):
@@ -233,16 +235,20 @@ async def get_pin_detail(request: Request, pin_id: str):
 @router.patch("/api/ai/pins/{pin_id}", dependencies=[Depends(require_openclaw_or_local)])
 @limiter.limit("60/minute")
 async def patch_pin(request: Request, pin_id: str, body: PinUpdate):
-    """Edit a pin's label, description, category, or color."""
-    from services.ai_pin_store import update_pin
+    """Edit a pin's label, description, category, color, or layer."""
+    from services.ai_pin_store import PinLayerError, update_pin
 
-    updated = update_pin(
-        pin_id,
-        label=body.label,
-        description=body.description,
-        category=body.category,
-        color=body.color,
-    )
+    try:
+        updated = update_pin(
+            pin_id,
+            label=body.label,
+            description=body.description,
+            category=body.category,
+            color=body.color,
+            layer_id=body.layer_id,
+        )
+    except PinLayerError as exc:
+        raise HTTPException(400, str(exc)) from exc
     if not updated:
         raise HTTPException(404, f"Pin '{pin_id}' not found")
     return {"ok": True, "pin": updated}
@@ -2628,7 +2634,7 @@ async def api_capabilities(request: Request):
                 "POST /api/ai/pins": "Create a pin (body: {lat, lng, label, category, ...})",
                 "GET /api/ai/pins": "List pins (?limit=500&category=threat&layer_id=...)",
                 "GET /api/ai/pins/{id}": "Get single pin",
-                "PATCH /api/ai/pins/{id}": "Update pin (body: {label, description, category, color})",
+                "PATCH /api/ai/pins/{id}": "Update pin (body: {label, description, category, color, layer_id}; layer_id \"\" = ungrouped)",
                 "DELETE /api/ai/pins/{id}": "Delete pin",
                 "POST /api/ai/pins/batch": "Create up to 200 pins at once (body: {pins: [...]})",
                 "GET /api/ai/pins/geojson": "Pins as GeoJSON FeatureCollection",
