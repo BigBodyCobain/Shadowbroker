@@ -477,6 +477,7 @@ def sweep_init(ip: str, cidr: int = 24, *, require_location: bool = True) -> dic
         "cidr": cidr,
         "source": geo["source"],
         "attribution": geo["attribution"],
+        "attribution_url": geo["attribution_url"],
     }
 
 

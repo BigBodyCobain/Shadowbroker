@@ -385,7 +385,11 @@ function SweepDossier({ data }: { data: Record<string, unknown> }) {
         />
       ))}
       {center && data.attribution ? (
-        <DossierRow label="SOURCE" value={String(data.attribution)} href="https://db-ip.com" />
+        <DossierRow
+          label="SOURCE"
+          value={String(data.attribution)}
+          href={data.attribution_url ? String(data.attribution_url) : undefined}
+        />
       ) : null}
     </DossierShell>
   );

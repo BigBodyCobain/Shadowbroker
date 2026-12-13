@@ -351,6 +351,7 @@ def test_subnet_sweep_center_comes_from_the_offline_database(geo, monkeypatch):
     init = lookups.sweep_init("8.8.8.8", 24)
     assert init["center"]["lat"] == 37.422 and init["center"]["asn"] == "AS15169"
     assert init["attribution"] == "IP Geolocation by DB-IP"
+    assert init["attribution_url"] == "https://db-ip.com"
 
 
 def test_subnet_sweep_keeps_going_without_a_location(geo, monkeypatch):
@@ -578,3 +579,40 @@ def test_ip_dossier_shows_the_ip2location_time_zone_and_credit(lite, monkeypatch
     assert result["geo"]["time_zone"] == "America/Los_Angeles"
     assert result["geo"]["attribution_url"] == "https://www.ip2location.com"
     assert result["geo"]["source"].startswith("IP2Location LITE")
+
+
+def test_subnet_sweep_returns_the_ip2location_credit_link(lite, monkeypatch):
+    from services.osint import lookups
+
+    _no_ip_api(monkeypatch, lookups)
+    _store_lite(lite.folder, "city", "2026-12-01")
+    _store_lite(lite.folder, "asn", "2026-12-01")
+    init = lookups.sweep_init("8.8.8.8", 24)
+    assert "IP2Location LITE database" in init["attribution"]
+    assert init["attribution_url"] == "https://www.ip2location.com"
+
+
+def test_ip2location_file_built_before_the_release_day_is_not_downloaded_again_daily(lite):
+    # The zip entry is dated 30 November, just before the 1 December release.
+    lite.server["released"] = (2026, 11, 30)
+    assert g.update_databases(DEC) == {"ok": True, "city": "2026-12-01", "asn": "2026-12-01"}
+    assert sorted(p.name for p in lite.folder.iterdir()) == [
+        "ip2location-lite-asn-2026-12-01.mmdb",
+        "ip2location-lite-db11-2026-12-01.mmdb",
+    ]
+    requests_after_first = len(lite.server["requests"])
+    assert requests_after_first == 4  # token link and signed link, for each of the two files
+    for day in (3, 7, 14):
+        assert g.update_databases(datetime(2026, 12, day, tzinfo=timezone.utc), only_existing=True)["city"] == "2026-12-01"
+    assert len(lite.server["requests"]) == requests_after_first
+    # The next release window downloads once more, then stops again.
+    lite.server["released"] = (2026, 12, 14)
+    result = g.update_databases(datetime(2026, 12, 16, tzinfo=timezone.utc))
+    assert result == {"ok": True, "city": "2026-12-15", "asn": "2026-12-15"}
+    assert len(lite.server["requests"]) == requests_after_first + 4
+    g.update_databases(datetime(2026, 12, 20, tzinfo=timezone.utc))
+    assert len(lite.server["requests"]) == requests_after_first + 4
+    assert sorted(p.name for p in lite.folder.iterdir()) == [
+        "ip2location-lite-asn-2026-12-15.mmdb",
+        "ip2location-lite-db11-2026-12-15.mmdb",
+    ]

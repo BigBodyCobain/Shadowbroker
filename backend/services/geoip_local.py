@@ -234,10 +234,13 @@ def _download(kind: str, month: str) -> bool:
                 pass
 
 
-def _download_ip2location(kind: str) -> str:
+def _download_ip2location(kind: str, release: str) -> str:
     """Fetch the current IP2Location LITE file with the download token, check it, and store it.
 
-    Returns the release date (YYYY-MM-DD). The token is never logged.
+    ``release`` is the release window at download time (the 1st or 15th, YYYY-MM-DD), and
+    the file is named for it. The zip entry's own timestamp is not used: a file built a
+    little before the 1st or 15th would be named for the previous release, and the daily
+    check would then download it again every day. The token is never logged.
     """
     import zipfile
 
@@ -292,7 +295,6 @@ def _download_ip2location(kind: str) -> str:
             member = next((i for i in archive.infolist() if i.filename.lower().endswith(".mmdb")), None)
             if member is None:
                 raise RuntimeError("no MMDB file in the IP2Location download")
-            release = _this_release(datetime(*member.date_time[:3], tzinfo=timezone.utc))
             size = 0
             with archive.open(member) as src, open(tmp_db, "wb") as out:
                 while True:
@@ -309,7 +311,7 @@ def _download_ip2location(kind: str) -> str:
         finally:
             reader.close()
         final = folder / f"{stem}-{release}.mmdb"
-        if not final.exists():  # an early check on the 1st or 15th can still get the previous release
+        if not final.exists():  # same window downloaded again (for example after the other file was removed)
             os.replace(tmp_db, final)
             logger.info("geoip: stored %s (%.0f MB)", final.name, final.stat().st_size / 1e6)
         return release
@@ -349,7 +351,7 @@ def update_databases(now: datetime | None = None, *, only_existing: bool = False
                 continue
             try:
                 if ip2location:
-                    result[kind] = _download_ip2location(kind)
+                    result[kind] = _download_ip2location(kind, month)
                     continue
                 stored = month if _download(kind, month) else None
                 if stored is None and not files:

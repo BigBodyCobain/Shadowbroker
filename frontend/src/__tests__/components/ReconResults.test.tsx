@@ -115,6 +115,38 @@ describe('sweep dossier', () => {
     expect(screen.getByText('IP Geolocation by DB-IP')).toBeTruthy();
   });
 
+  it('links the sweep credit to the default provider', () => {
+    render(
+      <ReconResults
+        tabId="sweep"
+        results={{
+          center: { city: 'Sydney', region: 'New South Wales', country: 'Australia' },
+          attribution: 'IP Geolocation by DB-IP',
+          attribution_url: 'https://db-ip.com',
+          summary: { total_hosts: 256, total_responsive: 0 },
+        }}
+      />,
+    );
+    expect(screen.getByText('IP Geolocation by DB-IP').closest('a')?.getAttribute('href')).toBe('https://db-ip.com');
+  });
+
+  it('links the sweep credit to IP2Location when IP2Location LITE is selected', () => {
+    const attribution =
+      'ShadowBroker uses the IP2Location LITE database for IP geolocation and the IP2Location ASN LITE database for autonomous system lookup (CC BY-SA 4.0)';
+    render(
+      <ReconResults
+        tabId="sweep"
+        results={{
+          center: { city: 'Mountain View', region: 'California', country: 'United States of America' },
+          attribution,
+          attribution_url: 'https://www.ip2location.com',
+          summary: { total_hosts: 256, total_responsive: 0 },
+        }}
+      />,
+    );
+    expect(screen.getByText(attribution).closest('a')?.getAttribute('href')).toBe('https://www.ip2location.com');
+  });
+
   it('still shows the scan when there is no location', () => {
     render(
       <ReconResults
