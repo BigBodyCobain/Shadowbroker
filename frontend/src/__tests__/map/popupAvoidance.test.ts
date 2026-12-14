@@ -107,6 +107,11 @@ describe('baseOffsetFor', () => {
     expect(baseOffsetFor(12, 'right')).toEqual([-12, 0]);
   });
 
+  it('rounds diagonal offsets to whole pixels', () => {
+    expect(baseOffsetFor(12, 'top-left')).toEqual([8, 8]);
+    expect(baseOffsetFor(12, 'bottom-right')).toEqual([-8, -8]);
+  });
+
   it('passes point offsets through and resolves per-anchor objects', () => {
     expect(baseOffsetFor([3, -4], 'bottom')).toEqual([3, -4]);
     expect(baseOffsetFor({ bottom: [1, 2], top: [5, 6] }, 'top')).toEqual([5, 6]);

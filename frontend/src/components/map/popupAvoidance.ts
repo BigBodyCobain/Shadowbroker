@@ -111,7 +111,7 @@ export function calloutTo(popup: Rect, target: Point): Callout | null {
 export function baseOffsetFor(offset: unknown, anchor: PopupAnchor): Point {
   if (typeof offset === 'number') {
     const n = Math.abs(offset);
-    const d = n / Math.SQRT2;
+    const d = Math.round(n / Math.SQRT2);
     switch (anchor) {
       case 'top':
         return [0, n];

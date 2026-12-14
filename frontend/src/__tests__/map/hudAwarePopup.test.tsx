@@ -115,4 +115,21 @@ describe('HudAwarePopup', () => {
     expect(popupProps[popupProps.length - 1].offset).toEqual([0, 0]);
     expect(container.querySelector('.hud-popup-callout')).toBeNull();
   });
+
+  it('measures again when a HUD column is scrolled', async () => {
+    addPanel({ left: 24, top: 96, right: 344, bottom: 740 });
+    await act(async () => {
+      render(<HudAwarePopup longitude={1} latitude={2} />);
+    });
+    expect(popupProps[popupProps.length - 1].offset).toEqual([102, 0]);
+    const zone = document.querySelector('.hud-zone') as HTMLElement;
+    (zone.firstElementChild as HTMLElement).getBoundingClientRect = () =>
+      ({ left: 24, top: 600, right: 344, bottom: 740, width: 320, height: 140 }) as DOMRect;
+    (zone as HTMLElement).getBoundingClientRect = () =>
+      ({ left: 24, top: 96, right: 344, bottom: 500, width: 320, height: 404 }) as DOMRect;
+    await act(async () => {
+      zone.dispatchEvent(new Event('scroll'));
+    });
+    expect(popupProps[popupProps.length - 1].offset).toEqual([0, 0]);
+  });
 });

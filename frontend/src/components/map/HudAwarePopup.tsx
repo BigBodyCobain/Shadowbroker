@@ -107,8 +107,10 @@ export function HudAwarePopup(props: PopupProps) {
     if (el) observer.observe(el);
     hudObservables().forEach((node) => observer.observe(node));
     const mutations = new MutationObserver(schedule);
-    document.querySelectorAll('.hud-zone').forEach((zone) => {
+    const zones = Array.from(document.querySelectorAll('.hud-zone'));
+    zones.forEach((zone) => {
       mutations.observe(zone, { childList: true, subtree: true, attributes: true });
+      zone.addEventListener('scroll', schedule, { passive: true });
     });
     return () => {
       cancelAnimationFrame(frameRef.current);
@@ -117,6 +119,7 @@ export function HudAwarePopup(props: PopupProps) {
       window.removeEventListener('resize', schedule);
       observer.disconnect();
       mutations.disconnect();
+      zones.forEach((zone) => zone.removeEventListener('scroll', schedule));
     };
   }, [map, measure]);
 
