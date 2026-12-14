@@ -177,7 +177,8 @@ export async function fetchAIIntelPin(
 
 export async function updateAIIntelPin(
   pinId: string,
-  updates: Partial<Pick<AIIntelPin, 'label' | 'description' | 'category' | 'color'>>,
+  // layer_id "" moves the pin to ungrouped.
+  updates: Partial<Pick<AIIntelPin, 'label' | 'description' | 'category' | 'color' | 'layer_id'>>,
 ): Promise<{ ok: boolean; pin: AIIntelPin }> {
   return aiPatch(`/pins/${pinId}`, updates);
 }
