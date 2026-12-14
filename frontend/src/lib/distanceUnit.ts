@@ -2,24 +2,24 @@ import { useCallback, useSyncExternalStore } from 'react';
 
 export type DistanceUnit = 'mi' | 'km';
 
-export const DISTANCE_UNIT_STORAGE_KEY = 'sb.distanceUnit';
+export const DISTANCE_UNIT_STORAGE_KEY = 'sb_distance_unit';
 
 const DEFAULT_UNIT: DistanceUnit = 'mi';
+let memoryUnit: DistanceUnit = DEFAULT_UNIT;
 const listeners = new Set<() => void>();
-
-function parseUnit(raw: string | null): DistanceUnit {
-  return raw === 'km' || raw === 'mi' ? raw : DEFAULT_UNIT;
-}
 
 export function readDistanceUnit(): DistanceUnit {
   try {
-    return parseUnit(window.localStorage.getItem(DISTANCE_UNIT_STORAGE_KEY));
+    const raw = window.localStorage.getItem(DISTANCE_UNIT_STORAGE_KEY);
+    if (raw === 'km' || raw === 'mi') return raw;
   } catch {
-    return DEFAULT_UNIT;
+    return memoryUnit;
   }
+  return memoryUnit;
 }
 
 export function writeDistanceUnit(unit: DistanceUnit): void {
+  memoryUnit = unit;
   try {
     window.localStorage.setItem(DISTANCE_UNIT_STORAGE_KEY, unit);
   } catch {

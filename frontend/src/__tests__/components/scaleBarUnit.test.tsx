@@ -1,12 +1,15 @@
 import React from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import ScaleBar from '@/components/ScaleBar';
 import { DISTANCE_UNIT_STORAGE_KEY, readDistanceUnit } from '@/lib/distanceUnit';
 
 beforeEach(() => localStorage.clear());
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 function mount() {
   return render(<ScaleBar zoom={8} latitude={52} />);
@@ -36,8 +39,30 @@ describe('scale bar distance unit', () => {
     expect(screen.getByRole('button', { name: 'KM' })).toBeTruthy();
   });
 
-  it('ignores an unrecognised stored value', () => {
-    localStorage.setItem(DISTANCE_UNIT_STORAGE_KEY, 'furlongs');
-    expect(readDistanceUnit()).toBe('mi');
+  it('ignores an unrecognised stored value', async () => {
+    vi.resetModules();
+    const fresh = await import('@/lib/distanceUnit');
+    localStorage.setItem(fresh.DISTANCE_UNIT_STORAGE_KEY, 'furlongs');
+    expect(fresh.readDistanceUnit()).toBe('mi');
+  });
+
+  it('uses the sb_ prefixed storage key', () => {
+    expect(DISTANCE_UNIT_STORAGE_KEY).toBe('sb_distance_unit');
+  });
+
+  it('still toggles when localStorage throws', async () => {
+    vi.resetModules();
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('storage disabled');
+    });
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('storage disabled');
+    });
+    const fresh = await import('@/lib/distanceUnit');
+    expect(fresh.readDistanceUnit()).toBe('mi');
+    fresh.writeDistanceUnit('km');
+    expect(fresh.readDistanceUnit()).toBe('km');
+    fresh.writeDistanceUnit('mi');
+    expect(fresh.readDistanceUnit()).toBe('mi');
   });
 });
