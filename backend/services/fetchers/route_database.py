@@ -27,12 +27,14 @@ logger = logging.getLogger(__name__)
 
 _ROUTES_URL = "https://vrs-standing-data.adsb.lol/routes.csv.gz"
 _AIRPORTS_URL = "https://vrs-standing-data.adsb.lol/airports.csv.gz"
+_AIRLINES_URL = "https://vrs-standing-data.adsb.lol/airlines.csv.gz"
 _REFRESH_INTERVAL_S = 5 * 24 * 3600
 _HTTP_TIMEOUT_S = 60
 
 _lock = threading.RLock()
 _routes_by_callsign: dict[str, dict[str, Any]] = {}
 _airports_by_icao: dict[str, dict[str, Any]] = {}
+_airline_names: dict[str, str] = {}
 _last_refresh = 0.0
 _refresh_in_progress = False
 
@@ -87,6 +89,19 @@ def _build_airport_index(rows: list[dict[str, str]]) -> dict[str, dict[str, Any]
     return index
 
 
+def _build_airline_index(rows: list[dict[str, str]]) -> dict[str, str]:
+    index: dict[str, str] = {}
+    for row in rows:
+        name = (row.get("Name") or "").strip()
+        if not name:
+            continue
+        for column in ("Code", "ICAO"):
+            code = (row.get(column) or "").strip().upper()
+            if code:
+                index.setdefault(code, name)
+    return index
+
+
 def refresh_route_database(force: bool = False) -> bool:
     """Pull routes.csv.gz + airports.csv.gz and rebuild the in-memory indexes.
 
@@ -109,7 +124,15 @@ def refresh_route_database(force: bool = False) -> bool:
         route_rows = _fetch_csv_gz(_ROUTES_URL)
         airports = _build_airport_index(airport_rows)
         routes = _build_route_index(route_rows)
+        try:
+            airline_names = _build_airline_index(_fetch_csv_gz(_AIRLINES_URL))
+        except (requests.RequestException, OSError, ValueError) as exc:
+            logger.warning("airline names refresh failed: %s", exc)
+            airline_names = None
         with _lock:
+            if airline_names is not None:
+                _airline_names.clear()
+                _airline_names.update(airline_names)
             _airports_by_icao.clear()
             _airports_by_icao.update(airports)
             _routes_by_callsign.clear()
@@ -156,11 +179,21 @@ def lookup_route(callsign: str) -> dict[str, Any] | None:
     }
 
 
+def lookup_airline_name(code: str) -> str:
+    """Resolve an airline code to its name from the standing data, or ''."""
+    key = (code or "").strip().upper()
+    if not key:
+        return ""
+    with _lock:
+        return _airline_names.get(key, "")
+
+
 def route_database_status() -> dict[str, Any]:
     with _lock:
         return {
             "last_refresh": _last_refresh,
             "routes": len(_routes_by_callsign),
             "airports": len(_airports_by_icao),
+            "airlines": len(_airline_names),
             "in_progress": _refresh_in_progress,
         }
