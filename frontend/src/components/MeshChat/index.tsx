@@ -53,7 +53,7 @@ import {
 import { useMeshChatController } from './useMeshChatController';
 import { RepBadge } from './RepBadge';
 import { MeshDirectTargetChip } from './MeshDirectTargetChip';
-import { timeAgo } from './utils';
+import { normalizeMeshDirectAddress, timeAgo } from './utils';
 import { MSG_COLORS } from './types';
 import type { MeshChatProps, Tab } from './types';
 
@@ -384,10 +384,6 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
       return;
     }
     void handleQuickCreatePublicIdentity();
-  };
-  const normalizeMeshDirectAddress = (value: string) => {
-    const compact = value.trim().replace(/^!/, '').toLowerCase();
-    return /^[0-9a-f]{8}$/.test(compact) ? `!${compact}` : '';
   };
   const handleMeshDirectTargetSubmit = () => {
     const target = normalizeMeshDirectAddress(meshAddressDraft);

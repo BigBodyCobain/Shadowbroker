@@ -149,3 +149,8 @@ export function randomBase64(bytes: number = 64): string {
 
 // ─── Gate access header cache (module singleton) ─────────────────────────────
 
+
+export function normalizeMeshDirectAddress(value: string): string {
+  const compact = String(value || '').trim().replace(/^!/, '').toLowerCase();
+  return /^[0-9a-f]{8}$/.test(compact) ? `!${compact}` : '';
+}

@@ -9,11 +9,11 @@ import { MeshDirectTargetChip } from '@/components/MeshChat/MeshDirectTargetChip
 afterEach(cleanup);
 
 describe('meshtastic direct reply composer', () => {
-  it('names the direct target and clears it on click', () => {
+  it('names the direct target and clears it from the close button', () => {
     const onClear = vi.fn();
     render(<MeshDirectTargetChip target="!abcd1234" onClear={onClear} />);
-    const chip = screen.getByRole('button', { name: /DIRECT TO !ABCD1234/ });
-    fireEvent.click(chip);
+    expect(screen.getByText(/DIRECT TO !ABCD1234/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Return to channel broadcast/ }));
     expect(onClear).toHaveBeenCalledTimes(1);
   });
 
@@ -37,7 +37,7 @@ describe('meshtastic direct reply composer', () => {
 
   it('lets the direct target chip shrink instead of crowding the input', () => {
     render(<MeshDirectTargetChip target="!abcd1234" onClear={() => {}} />);
-    const chip = screen.getByRole('button', { name: /DIRECT TO !ABCD1234/ });
+    const chip = screen.getByText(/DIRECT TO !ABCD1234/).parentElement as HTMLElement;
     expect(chip.className).toContain('min-w-0');
     expect(chip.className).not.toContain('shrink-0');
   });

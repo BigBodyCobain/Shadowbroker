@@ -188,6 +188,7 @@ import {
   jitterDelay,
   sleep,
   randomBase64,
+  normalizeMeshDirectAddress,
 } from './utils';
 import {
   getAccessRequests,
@@ -2717,7 +2718,17 @@ export function useMeshChatController({
             setTimeout(() => setSendError(''), 4000);
             return;
           }
-          const meshDestination = meshDirectTarget.trim() || 'broadcast';
+          const meshDirectTrimmed = meshDirectTarget.trim();
+          const meshDestination = meshDirectTrimmed
+            ? normalizeMeshDirectAddress(meshDirectTrimmed)
+            : 'broadcast';
+          if (!meshDestination) {
+            setInputValue(msg);
+            setLastSendTime(0);
+            setSendError('direct target is not a valid node address');
+            setTimeout(() => setSendError(''), 4000);
+            return;
+          }
           const payload = {
             message: msg,
             destination: meshDestination,
@@ -4432,8 +4443,13 @@ export function useMeshChatController({
   }, [disableWormholeForPublicMesh, enableMeshMqttBridge]);
 
   const handleReplyToMeshAddress = useCallback((address: string) => {
-    const target = String(address || '').trim();
-    if (!target) return;
+    const target = normalizeMeshDirectAddress(address);
+    if (!target) {
+      setSendError('cannot reply directly: sender has no valid node address');
+      setTimeout(() => setSendError(''), 4000);
+      setSenderPopup(null);
+      return;
+    }
     setMeshDirectTarget(target);
     setMeshAddressDraft(target);
     setMeshView('channel');
