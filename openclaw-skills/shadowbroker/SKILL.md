@@ -331,6 +331,7 @@ await sb.send_command("osint_sweep", {"ip": "1.2.3.4", "cidr": 24})
 | `mac` | `mac` | Vendor OUI lookup |
 | `github` | `username` | Public profile metadata |
 | `leaks` | `email` | Breach exposure check |
+| `darkeye` | `domain` | Ransomware leak-site, breach, lead-list and stealer records (HaveIBeenRansom and Breach House keys) |
 | `sweep_init` | `ip`, `cidr` | Passive geolocation context for a sweep target |
 
 ### 2. Pin Placement (AI Intel Map Layer)

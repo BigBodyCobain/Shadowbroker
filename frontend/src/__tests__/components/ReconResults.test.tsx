@@ -70,6 +70,50 @@ describe('IP dossier with the VPNDetection opt-in on', () => {
   });
 });
 
+describe('DarkEye dossier', () => {
+  it('lists each record with its product and category and says the domain was sent', () => {
+    const results = {
+      domain: 'example.com',
+      source: 'DarkEye',
+      source_url: 'https://darkeye.io',
+      configured: true,
+      total: 2,
+      products: [
+        { product: 'HaveIBeenRansom', status: 'ok', count: 1, truncated: false },
+        { product: 'Breach House', status: 'ok', count: 1, truncated: true },
+      ],
+      records: [
+        { product: 'HaveIBeenRansom', category: 'ransomware', id: '101', title: 'Example Corp', group: 'akira', discovered: '2026-11-02 10:00:00' },
+        { product: 'Breach House', category: 'stealer', id: 'st-1', website: 'example.com' },
+      ],
+    };
+    render(<ReconResults tabId="darkeye" results={results} />);
+    expect(screen.getByText('RANSOMWARE · HaveIBeenRansom')).toBeTruthy();
+    expect(screen.getByText('Example Corp · akira · 2026-11-02')).toBeTruthy();
+    expect(screen.getByText('STEALER · Breach House')).toBeTruthy();
+    expect(screen.getByText('1 record(s), more available')).toBeTruthy();
+    const sent = screen.getByText('Domain sent to DarkEye').closest('a');
+    expect(sent?.getAttribute('href')).toBe('https://darkeye.io');
+  });
+
+  it('says which key is missing and does not claim the domain was sent', () => {
+    const results = {
+      domain: 'example.com',
+      source: 'DarkEye',
+      configured: false,
+      total: 0,
+      products: [
+        { product: 'HaveIBeenRansom', status: 'not configured', env_key: 'DARKEYE_HIBR_API_KEY' },
+        { product: 'Breach House', status: 'not configured', env_key: 'DARKEYE_BREACHHOUSE_API_KEY' },
+      ],
+      records: [],
+    };
+    render(<ReconResults tabId="darkeye" results={results} />);
+    expect(screen.getByText('Not configured (DARKEYE_HIBR_API_KEY)')).toBeTruthy();
+    expect(screen.queryByText('Domain sent to DarkEye')).toBeNull();
+  });
+});
+
 describe('sweep dossier', () => {
   it('shows the location and credit when there is one', () => {
     render(

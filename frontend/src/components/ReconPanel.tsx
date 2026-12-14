@@ -18,6 +18,7 @@ type TabId =
   | 'mac'
   | 'github'
   | 'leaks'
+  | 'darkeye'
   | 'sweep';
 
 const TABS: Array<{
@@ -38,6 +39,7 @@ const TABS: Array<{
   { id: 'mac', label: 'MAC', param: 'mac', path: 'mac' },
   { id: 'github', label: 'GITHUB', param: 'username', path: 'github' },
   { id: 'leaks', label: 'LEAKS', param: 'email', path: 'leaks' },
+  { id: 'darkeye', label: 'DARKEYE', param: 'domain', path: 'darkeye' },
   { id: 'sweep', label: 'IP SWEEP', param: 'ip', path: 'sweep' },
 ];
 

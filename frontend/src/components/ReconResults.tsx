@@ -288,6 +288,55 @@ function LeaksDossier({ data }: { data: Record<string, unknown> }) {
   );
 }
 
+function DarkEyeDossier({ data }: { data: Record<string, unknown> }) {
+  const records = asArray(data.records) as Array<Record<string, unknown>>;
+  const products = asArray(data.products) as Array<Record<string, unknown>>;
+  return (
+    <DossierShell title="DARKEYE DOSSIER">
+      <DossierRow label="DOMAIN" value={fmt(data.domain)} highlight="cyan" />
+      <DossierRow label="RECORDS" value={fmt(data.total)} highlight={records.length ? 'red' : 'green'} />
+      {products.map((p) => (
+        <DossierRow
+          key={String(p.product)}
+          label={String(p.product).toUpperCase()}
+          value={
+            p.status === 'ok'
+              ? `${fmt(p.count)} record(s)${p.truncated ? ', more available' : ''}`
+              : p.status === 'error'
+                ? fmt(p.error)
+                : `Not configured (${fmt(p.env_key)})`
+          }
+          highlight={p.status === 'error' ? 'amber' : undefined}
+        />
+      ))}
+      {data.configured ? (
+        <DossierRow
+          label="SOURCE"
+          value={`Domain sent to ${fmt(data.source)}`}
+          href={data.source_url ? String(data.source_url) : undefined}
+          highlight="amber"
+        />
+      ) : null}
+      {records.length > 0 && (
+        <>
+          <SectionLabel>RECORDS</SectionLabel>
+          {records.slice(0, 25).map((r, i) => (
+            <DossierRow
+              key={`${r.product}-${r.category}-${r.id ?? i}`}
+              label={`${String(r.category).toUpperCase()} · ${r.product}`}
+              value={[r.title || r.website || r.id, r.group, r.discovered ? String(r.discovered).slice(0, 10) : null]
+                .filter(Boolean)
+                .map((v) => fmt(v))
+                .join(' · ')}
+              highlight="red"
+            />
+          ))}
+        </>
+      )}
+    </DossierShell>
+  );
+}
+
 function MacDossier({ data }: { data: Record<string, unknown> }) {
   return (
     <DossierShell title="MAC DOSSIER">
@@ -438,6 +487,8 @@ export default function ReconResults({
       return <CveDossier data={data} />;
     case 'leaks':
       return <LeaksDossier data={data} />;
+    case 'darkeye':
+      return <DarkEyeDossier data={data} />;
     case 'mac':
       return <MacDossier data={data} />;
     case 'threats':

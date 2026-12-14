@@ -18,6 +18,7 @@ _OSINT_TOOLS: dict[str, str] = {
     "mac": "mac",
     "github": "username",
     "leaks": "email",
+    "darkeye": "domain",
     "sweep_init": "ip",
 }
 
@@ -81,6 +82,8 @@ def run_osint_lookup(tool: str, args: dict[str, Any]) -> dict[str, Any]:
         return lookups.lookup_github(_require_str(args, "username", "user", "query", "value"))
     if name == "leaks":
         return lookups.lookup_leaks(_require_str(args, "email", "query", "value"))
+    if name == "darkeye":
+        return lookups.lookup_darkeye(_require_str(args, "domain", "query", "value"))
     if name == "sweep_init":
         ip = _require_str(args, "ip", "query", "value")
         cidr = args.get("cidr", 24)

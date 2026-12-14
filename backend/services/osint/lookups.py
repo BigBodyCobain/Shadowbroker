@@ -435,6 +435,132 @@ def lookup_leaks(email: str) -> dict[str, Any]:
     return {"email": email, "found": False, "sources": [], "timestamp": _now_iso()}
 
 
+_DARKEYE_HIBR_URL = "https://haveibeenransom.com/api/metadata/domain"
+_DARKEYE_BREACH_HOUSE_URL = "https://breach.house/api/v1/search"
+_DARKEYE_HIBR_DATASETS = ("ransomware", "breach")
+_DARKEYE_HIBR_MAX_PAGES = 2
+_DARKEYE_BREACH_HOUSE_LIMIT = 25
+# Breach House section -> category, so both products use the same category names.
+_DARKEYE_BREACH_HOUSE_SECTIONS = {"ransomware": "ransomware", "breaches": "breach", "leads": "lead", "stealers": "stealer"}
+
+
+class _DarkEyeError(Exception):
+    pass
+
+
+def _darkeye_get(product: str, url: str, key: str) -> Any:
+    try:
+        resp = fetch_with_curl(url, timeout=8, headers={"Accept": "application/json", "Authorization": f"Bearer {key}"})
+    except OSError as exc:  # includes the open circuit breaker
+        raise _DarkEyeError(f"{product} is unreachable") from exc
+    if resp.status_code in (401, 403):
+        raise _DarkEyeError(f"{product} rejected the API key")
+    if resp.status_code == 429:
+        raise _DarkEyeError(f"{product} rate limit reached")
+    if resp.status_code != 200:
+        raise _DarkEyeError(f"{product} returned HTTP {resp.status_code}")
+    try:
+        return resp.json()
+    except Exception as exc:
+        raise _DarkEyeError(f"{product} returned invalid JSON") from exc
+
+
+def _darkeye_record(product: str, category: str, item: dict[str, Any]) -> dict[str, Any]:
+    item_id = item.get("id", item.get("victim_id"))
+    return {
+        "product": product,
+        "category": category,
+        "id": str(item_id) if item_id is not None else None,
+        "title": item.get("post_title"),
+        "website": item.get("website"),
+        "group": item.get("group_name"),
+        "country": item.get("country"),
+        "discovered": item.get("discovered"),
+    }
+
+
+def _darkeye_hibr(domain: str, key: str) -> tuple[list[dict[str, Any]], bool]:
+    records: list[dict[str, Any]] = []
+    truncated = False
+    for dataset in _DARKEYE_HIBR_DATASETS:
+        seen: set[str] = set()
+        for page in range(1, _DARKEYE_HIBR_MAX_PAGES + 1):
+            data = _darkeye_get("HaveIBeenRansom", f"{_DARKEYE_HIBR_URL}/{quote(domain)}/{page}?dataset={dataset}", key)
+            if isinstance(data, dict) and data.get("success") is False:
+                raise _DarkEyeError(str(data.get("message") or "HaveIBeenRansom reported an error"))
+            if not isinstance(data, dict) or not isinstance(data.get("results"), list):
+                raise _DarkEyeError("HaveIBeenRansom returned an unexpected response")
+            for item in data["results"]:
+                if not isinstance(item, dict):
+                    continue
+                record = _darkeye_record("HaveIBeenRansom", dataset, item)
+                if record["id"] is not None:
+                    if record["id"] in seen:
+                        continue
+                    seen.add(record["id"])
+                records.append(record)
+            if not (data.get("pagination") or {}).get("has_next"):
+                break
+        else:
+            truncated = True
+    return records, truncated
+
+
+def _darkeye_breach_house(domain: str, key: str) -> tuple[list[dict[str, Any]], bool]:
+    data = _darkeye_get(
+        "Breach House", f"{_DARKEYE_BREACH_HOUSE_URL}?q={quote(domain)}&limit={_DARKEYE_BREACH_HOUSE_LIMIT}", key
+    )
+    if not isinstance(data, dict):
+        raise _DarkEyeError("Breach House returned an unexpected response")
+    records: list[dict[str, Any]] = []
+    truncated = False
+    for section, category in _DARKEYE_BREACH_HOUSE_SECTIONS.items():
+        block = data.get(section)
+        if not isinstance(block, dict) or not isinstance(block.get("results"), list):
+            raise _DarkEyeError(f"Breach House returned an unexpected {section} section")
+        truncated = truncated or int(block.get("total") or 0) > len(block["results"])
+        records.extend(_darkeye_record("Breach House", category, item) for item in block["results"] if isinstance(item, dict))
+    return records, truncated
+
+
+def lookup_darkeye(domain: str) -> dict[str, Any]:
+    """Ransomware leak-site, breach, lead-list and stealer records for a domain from DarkEye.
+
+    Opt-in through the operator's keys: a product without a key is skipped and,
+    with neither key set, the domain is not sent anywhere.
+    """
+    domain = (domain or "").strip().lower().rstrip(".")
+    if not validate_domain(domain):
+        raise ValueError("Invalid domain format")
+    products = [
+        ("HaveIBeenRansom", "DARKEYE_HIBR_API_KEY", _darkeye_hibr),
+        ("Breach House", "DARKEYE_BREACHHOUSE_API_KEY", _darkeye_breach_house),
+    ]
+    results: dict[str, Any] = {
+        "domain": domain,
+        "source": "DarkEye",
+        "source_url": "https://darkeye.io",
+        "records": [],
+        "products": [],
+        "timestamp": _now_iso(),
+    }
+    for product, env_key, search in products:
+        key = str(os.environ.get(env_key, "")).strip()
+        if not key:
+            results["products"].append({"product": product, "status": "not configured", "env_key": env_key})
+            continue
+        try:
+            records, truncated = search(domain, key)
+        except _DarkEyeError as exc:
+            results["products"].append({"product": product, "status": "error", "error": str(exc)})
+            continue
+        results["records"].extend(records)
+        results["products"].append({"product": product, "status": "ok", "count": len(records), "truncated": truncated})
+    results["configured"] = any(p["status"] != "not configured" for p in results["products"])
+    results["total"] = len(results["records"])
+    return results
+
+
 def sweep_init(ip: str, cidr: int = 24, *, require_location: bool = True) -> dict[str, Any]:
     """Location context for a subnet sweep.
 
