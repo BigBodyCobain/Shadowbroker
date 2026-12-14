@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { MeshDirectTargetChip } from '@/components/MeshChat/MeshDirectTargetChip';
 import { useMeshChatController } from '@/components/MeshChat/useMeshChatController';
-import { normalizeMeshDirectAddress } from '@/components/MeshChat/utils';
+import { normalizeMeshDirectAddress, resolveMeshDestination } from '@/components/MeshChat/utils';
 
 afterEach(cleanup);
 
@@ -20,6 +20,22 @@ describe('normalizeMeshDirectAddress', () => {
     expect(normalizeMeshDirectAddress('!abcd123')).toBe('');
     expect(normalizeMeshDirectAddress('!abcd12345')).toBe('');
     expect(normalizeMeshDirectAddress('!ghijklmn')).toBe('');
+  });
+});
+
+describe('resolveMeshDestination', () => {
+  it('broadcasts only when no direct target is set', () => {
+    expect(resolveMeshDestination('')).toEqual({ ok: true, destination: 'broadcast' });
+    expect(resolveMeshDestination('   ')).toEqual({ ok: true, destination: 'broadcast' });
+  });
+
+  it('sends a valid direct target to its normalized node id', () => {
+    expect(resolveMeshDestination('ABCD1234')).toEqual({ ok: true, destination: '!abcd1234' });
+  });
+
+  it('refuses an invalid direct target instead of falling back to broadcast', () => {
+    expect(resolveMeshDestination('LongFast')).toEqual({ ok: false });
+    expect(resolveMeshDestination('!abcd123')).toEqual({ ok: false });
   });
 });
 
