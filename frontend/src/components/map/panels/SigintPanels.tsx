@@ -13,6 +13,7 @@ import { validateEventPayload } from '@/mesh/meshSchema';
 
 const MESH_NODE_ID_RE = /^![0-9a-f]{8}$/i;
 const PUBLIC_MESH_ADDRESS_KEY = 'sb_public_meshtastic_address';
+const PUBLIC_MESH_ACK_KEY = 'sb_public_meshtastic_notice_ack';
 
 function isMeshtasticNodeId(value: string | undefined | null): boolean {
   return !!value && MESH_NODE_ID_RE.test(value.trim());
@@ -34,6 +35,24 @@ function readStoredPublicMeshAddress(): string {
   }
 }
 
+function readPublicMeshAck(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(PUBLIC_MESH_ACK_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writePublicMeshAck(ack: boolean): void {
+  try {
+    if (ack) window.localStorage.setItem(PUBLIC_MESH_ACK_KEY, '1');
+    else window.localStorage.removeItem(PUBLIC_MESH_ACK_KEY);
+  } catch {
+    return;
+  }
+}
+
 /** Inline send-message form for SIGINT popups — routes via MeshRouter */
 export function SigintSendForm({
   destination,
@@ -49,7 +68,8 @@ export function SigintSendForm({
   const [msg, setMsg] = useState('');
   const [status, setStatus] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
   const [detail, setDetail] = useState('');
-  const [warningAck, setWarningAck] = useState(false);
+  const [warningAck, setWarningAck] = useState(readPublicMeshAck);
+  const [noticeOpen, setNoticeOpen] = useState(false);
   const [publicMeshAddress, setPublicMeshAddress] = useState('');
 
   const isMesh = source === 'meshtastic';
@@ -194,7 +214,19 @@ export function SigintSendForm({
   return (
     <div className="mt-2 pt-1.5 border-t border-[var(--border-primary)]/30">
       <div className="text-[11px] text-[#666] tracking-widest mb-1">{label}</div>
-      {isMesh && (
+      {isMesh && warningAck && !noticeOpen && (
+        <div className="mb-1.5 flex items-center justify-between rounded border border-amber-500/20 bg-amber-950/10 px-2 py-1 text-[11px] text-amber-200/70">
+          <span>Public mesh acknowledged</span>
+          <button
+            type="button"
+            onClick={() => setNoticeOpen(true)}
+            className="underline hover:text-amber-100"
+          >
+            Read notice
+          </button>
+        </div>
+      )}
+      {isMesh && (!warningAck || noticeOpen) && (
         <div className="mb-1.5 rounded border border-amber-500/30 bg-amber-950/20 px-2 py-1.5">
           <div className="text-[11px] text-amber-300 tracking-widest">
             PUBLIC MESH NOTICE
@@ -212,7 +244,12 @@ export function SigintSendForm({
             <input
               type="checkbox"
               checked={warningAck}
-              onChange={(e) => setWarningAck(e.target.checked)}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                setWarningAck(checked);
+                writePublicMeshAck(checked);
+                if (checked) setNoticeOpen(false);
+              }}
               className="mt-[1px]"
             />
             <span>I understand this message is public and not private.</span>
