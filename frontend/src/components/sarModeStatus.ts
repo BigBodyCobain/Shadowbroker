@@ -18,3 +18,12 @@ export async function fetchSarModeBActive(
     return null;
   }
 }
+
+export function storeSarChoice(choice: 'b_active' | null): void {
+  try {
+    if (choice) localStorage.setItem(SAR_CHOICE_STORAGE_KEY, choice);
+    else localStorage.removeItem(SAR_CHOICE_STORAGE_KEY);
+  } catch {
+    return;
+  }
+}

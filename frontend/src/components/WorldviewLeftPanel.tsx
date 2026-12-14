@@ -57,7 +57,7 @@ import DisplayMenu, { SENSOR_CODE } from '@/components/DisplayMenu';
 import type { MapStyle } from '@/lib/layerPreferences';
 import { useTranslation } from '@/i18n';
 import SarModeChooserModal from './SarModeChooserModal';
-import { fetchSarModeBActive, SAR_CHOICE_STORAGE_KEY } from './sarModeStatus';
+import { fetchSarModeBActive, storeSarChoice } from './sarModeStatus';
 import KiwiSdrConsentDialog from './ui/KiwiSdrConsentDialog';
 import { extractGtAlerts } from '@/lib/gtAlerts';
 import { malwareSourceLabel } from '@/lib/malwareFeedLabel';
@@ -867,18 +867,10 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
       const modeBOn = await fetchSarModeBActive(API_BASE);
       if (modeBOn === null || cancelled) return;
       if (modeBOn && sarChoice !== 'b_active') {
-        try {
-          localStorage.setItem(SAR_CHOICE_STORAGE_KEY, 'b_active');
-        } catch {
-          // ignore
-        }
+        storeSarChoice('b_active');
         setSarChoice('b_active');
       } else if (!modeBOn && sarChoice === 'b_active') {
-        try {
-          localStorage.removeItem(SAR_CHOICE_STORAGE_KEY);
-        } catch {
-          // ignore
-        }
+        storeSarChoice(null);
         setSarChoice(null);
       }
     };
@@ -1930,11 +1922,7 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
                                     ) {
                                       void fetchSarModeBActive(API_BASE).then((modeBOn) => {
                                         if (modeBOn) {
-                                          try {
-                                            localStorage.setItem(SAR_CHOICE_STORAGE_KEY, 'b_active');
-                                          } catch {
-                                            // ignore
-                                          }
+                                          storeSarChoice('b_active');
                                           setSarChoice('b_active');
                                           setActiveLayers((prev: ActiveLayers) => ({
                                             ...prev,
