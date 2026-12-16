@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   AltitudeObjectsLayer,
   buildLodMesh,
+  cullInstances,
   dropGhosts,
   lazyGroup,
   aircraftObjectsSteps,
@@ -1718,5 +1719,50 @@ describe('altitudeObjectsLayer', () => {
       // Every triangle kept faces up.
       for (let i = 0; i < flat.length; i += 21) expect(flat[i + 5]).toBeGreaterThan(0.5);
     }
+  });
+
+  it('hands the GPU only the aircraft on screen, and never drops one that shows', () => {
+    const N = 36;
+    const now = 1000;
+    // A flat camera: mercator x/y around (0.5, 0.5), 0.05 wide, straight to the screen.
+    const F = [40, 0, 0, 0, 0, -40, 0, 0, 0, 0, 1, 0, -20, 20, 0, 1];
+    const view = { M: F, F, t: 0, W: 1000, H: 1000, eye: null, now, metresPerPx: 2000 };
+    const make = (list: { x: number; y: number; speed?: number; t0?: number; empty?: boolean; fade?: boolean }[]) => {
+      const buf = new Float32Array(list.length * N);
+      list.forEach((p, i) => {
+        const o = i * N;
+        buf[o + 2] = 1;
+        buf[o + 3] = 1;
+        buf[o + 12] = p.x;
+        buf[o + 13] = p.y;
+        buf[o + 26] = p.empty ? -1 : i;
+        buf[o + 32] = p.speed ?? 0;
+        buf[o + 33] = p.t0 ?? now;
+        if (p.fade) {
+          buf[o + 30] = now;
+          buf[o + 35] = -2;
+        }
+      });
+      return buf;
+    };
+    const list = [
+      { x: 0.5, y: 0.5 }, // on screen
+      { x: 0.9, y: 0.5 }, // far off it
+      { x: 0.528, y: 0.5 }, // just off the edge: kept, it has size
+      { x: 0.5, y: 0.5, empty: true }, // a free slot
+      { x: 0.535, y: 0.5, speed: 250 / 6371008, t0: now - 800 }, // 200 px off when reported, may have flown in
+      { x: 0.535, y: 0.5 }, // the same place, not moving
+      { x: 0.9, y: 0.9, fade: true }, // fading in: still drawn where it was
+      { x: 0.9, y: 0.9 }, // selected
+    ];
+    const buf = make(list);
+    const out = new Float32Array(buf.length);
+    const r = cullInstances(buf, view, out, 7);
+    const kept = Array.from({ length: r.count }, (_, i) => out[i * N + 26]);
+    expect(kept).toEqual([0, 2, 4, 6, 7]);
+    expect(r.sel).toBe(4);
+    // Behind the planet: left out.
+    const globe = { ...view, eye: [0, 0, -3] as [number, number, number] };
+    expect(cullInstances(make([{ x: 0.5, y: 0.5 }]), globe, out).count).toBe(0);
   });
 });

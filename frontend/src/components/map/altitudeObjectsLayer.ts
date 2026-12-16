@@ -13,6 +13,10 @@
  * screen positions are kept for click and hover picking.
  */
 import { isGrounded } from '@/lib/aircraftGrounded';
+import { bladeXY, box, fin, loft, slab, TINT, type MeshBuilder, type Vec3 } from '@/components/map/meshKit';
+import { aircraftSilhouette, buildAircraftMesh } from '@/components/map/aircraftMeshes';
+import { AIRCRAFT_MESHES, aircraftShape, isAircraftMesh, isHeliMesh, realMetres, type AircraftMesh } from '@/components/map/aircraftTypes';
+import { buildSatelliteMesh, meshForSatellite, SATELLITE_MESHES, type SatelliteMesh } from '@/components/map/satelliteMeshes';
 import type { CustomLayerInterface, CustomRenderMethodInput, Map as MaplibreMap } from 'maplibre-gl';
 import type * as GeoJSON from 'geojson';
 
@@ -25,7 +29,9 @@ const ISS_NORAD = 25544;
 /** Crewed stations: the ISS and China's Tianhe core module. */
 const STATION_NORADS = new Set([ISS_NORAD, 48274]);
 
-export type AltitudeMesh = 'satellite' | 'station' | 'plane' | 'heli';
+export type AltitudeMesh = SatelliteMesh | AircraftMesh;
+
+const isSatellite = (mesh: AltitudeMesh): mesh is SatelliteMesh => !isAircraftMesh(mesh);
 
 export type AltitudeObject = {
   lng: number;
@@ -154,7 +160,7 @@ export function satelliteObjects(fc: FC, baseTimeMs?: number): AltitudeObject[] 
         ? // The speed is relative to the Earth at the satellite's own radius, not the ground's.
           { speedRadS: (Number(props.spd) * KNOT_MPS) / (EARTH_RADIUS_M + altKm * 1000), baseTimeMs: base }
         : {}),
-      mesh: station ? 'station' : 'satellite',
+      mesh: station ? 'station' : meshForSatellite(props.mission, name),
       color: isISS ? hexToRgb('#ffdd00')! : (hexToRgb(String(props.color ?? '')) ?? [0.8, 0.82, 0.86]),
       props,
     });
@@ -391,7 +397,8 @@ export function* aircraftObjectsSteps(
     // Parked and taxiing aircraft pile up at airports: smaller and fainter than those flying.
     const parked = altM <= 0 && (spd || 0) < 40;
     // Some feeds tag airliners with a helicopter icon: nothing above 6 km or 200 kt is one.
-    const heli = heliIcon && altM <= 6000 && (spd || 0) <= 200;
+    const shape = aircraftShape(props.model, icon, altM <= 6000 && (spd || 0) <= 200);
+    const heli = isHeliMesh(shape.mesh);
     // Nothing is on the ground at 200 kt or more: 0 ft there is a missing height (else it
     // would skim the terrain for minutes). Estimated from its speed; the layer keeps the
     // height it last had when it has one.
@@ -414,14 +421,14 @@ export function* aircraftObjectsSteps(
       lat: p[1],
       altM,
       headingDeg: Number(props.rotation) || 0,
-      mesh: heli ? 'heli' : 'plane',
+      mesh: shape.mesh,
       // On the ground: grey. Small helicopters in dim colours vanish on the navy map: lift them.
       color: parked
         ? hexToRgb(GROUNDED_GREY)!
         : heli
           ? lighten(colourForIcon(icon), 0.25)
           : colourForIcon(icon),
-      scale: (/Potus/i.test(icon) ? 1.35 : 1) * (parked ? 0.5 : 1),
+      scale: shape.size * (/Potus/i.test(icon) ? 1.35 : 1) * (parked ? 0.5 : 1),
       alpha: parked ? 0.55 : 1,
       // Anything at 40 kt or more moves, however low (helicopters, take-off and landing runs).
       ...(baseTimeMs != null && Number(props.spd) >= 40 && Number(props.spd) <= MAX_AIRCRAFT_KNOTS
@@ -438,7 +445,6 @@ export function* aircraftObjectsSteps(
 
 // ─── Maths ──────────────────────────────────────────────────────────────────
 
-type Vec3 = [number, number, number];
 type Vec4 = [number, number, number, number];
 type Mat4 = ArrayLike<number>;
 
@@ -515,106 +521,11 @@ export function hiddenByPlanet(eye: Vec3, point: Vec3, radius = 0.9999): boolean
 // Local frame: x = right, y = forward (nose / heading), z = up (away from Earth).
 // Each vertex: position (3), normal (3), tint (1: 0 = object colour, 1 = panel colour).
 
-type MeshBuilder = number[];
-
-function tri(out: MeshBuilder, a: Vec3, b: Vec3, c: Vec3, tint: number) {
-  const u: Vec3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-  const v: Vec3 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-  const n: Vec3 = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-  const len = Math.hypot(n[0], n[1], n[2]) || 1;
-  for (const p of [a, b, c]) out.push(p[0], p[1], p[2], n[0] / len, n[1] / len, n[2] / len, tint);
-}
-
-/** Convex polygon (counter-clockwise seen from +z) extruded between z0 and z1. */
-function slab(out: MeshBuilder, polyIn: [number, number][], z0: number, z1: number, tint: number) {
-  // Accept either winding: make it counter-clockwise so every face points outwards.
-  let area = 0;
-  for (let i = 0; i < polyIn.length; i++) {
-    const [x0, y0] = polyIn[i];
-    const [x1, y1] = polyIn[(i + 1) % polyIn.length];
-    area += x0 * y1 - x1 * y0;
-  }
-  const poly = area < 0 ? [...polyIn].reverse() : polyIn;
-  const top = poly.map(([x, y]) => [x, y, z1] as Vec3);
-  const bot = poly.map(([x, y]) => [x, y, z0] as Vec3);
-  for (let i = 1; i + 1 < poly.length; i++) {
-    tri(out, top[0], top[i], top[i + 1], tint);
-    tri(out, bot[0], bot[i + 1], bot[i], tint);
-  }
-  for (let i = 0; i < poly.length; i++) {
-    const j = (i + 1) % poly.length;
-    tri(out, bot[i], bot[j], top[j], tint);
-    tri(out, bot[i], top[j], top[i], tint);
-  }
-}
-
-/** Polygon in the y/z plane (counter-clockwise seen from +x) extruded between x0 and x1. */
-function fin(out: MeshBuilder, poly: [number, number][], x0: number, x1: number, tint: number) {
-  const tmp: MeshBuilder = [];
-  // Build in a swapped frame (y→x, z→y, x→z), then rotate back: keeps one extrusion routine.
-  slab(tmp, poly, x0, x1, tint);
-  for (let i = 0; i < tmp.length; i += 7) {
-    const [px, py, pz, nx, ny, nz, t] = tmp.slice(i, i + 7);
-    out.push(pz, px, py, nz, nx, ny, t);
-  }
-}
-
-function box(out: MeshBuilder, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, tint: number) {
-  slab(out, [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], z0, z1, tint);
-}
-
-/**
- * A rounded body along the y axis: elliptical cross-sections [y, half width, bottom z, top z]
- * from nose to tail, joined into a closed shell (ends capped).
- */
-function loft(out: MeshBuilder, stations: [number, number, number, number][], tint: number, segs = 10) {
-  const rings = stations.map(([y, hw, zb, zt]) => {
-    const zc = (zb + zt) / 2;
-    const hz = (zt - zb) / 2;
-    return Array.from({ length: segs }, (_, i) => {
-      const a = (i / segs) * Math.PI * 2;
-      return [Math.cos(a) * hw, y, zc + Math.sin(a) * hz] as Vec3;
-    });
-  });
-  for (let r = 0; r + 1 < rings.length; r++) {
-    const a = rings[r];
-    const b = rings[r + 1];
-    for (let i = 0; i < segs; i++) {
-      const j = (i + 1) % segs;
-      // Outward winding with y decreasing from ring r to r + 1 (nose to tail).
-      tri(out, a[i], b[i], b[j], tint);
-      tri(out, a[i], b[j], a[j], tint);
-    }
-  }
-  const capAt = (ring: Vec3[], flip: boolean) => {
-    const c: Vec3 = [0, ring[0][1], ring.reduce((t, p) => t + p[2], 0) / ring.length];
-    for (let i = 0; i < segs; i++) {
-      const j = (i + 1) % segs;
-      if (flip) tri(out, c, ring[j], ring[i], tint);
-      else tri(out, c, ring[i], ring[j], tint);
-    }
-  };
-  capAt(rings[0], true);
-  capAt(rings[rings.length - 1], false);
-}
-
-/** A thin blade in the x/y plane, centred on (cx, cy), at angle a, from -L to +L. */
-function bladeXY(cx: number, cy: number, a: number, L: number, w: number): [number, number][] {
-  const c = Math.cos(a);
-  const s = Math.sin(a);
-  return [
-    [cx - L * c - w * s, cy - L * s + w * c],
-    [cx + L * c - w * s, cy + L * s + w * c],
-    [cx + L * c + w * s, cy + L * s - w * c],
-    [cx - L * c + w * s, cy - L * s - w * c],
-  ];
-}
-
 /**
  * Low-detail aircraft for zoomed-out views, where thousands are a few pixels each: a bold
  * flat silhouette (a plane, or a helicopter) that still reads as one at a few pixels.
  */
-export function buildLodMesh(kind: 'plane' | 'heli', topsOnly = false): Float32Array {
+export function buildLodMesh(kind: AircraftMesh, topsOnly = false): Float32Array {
   const m: MeshBuilder = [];
   if (kind === 'heli') {
     // Teardrop body, tail boom with a fin bar, and a four-blade rotor
@@ -622,6 +533,8 @@ export function buildLodMesh(kind: 'plane' | 'heli', topsOnly = false): Float32A
     slab(m, [[-0.045, -0.86], [0.045, -0.86], [0.05, -0.15], [-0.05, -0.15]], -0.02, 0.04, 0);
     slab(m, [[-0.17, -0.8], [0.17, -0.8], [0.17, -0.73], [-0.17, -0.73]], -0.02, 0.04, 0);
     for (let i = 0; i < 2; i++) slab(m, bladeXY(0, 0.05, Math.PI / 4 + (i * Math.PI) / 2, 0.62, 0.035), 0.05, 0.07, 2);
+  } else if (kind !== 'plane') {
+    for (const v of aircraftSilhouette(kind)) m.push(v);
   } else {
     // Fuselage, swept wings and tailplane, bolder than the full model.
     slab(m, [[-0.09, -0.58], [0.09, -0.58], [0.09, 0.45], [0, 0.64], [-0.09, 0.45]], -0.03, 0.05, 0);
@@ -798,6 +711,8 @@ const TAXI_RATE = 25 / EARTH_RADIUS_M;
 /** Smallest a selected satellite is drawn (px). */
 const SEL_SAT_PX = 26;
 const LOD_ZOOM = 5.2;
+/** Below this zoom (about 20 px each) aircraft are drawn with a simpler version of their model. */
+const MID_ZOOM = 7.6;
 /** Below this zoom silhouettes are a few pixels: drawn from their tops alone. */
 const FLAT_LOD_ZOOM = 3.5;
 /** Dead-reckoning window of an aircraft moving on the ground (s). */
@@ -825,59 +740,40 @@ const LOD_AREA_MATCH = 0.95; // where a full plane model reaches ~12 px, so the 
 /** Drawn back to front within one model, so wings and panels go before the body. */
 function buildMesh(kind: AltitudeMesh): Float32Array {
   const m: MeshBuilder = [];
-  if (kind === 'satellite' || kind === 'station') {
-    const span = kind === 'station' ? 1.0 : 0.85;
-    box(m, -0.22, 0.22, -0.025, 0.025, -0.025, 0.025, 0); // strut
-    slab(m, [[0.24, -0.2], [span, -0.2], [span, 0.2], [0.24, 0.2]], -0.015, 0.015, 1);
-    slab(m, [[-span, -0.2], [-0.24, -0.2], [-0.24, 0.2], [-span, 0.2]], -0.015, 0.015, 1);
-    if (kind === 'station') {
-      slab(m, [[-0.2, 0.3], [0.2, 0.3], [0.2, 0.75], [-0.2, 0.75]], -0.015, 0.015, 1);
-      slab(m, [[-0.2, -0.75], [0.2, -0.75], [0.2, -0.3], [-0.2, -0.3]], -0.015, 0.015, 1);
-    }
-    box(m, -0.16, 0.16, -0.16, 0.16, -0.2, 0.2, 0); // bus
-    box(m, -0.05, 0.05, -0.05, 0.05, 0.2, 0.32, 0); // antenna mast
-  } else if (kind === 'heli') {
-    // Rounded cabin pod, nose at +y, narrowing into the tail boom
-    loft(m, [
-      [0.42, 0.015, -0.03, 0.0],
-      [0.38, 0.09, -0.11, 0.05],
-      [0.3, 0.145, -0.15, 0.11],
-      [0.16, 0.17, -0.16, 0.15],
-      [0.0, 0.17, -0.16, 0.16],
-      [-0.14, 0.14, -0.13, 0.15],
-      [-0.24, 0.08, -0.05, 0.12],
-      [-0.3, 0.05, 0.0, 0.1],
-    ], 0);
-    loft(m, [
-      [-0.29, 0.045, 0.01, 0.095],
-      [-0.6, 0.032, 0.035, 0.085],
-      [-0.9, 0.02, 0.05, 0.08],
-    ], 0, 8);
-    // Windscreen (tint 1: glass blue) over the nose
-    slab(m, [[-0.1, 0.34], [0.1, 0.34], [0.15, 0.2], [0.13, 0.12], [-0.13, 0.12], [-0.15, 0.2]], 0.06, 0.135, 1);
-    // Tail fin, horizontal stabiliser and a two-blade tail rotor on the fin's side
-    fin(m, [[-0.82, 0.07], [-0.93, 0.07], [-0.98, 0.27], [-0.9, 0.27]], -0.012, 0.012, 0);
-    box(m, -0.17, 0.17, -0.78, -0.72, 0.05, 0.065, 0);
-    fin(m, bladeXY(-0.93, 0.18, Math.PI / 4, 0.11, 0.014), 0.016, 0.026, 2);
-    fin(m, bladeXY(-0.93, 0.18, -Math.PI / 4, 0.11, 0.014), 0.016, 0.026, 2);
-    // Skids on struts
-    for (const sx of [-1, 1]) {
-      box(m, sx > 0 ? 0.13 : -0.16, sx > 0 ? 0.16 : -0.13, -0.2, 0.3, -0.27, -0.24, 0);
-      box(m, sx > 0 ? 0.1 : -0.14, sx > 0 ? 0.14 : -0.1, 0.14, 0.17, -0.25, -0.13, 0);
-      box(m, sx > 0 ? 0.1 : -0.14, sx > 0 ? 0.14 : -0.1, -0.1, -0.07, -0.25, -0.12, 0);
-    }
-    // Rotor mast and four main rotor blades (tint 2: light grey, always shown)
-    box(m, -0.025, 0.025, 0.0, 0.05, 0.15, 0.22, 0);
-    for (let i = 0; i < 2; i++) slab(m, bladeXY(0, 0.025, Math.PI / 4 + (i * Math.PI) / 2, 0.64, 0.028), 0.215, 0.23, 2);
-  } else {
-    slab(m, [[0.08, 0.12], [0.62, -0.14], [0.62, -0.24], [0.08, -0.1]], -0.015, 0.015, 0); // right wing
-    slab(m, [[-0.08, 0.12], [-0.08, -0.1], [-0.62, -0.24], [-0.62, -0.14]], -0.015, 0.015, 0); // left wing
-    slab(m, [[0.04, -0.4], [0.24, -0.5], [0.24, -0.56], [0.04, -0.52]], -0.01, 0.01, 0);
-    slab(m, [[-0.04, -0.4], [-0.04, -0.52], [-0.24, -0.56], [-0.24, -0.5]], -0.01, 0.01, 0);
-    fin(m, [[-0.56, 0.05], [-0.4, 0.05], [-0.5, 0.28], [-0.58, 0.28]], -0.012, 0.012, 0); // tail fin
-    // Fuselage with a pointed nose
-    slab(m, [[-0.075, -0.56], [0.075, -0.56], [0.075, 0.42], [0, 0.6], [-0.075, 0.42]], -0.06, 0.07, 0);
+  if (isSatellite(kind)) return buildSatelliteMesh(kind);
+  if (kind !== 'heli') return buildAircraftMesh(kind);
+  // Rounded cabin pod, nose at +y, narrowing into the tail boom
+  loft(m, [
+    [0.42, 0.015, -0.03, 0.0],
+    [0.38, 0.09, -0.11, 0.05],
+    [0.3, 0.145, -0.15, 0.11],
+    [0.16, 0.17, -0.16, 0.15],
+    [0.0, 0.17, -0.16, 0.16],
+    [-0.14, 0.14, -0.13, 0.15],
+    [-0.24, 0.08, -0.05, 0.12],
+    [-0.3, 0.05, 0.0, 0.1],
+  ], 0);
+  loft(m, [
+    [-0.29, 0.045, 0.01, 0.095],
+    [-0.6, 0.032, 0.035, 0.085],
+    [-0.9, 0.02, 0.05, 0.08],
+  ], 0, 8);
+  // Windscreen (tint 1: glass blue) over the nose
+  slab(m, [[-0.1, 0.34], [0.1, 0.34], [0.15, 0.2], [0.13, 0.12], [-0.13, 0.12], [-0.15, 0.2]], 0.06, 0.135, TINT.dark);
+  // Tail fin, horizontal stabiliser and a two-blade tail rotor on the fin's side
+  fin(m, [[-0.82, 0.07], [-0.93, 0.07], [-0.98, 0.27], [-0.9, 0.27]], -0.012, 0.012, 0);
+  box(m, -0.17, 0.17, -0.78, -0.72, 0.05, 0.065, 0);
+  fin(m, bladeXY(-0.93, 0.18, Math.PI / 4, 0.11, 0.014), 0.016, 0.026, 2);
+  fin(m, bladeXY(-0.93, 0.18, -Math.PI / 4, 0.11, 0.014), 0.016, 0.026, 2);
+  // Skids on struts
+  for (const sx of [-1, 1]) {
+    box(m, sx > 0 ? 0.13 : -0.16, sx > 0 ? 0.16 : -0.13, -0.2, 0.3, -0.27, -0.24, 0);
+    box(m, sx > 0 ? 0.1 : -0.14, sx > 0 ? 0.14 : -0.1, 0.14, 0.17, -0.25, -0.13, 0);
+    box(m, sx > 0 ? 0.1 : -0.14, sx > 0 ? 0.14 : -0.1, -0.1, -0.07, -0.25, -0.12, 0);
   }
+  // Rotor mast and four main rotor blades (tint 2: light grey, always shown)
+  box(m, -0.025, 0.025, 0.0, 0.05, 0.15, 0.22, 0);
+  for (let i = 0; i < 2; i++) slab(m, bladeXY(0, 0.025, Math.PI / 4 + (i * Math.PI) / 2, 0.64, 0.028), 0.215, 0.23, 2);
   return new Float32Array(m);
 }
 
@@ -1139,7 +1035,7 @@ void main() {
   float s = px / max(ppu, 1e-12);
   vec3 pos = a_pos;
   vec3 nrm = a_normal;
-  if (!aircraft && a_tint > 0.5 && u_occlude > 0.5) {
+  if (!aircraft && a_tint > 0.2 && a_tint < 1.1 && u_occlude > 0.5) {
     // Solar panels turn about the strut (model x) towards the camera, so a satellite near
     // the horizon still shows its panels instead of a thin edge-on line.
     vec3 v = u_eye - P;
@@ -1158,8 +1054,15 @@ void main() {
 
   vec3 n = normalize(nrm);
   float panel = a_tint > 0.5 && a_tint < 1.5 ? 1.0 : 0.0;
-  bool rotor = a_tint > 1.5;
+  bool rotor = aircraft && a_tint > 1.5 && a_tint < 2.5;
   vec3 base = mix(mix(i_color.rgb, GROUND_GREY, rs), u_panel, panel);
+  bool glow = !aircraft && (a_tint > 5.5 || (a_tint > 0.2 && a_tint < 0.5));
+  // Aircraft: engines and struts a lighter shade of its colour, glass and intakes a dark one.
+  if (aircraft && a_tint > 2.5) base = a_tint < 3.5 ? mix(base, vec3(1.0), 0.38) : base * 0.22;
+  if (!aircraft && a_tint > 6.5) base = mix(base, vec3(1.0), 0.3);
+  if (!aircraft && a_tint > 2.5 && !glow) {
+    base = a_tint < 3.5 ? vec3(0.84, 0.88, 0.94) : a_tint < 4.5 ? vec3(0.95, 0.7, 0.3) : vec3(0.06, 0.08, 0.12);
+  }
   if (sel) base = base + (1.0 - base) * 0.35;
   vec3 rgb;
   if (aircraft) {
@@ -1172,12 +1075,13 @@ void main() {
     // A selected satellite stays readable even inside Earth's shadow.
     // Sunlight where it is drawn now (it moves hundreds of km between reports).
     float sun = sunlit(P);
-    float lit = sel ? max(sun, 0.85) : sun;
+    float lit = sel || glow ? max(sun, 0.85) : sun;
     float d = max(dot(n, i_light.xyz), 0.0);
-    rgb = base * mix(0.36, 0.55 + 0.7 * d, lit) + panel * lit * pow(d, 6.0) * 0.45;
-    // In eclipse: mostly drained of colour (panels too), darker, with a cool cast.
+    rgb = base * mix(0.74 + 0.3 * max(n.z, 0.0), 0.6 + 0.7 * d, lit) + panel * lit * pow(d, 6.0) * 0.45;
+    // In eclipse: part drained of colour (panels too), darker, with a cool cast, but the
+    // shape and colour still tell what it is.
     float lum = dot(rgb, vec3(0.3, 0.59, 0.11));
-    rgb = mix(mix(vec3(lum), rgb, 0.4) * vec3(0.62, 0.78, 1.3) * 0.85, rgb, lit);
+    rgb = mix(mix(vec3(lum), rgb, 0.95) * vec3(0.8, 0.84, 1.0) * 0.85, rgb, lit);
     // In Earth's shadow a faint cool rim on the edges turned from the camera keeps it
     // findable against space without lighting it up.
     if (u_occlude > 0.5) {
@@ -1289,43 +1193,44 @@ function lerpZoom(zoom: number, stops: [number, number][]): number {
 
 /** On-screen length of each model in CSS pixels, by zoom, close to the old icon sizes. */
 function modelPixels(mesh: AltitudeMesh, zoom: number): number {
-  switch (mesh) {
-    case 'station':
-      return lerpZoom(zoom, [
-        [0, 18],
-        [4, 24],
-        [8, 32],
-      ]);
-    case 'satellite':
-      return lerpZoom(zoom, [
-        [0, 11],
-        [4, 14],
-        [8, 20],
-      ]);
-    case 'heli':
-      return lerpZoom(zoom, [
-        [0, 5.5],
-        [2, 6],
-        [3, 7.5],
-        [5, 11],
-        [8, 22],
-        [11, 26],
-        [14, 24],
-      ]);
-    default:
-      // Small while zoomed out, where thousands of aircraft overlap; full size from zoom 8.
-      return lerpZoom(zoom, [
-        [0, 4],
-        [2, 5],
-        [3, 6.5],
-        [4.5, 10],
-        [6, 15],
-        [8, 22],
-        // Close up a little smaller again, so queues at gates and holding points stay apart.
-        [11, 27],
-        [14, 24],
-      ]);
+  if (isSatellite(mesh) && mesh !== 'station') {
+    return lerpZoom(zoom, [
+      [0, 12],
+      [2.5, 14],
+      [4, 20],
+      [8, 34],
+    ]);
   }
+  if (mesh === 'station') {
+    return lerpZoom(zoom, [
+      [0, 18],
+      [4, 28],
+      [8, 46],
+    ]);
+  }
+  if (isHeliMesh(mesh)) {
+    return lerpZoom(zoom, [
+      [0, 5.5],
+      [2, 6],
+      [3, 7.5],
+      [5, 12],
+      [8, 27],
+      [11, 34],
+      [14, 28],
+    ]);
+  }
+  // Small while zoomed out, where thousands of aircraft overlap; full size from zoom 8.
+  return lerpZoom(zoom, [
+    [0, 4],
+    [2, 5],
+    [3, 6.5],
+    [4.5, 10],
+    [6, 16],
+    [8, 27],
+    // Close up a little smaller again, so queues at gates and holding points stay apart.
+    [11, 33],
+    [14, 28],
+  ]);
 }
 
 /**
@@ -1356,7 +1261,7 @@ export function sunlitFraction(p: Vec3, sun: Vec3): number {
 
 // ─── Layer ──────────────────────────────────────────────────────────────────
 
-const MESH_ORDER: AltitudeMesh[] = ['satellite', 'station', 'heli', 'plane'];
+const MESH_ORDER: AltitudeMesh[] = [...SATELLITE_MESHES, ...AIRCRAFT_MESHES];
 /** Per-object instance data: up+k, east+cos, north+sin, mercator, colour, light, misc. */
 const INSTANCE_FLOATS = 36;
 const PANEL_RGB: Vec3 = [0.16, 0.4, 0.92];
@@ -1408,9 +1313,9 @@ type Camera = {
  * is (airliner 32 m, helicopter 14 m), parked ones included, at the view's latitude.
  */
 function realAircraftPx(kind: AltitudeMesh, zoom: number, lat: number): number {
-  if (zoom < 12 || (kind !== 'plane' && kind !== 'heli')) return 0;
+  if (zoom < 12 || !isAircraftMesh(kind)) return 0;
   const metresPerPx = (40_075_016 * Math.max(0.05, Math.cos(lat * DEG))) / (512 * 2 ** zoom);
-  return ((kind === 'heli' ? 14 : 32) / metresPerPx) * smoothstep(12, 13, zoom);
+  return (realMetres(kind) / metresPerPx) * smoothstep(12, 13, zoom);
 }
 
 function smoothstep(a: number, b: number, x: number): number {
@@ -1507,7 +1412,7 @@ function frameAt(lng: number, lat: number): [Vec3, Vec3, Vec3] {
 }
 /** A low aircraft's report interval (seconds), or 0 for everything else. */
 function lowWindow(o: AltitudeObject): number {
-  if (o.mesh !== 'plane' && o.mesh !== 'heli') return 0;
+  if (!isAircraftMesh(o.mesh)) return 0;
   return o.travelS ?? (o.altM < LOW_ALT_M ? LOW_WINDOW_S : CRUISE_WINDOW_S);
 }
 const trackIds = new WeakMap<AltitudeObject, string>();
@@ -1515,7 +1420,7 @@ const trackIds = new WeakMap<AltitudeObject, string>();
 const trackId = (o: AltitudeObject) => {
   let id = trackIds.get(o);
   if (id === undefined) {
-    id = `${o.mesh === 'plane' || o.mesh === 'heli' ? 'a' : 's'}:${o.props?.id}`;
+    id = `${isAircraftMesh(o.mesh) ? 'a' : 's'}:${o.props?.id}`;
     trackIds.set(o, id);
   }
   return id;
@@ -1595,7 +1500,7 @@ function writeInstance(out: Float32Array, o: number, obj: AltitudeObject, index:
   const sh = Math.sin(h);
   const k = 1 + obj.altM / EARTH_RADIUS_M;
   const mUnit = 1 / (2 * Math.PI * Math.cos(phi)); // mercator units per Earth radius here
-  const aircraft = obj.mesh === 'plane' || obj.mesh === 'heli';
+  const aircraft = isAircraftMesh(obj.mesh);
   const orbit = aircraft ? { size: 1, alpha: 1 } : orbitStyle(obj.altM);
   out[o] = up[0];
   out[o + 1] = up[1];
@@ -1661,8 +1566,69 @@ type MeshGpu = {
     scale: number;
     /** Tops only, below FLAT_LOD_ZOOM. */
     flat: { vao: WebGLVertexArrayObject; vbo: WebGLBuffer; count: number };
+    /** The simpler model, below MID_ZOOM (the generic helicopter has only the full one). */
+    mid: { vao: WebGLVertexArrayObject; vbo: WebGLBuffer; count: number } | null;
   };
+  /** Aircraft only: the same models over a buffer of just the aircraft on screen (zoomed in). */
+  near?: { inst: WebGLBuffer; full: WebGLVertexArrayObject; mid: WebGLVertexArrayObject | null; count: number; sel: number };
 };
+
+/** The camera, as far as deciding what is on screen goes. */
+export type CullView = {
+  M: ArrayLike<number>;
+  F: ArrayLike<number>;
+  /** 1: globe camera, 0: MapLibre's flat one, between: the blend of both. */
+  t: number;
+  W: number;
+  H: number;
+  eye: Vec3 | null;
+  now: number;
+  metresPerPx: number;
+};
+
+/**
+ * Copies the instances that can be on screen from `buf` to `out`, in order, and returns how
+ * many there are and where instance `selSlot` went (-1: none). Works from each one's reported
+ * position with room for how far it can have moved since, so it needs no trigonometry and
+ * never drops one that shows; a few just off screen are kept.
+ */
+export function cullInstances(buf: Float32Array, view: CullView, out: Float32Array, selSlot = -1): { count: number; sel: number } {
+  const { M, F, t, W, H, eye, now } = view;
+  // Pixels per Earth radius, doubled: tilted views draw what is near the camera larger.
+  const pxPerRad = (2 * EARTH_RADIUS_M) / view.metresPerPx;
+  let count = 0;
+  let sel = -1;
+  for (let o = 0, slot = 0; o + INSTANCE_FLOATS <= buf.length; o += INSTANCE_FLOATS, slot++) {
+    if (slot !== selSlot) {
+      if (buf[o + 26] < 0) continue; // an empty slot
+      // Fading in after a jump, it is still drawn where it was too: keep it.
+      const fading = buf[o + 35] < 0 && now < buf[o + 30] - buf[o + 35] + 1;
+      if (!fading) {
+        const k = buf[o + 3];
+        const x = buf[o] * k;
+        const y = buf[o + 1] * k;
+        const z = buf[o + 2] * k;
+        const moved = buf[o + 32] * Math.min(900, Math.max(0, now - buf[o + 33])) + Math.abs(buf[o + 28]) + Math.abs(buf[o + 29]) + Math.abs(buf[o + 34]);
+        // Well beyond the horizon.
+        if (eye && x * eye[0] + y * eye[1] + z * eye[2] < 0.8 - moved * 2) continue;
+        const at = (r: number) => {
+          const g = M[r] * x + M[4 + r] * y + M[8 + r] * z + M[12 + r];
+          if (t > 0.999) return g;
+          const f = F[r] * buf[o + 12] + F[4 + r] * buf[o + 13] + F[8 + r] * buf[o + 15] + F[12 + r];
+          return t < 0.001 ? f : f + (g - f) * t;
+        };
+        const w = at(3);
+        // Behind the camera.
+        if (w <= 0) continue;
+        const room = moved * pxPerRad + 100;
+        if (Math.abs(at(0) / w) > 1 + (2 * room) / W || Math.abs(at(1) / w) > 1 + (2 * room) / H) continue;
+      }
+    } else sel = count;
+    out.set(buf.subarray(o, o + INSTANCE_FLOATS), count * INSTANCE_FLOATS);
+    count++;
+  }
+  return { count, sel };
+}
 
 export class AltitudeObjectsLayer implements CustomLayerInterface {
   readonly id = ALTITUDE_LAYER_ID;
@@ -1717,6 +1683,8 @@ export class AltitudeObjectsLayer implements CustomLayerInterface {
   private dirty = true;
   private resized = new Set<AltitudeMesh>(MESH_ORDER);
   private placed: Placed[] = [];
+  /** Reused for the instances on screen, see cullInstances. */
+  private nearScratch = new Float32Array(0);
   private placedGen = -1;
   private camera: Camera | null = null;
   private selected: { type: string; id: string } | null = null;
@@ -1944,7 +1912,7 @@ export class AltitudeObjectsLayer implements CustomLayerInterface {
     // Only satellites are sunlit; aircraft keep their instance data.
     this.changedGroups = new Set();
     this.groups.forEach((g, i) => {
-      if (g.some((o) => o.mesh === 'satellite' || o.mesh === 'station')) {
+      if (g.some((o) => isSatellite(o.mesh))) {
         this.groupCache.delete(g);
         this.changedGroups.add(i);
       }
@@ -2000,7 +1968,7 @@ export class AltitudeObjectsLayer implements CustomLayerInterface {
    */
   private holdImpossibleJump(o: AltitudeObject, prev: { lng: number; lat: number; alt: number; h: number; speed: number; t0: number; rej?: [number, number] } | undefined): [number, number] | undefined {
     if (!prev || o.baseTimeMs == null || !(o.speedRadS! > 0) || !(prev.speed > 0)) return undefined;
-    if (o.mesh !== 'plane' && o.mesh !== 'heli') return undefined;
+    if (!isAircraftMesh(o.mesh)) return undefined;
     if (prev.lng === o.lng && prev.lat === o.lat) return undefined;
     const dist = greatCircleM(prev.lng, prev.lat, o.lng, o.lat);
     if (dist < 50_000) return undefined;
@@ -2031,7 +1999,7 @@ export class AltitudeObjectsLayer implements CustomLayerInterface {
       this.catchAcc.set(group, acc);
     }
     const { gaps, leads } = acc;
-    const feed = String(group.find((o) => o.mesh === 'plane' || o.mesh === 'heli')?.props?.type ?? '');
+    const feed = String(group.find((o) => isAircraftMesh(o.mesh))?.props?.type ?? '');
     const delay = feed ? (this.feedDelay.get(feed) ?? 0) : 0;
     const reportEvery = (feed && this.reportEvery.get(feed)) || LOW_WINDOW_S;
     for (let gi = from; gi < Math.min(to, group.length); gi++) {
@@ -2046,7 +2014,7 @@ export class AltitudeObjectsLayer implements CustomLayerInterface {
       const rej = this.holdImpossibleJump(o, this.tracks.get(id));
       let t0 = o.baseTimeMs != null ? (o.baseTimeMs - EPOCH_MS) / 1000 : now;
       const speed = o.speedRadS ?? 0;
-      const aircraft = o.mesh === 'plane' || o.mesh === 'heli';
+      const aircraft = isAircraftMesh(o.mesh);
       const prev = this.tracks.get(id);
       if (aircraft && speed > 0 && o.baseTimeMs != null) {
         // A position seen before (heading or speed may have changed) keeps its time; a new
@@ -2062,7 +2030,7 @@ export class AltitudeObjectsLayer implements CustomLayerInterface {
       const slowLow =
         aircraft &&
         o.altM < SLOW_LOW_ALT_M &&
-        (o.mesh === 'heli' || (speed > 0 && (speed * EARTH_RADIUS_M) / KNOT_MPS < SLOW_LOW_KT));
+        (isHeliMesh(o.mesh) || (speed > 0 && (speed * EARTH_RADIUS_M) / KNOT_MPS < SLOW_LOW_KT));
       let trust = prev?.trust ?? (slowLow ? SLOW_LOW_TRUST : 1);
       // A position seen before keeps its time, so it keeps the window it got when it first
       // arrived too: sized again now, from an age that has grown since, it came out longer
@@ -2085,7 +2053,7 @@ export class AltitudeObjectsLayer implements CustomLayerInterface {
       // So is a fixed-wing aircraft a few metres up at take-off or landing speed (ADS-B
       // heights step by 25 ft): given a full window, one 6 m above Denver's runway at 143 kt
       // skimmed the ground 10 km past it.
-      const rolling = aircraft && speed > 0 && (o.altM <= 0 || (o.mesh === 'plane' && o.altM < SKIM_ALT_M));
+      const rolling = aircraft && speed > 0 && (o.altM <= 0 || (!isHeliMesh(o.mesh) && o.altM < SKIM_ALT_M));
       if (rolling) {
         low = Math.min(low, GROUND_ROLL_S);
         if ((o.alpha ?? 1) === 1) o.alpha = ROLL_ALPHA;
@@ -2136,7 +2104,7 @@ export class AltitudeObjectsLayer implements CustomLayerInterface {
         }
         o.altGlide = prev.ag;
       } else if (prev && drawn) {
-        if (speed > 0 && (o.mesh === 'plane' || o.mesh === 'heli') && t0 > prev.t0) gaps.push(t0 - prev.t0);
+        if (speed > 0 && isAircraftMesh(o.mesh) && t0 > prev.t0) gaps.push(t0 - prev.t0);
         // Where it is drawn now under the old report (exactly as the shader places it), and
         // where the new report would draw it.
         // Where it is drawn now: read from its instance data (exactly what the shader draws),
@@ -2159,7 +2127,7 @@ export class AltitudeObjectsLayer implements CustomLayerInterface {
         }
         // Aircraft climb and descend between reports: glide the height change in at a climb
         // rate (15 m/s), as the ground correction glides.
-        const aircraftObj = o.mesh === 'plane' || o.mesh === 'heli';
+        const aircraftObj = isAircraftMesh(o.mesh);
         const dk = oldK - (1 + o.altM / EARTH_RADIUS_M);
         if (aircraftObj && Math.abs(dk) * EARTH_RADIUS_M > 30) {
           o.altGlide = [dk, Math.min(120, Math.max(CATCH_UP_S, (1.5 * Math.abs(dk) * EARTH_RADIUS_M) / 15))];
@@ -2213,7 +2181,7 @@ export class AltitudeObjectsLayer implements CustomLayerInterface {
         // Fast movers (satellites) are corrected further at each report: allow about 30 s of
         // their motion to glide too, rather than jump.
         // Satellites, with their less regular reports, may glide and catch up further.
-        const sat = o.mesh === 'satellite' || o.mesh === 'station';
+        const sat = isSatellite(o.mesh);
         // Where it was drawn, as an offset from where the new report draws it now: the copy
         // that fades out there while it fades in (when the two are not half a world apart).
         const ghostAt = (): AltitudeObject['catchUp'] => {
@@ -2961,6 +2929,54 @@ export class AltitudeObjectsLayer implements CustomLayerInterface {
     return best ? { props: best.obj.props, x: best.x, y: best.y } : null;
   }
 
+  /**
+   * Where every object of one type is on screen in the last frame (CSS pixels), leaving out
+   * those behind the planet or off screen, for markers drawn over the map. Only that type is
+   * worked out, so it is cheap enough for every frame.
+   */
+  screenPointsOf(type: string): {
+    points: { props: Record<string, unknown>; x: number; y: number; r: number }[];
+    /** One object is selected and drawn alone. */
+    othersHidden: boolean;
+  } {
+    const points: { props: Record<string, unknown>; x: number; y: number; r: number }[] = [];
+    const cam = this.camera;
+    if (!cam) return { points, othersHidden: false };
+    const { M, F, t, W, H, eye, now, zoom, wRef } = cam;
+    const P: Vec3 = [0, 0, 0];
+    const M2: [number, number] = [0, 0];
+    for (const kind of MESH_ORDER) {
+      const buf = this.byMesh.get(kind);
+      if (!buf) continue;
+      for (let o = 0; o < buf.length; o += INSTANCE_FLOATS) {
+        const idx = buf[o + 26];
+        const obj = idx < 0 ? undefined : this.objects[idx];
+        if (!obj || obj.props.type !== type || obj.leavingUntil != null) continue;
+        moveInstance(buf, o, now, P, M2);
+        const k = drawnK(buf, o, now);
+        P[0] *= k;
+        P[1] *= k;
+        P[2] *= k;
+        if (eye && hiddenByPlanet(eye, P)) continue;
+        const z = flatZ(buf, o, k);
+        const at = (r: number) => {
+          const g = M[r] * P[0] + M[4 + r] * P[1] + M[8 + r] * P[2] + M[12 + r];
+          const f = F[r] * M2[0] + F[4 + r] * M2[1] + F[8 + r] * z + F[12 + r];
+          return t > 0.999 ? g : t < 0.001 ? f : f + (g - f) * t;
+        };
+        const w = at(3);
+        if (w <= 1e-9) continue;
+        const x = ((at(0) / w + 1) / 2) * W;
+        const y = ((1 - at(1) / w) / 2) * H;
+        if (x < -40 || y < -40 || x > W + 40 || y > H + 40) continue;
+        // Its size as the shader draws it (satellites).
+        const px = modelPixels(kind, zoom) * buf[o + 24] * Math.min(1.2, Math.max(0.7, Math.sqrt(wRef / w)));
+        points.push({ props: obj.props, x, y, r: Math.max(px, 9) * 0.88 });
+      }
+    }
+    return { points, othersHidden: !!this.selShown };
+  }
+
   /** CPU mirror of the vertex shader's placement, for hit-testing. */
   private updatePlaced() {
     const cam = this.camera;
@@ -3064,12 +3080,10 @@ export class AltitudeObjectsLayer implements CustomLayerInterface {
         g.vertexAttribDivisor(3 + i, 1);
       }
     };
-    const modelVao = (data: Float32Array, inst: WebGLBuffer) => {
+    const vaoOver = (vbo: WebGLBuffer, inst: WebGLBuffer) => {
       const vao = g.createVertexArray()!;
-      const vbo = g.createBuffer()!;
       g.bindVertexArray(vao);
       g.bindBuffer(g.ARRAY_BUFFER, vbo);
-      g.bufferData(g.ARRAY_BUFFER, data, g.STATIC_DRAW);
       g.enableVertexAttribArray(0);
       g.vertexAttribPointer(0, 3, g.FLOAT, false, 28, 0);
       g.enableVertexAttribArray(1);
@@ -3077,21 +3091,27 @@ export class AltitudeObjectsLayer implements CustomLayerInterface {
       g.enableVertexAttribArray(2);
       g.vertexAttribPointer(2, 1, g.FLOAT, false, 28, 24);
       bindInstances(inst);
-      return { vao, vbo, count: data.length / 7 };
+      return vao;
     };
-    const lodMesh = { plane: buildLodMesh('plane'), heli: buildLodMesh('heli') };
-    const flatLodMesh = { plane: buildLodMesh('plane', true), heli: buildLodMesh('heli', true) };
+    const modelVao = (data: Float32Array, inst: WebGLBuffer) => {
+      const vbo = g.createBuffer()!;
+      g.bindBuffer(g.ARRAY_BUFFER, vbo);
+      g.bufferData(g.ARRAY_BUFFER, data, g.STATIC_DRAW);
+      return { vao: vaoOver(vbo, inst), vbo, count: data.length / 7 };
+    };
     for (const kind of MESH_ORDER) {
       const data = buildMesh(kind);
       const inst = g.createBuffer()!;
       const { vao, vbo } = modelVao(data, inst);
       // The silhouette grows to the full model's footprint by the switch, so it does not jump.
+      const lodData = isAircraftMesh(kind) ? buildLodMesh(kind) : null;
       const lod =
-        kind === 'plane' || kind === 'heli'
+        lodData && isAircraftMesh(kind)
           ? {
-              ...modelVao(lodMesh[kind], inst),
-              scale: (LOD_AREA_MATCH * footprint(data)) / footprint(lodMesh[kind]),
-              flat: modelVao(flatLodMesh[kind], inst),
+              ...modelVao(lodData, inst),
+              scale: (LOD_AREA_MATCH * footprint(data)) / footprint(lodData),
+              flat: modelVao(buildLodMesh(kind, true), inst),
+              mid: kind === 'heli' ? null : modelVao(buildAircraftMesh(kind, 'lite'), inst),
             }
           : undefined;
       const lineVao = g.createVertexArray()!;
@@ -3100,7 +3120,12 @@ export class AltitudeObjectsLayer implements CustomLayerInterface {
       g.enableVertexAttribArray(0);
       g.vertexAttribPointer(0, 1, g.FLOAT, false, 4, 0);
       bindInstances(inst);
-      this.meshes.set(kind, { vao, lineVao, vbo, inst, count: data.length / 7, instances: 0, lod });
+      let near: MeshGpu['near'];
+      if (lod) {
+        const nearInst = g.createBuffer()!;
+        near = { inst: nearInst, full: vaoOver(vbo, nearInst), mid: lod.mid && vaoOver(lod.mid.vbo, nearInst), count: 0, sel: -1 };
+      }
+      this.meshes.set(kind, { vao, lineVao, vbo, inst, count: data.length / 7, instances: 0, lod, near });
     }
     g.bindVertexArray(null);
     g.bindBuffer(g.ARRAY_BUFFER, null);
@@ -3116,11 +3141,20 @@ export class AltitudeObjectsLayer implements CustomLayerInterface {
       g.deleteVertexArray(m.vao);
       g.deleteVertexArray(m.lineVao);
       g.deleteBuffer(m.vbo);
+      if (m.near) {
+        g.deleteBuffer(m.near.inst);
+        g.deleteVertexArray(m.near.full);
+        g.deleteVertexArray(m.near.mid);
+      }
       if (m.lod) {
         g.deleteVertexArray(m.lod.vao);
         g.deleteBuffer(m.lod.vbo);
         g.deleteVertexArray(m.lod.flat.vao);
         g.deleteBuffer(m.lod.flat.vbo);
+        if (m.lod.mid) {
+          g.deleteVertexArray(m.lod.mid.vao);
+          g.deleteBuffer(m.lod.mid.vbo);
+        }
       }
       g.deleteBuffer(m.inst);
     }
@@ -3229,6 +3263,44 @@ export class AltitudeObjectsLayer implements CustomLayerInterface {
     const selSlot = this.selSlot;
     const setSel = (u: typeof this.modelU, kind: AltitudeMesh) =>
       g.uniform1f(u.u_sel_index ?? null, selSlot?.kind === kind ? selSlot.slot : -1);
+    // Zoomed in, most aircraft are off screen: hand the GPU only those that are on it, so the
+    // detailed models cost no more than the few that show.
+    const culled = zoom >= LOD_ZOOM;
+    if (culled) {
+      const metresPerPx = (40_075_016 * Math.max(0.05, Math.cos(lat * DEG))) / (512 * 2 ** zoom);
+      const view: CullView = { M, F, t, W, H, eye, now, metresPerPx };
+      for (const kind of MESH_ORDER) {
+        const mesh = this.meshes.get(kind);
+        const data = this.byMesh.get(kind);
+        if (!mesh?.near) continue;
+        mesh.near.count = 0;
+        if (!mesh.instances || !data) continue;
+        if (this.nearScratch.length < data.length) this.nearScratch = new Float32Array(Math.ceil(data.length * 1.25));
+        const r = cullInstances(data, view, this.nearScratch, selSlot?.kind === kind ? selSlot.slot : -1);
+        mesh.near.count = r.count;
+        mesh.near.sel = r.sel;
+        if (!r.count) continue;
+        g.bindBuffer(g.ARRAY_BUFFER, mesh.near.inst);
+        g.bufferData(g.ARRAY_BUFFER, this.nearScratch.subarray(0, r.count * INSTANCE_FLOATS), g.STREAM_DRAW);
+      }
+      g.bindBuffer(g.ARRAY_BUFFER, null);
+    }
+    /** Draws one kind's models: all of them, or only those on screen when zoomed in. */
+    const drawModels = (kind: AltitudeMesh, mesh: MeshGpu) => {
+      const lod = isAircraftMesh(kind) && zoom < LOD_ZOOM && mesh.lod ? mesh.lod : null;
+      const near = culled ? mesh.near : undefined;
+      if (near && !near.count) return;
+      if (near) g.uniform1f(this.modelU.u_sel_index ?? null, near.sel);
+      else setSel(this.modelU, kind);
+      // Zoomed out, aircraft use the low-detail silhouette, sized to meet the model at the switch.
+      const lodScale = lod ? 1 + (lod.scale - 1) * smoothstep(LOD_ZOOM - 1, LOD_ZOOM, zoom) : 1;
+      g.uniform1f(this.modelU.u_base_px ?? null, modelPixels(kind, zoom) * lodScale);
+      g.uniform1f(this.modelU.u_real_px ?? null, realAircraftPx(kind, zoom, lat));
+      const mid = !lod && zoom < MID_ZOOM ? mesh.lod?.mid : null;
+      const model = lod ? (zoom < FLAT_LOD_ZOOM ? lod.flat : lod) : (mid ?? mesh);
+      g.bindVertexArray(near ? ((mid && near.mid) ?? near.full) : model.vao);
+      g.drawArraysInstanced(g.TRIANGLES, 0, model.count, near ? near.count : mesh.instances);
+    };
 
     // Own depth: cleared here (this layer is drawn last), so models hide each other properly.
     g.enable(g.DEPTH_TEST);
@@ -3275,17 +3347,8 @@ export class AltitudeObjectsLayer implements CustomLayerInterface {
     for (const kind of MESH_ORDER) {
       const mesh = this.meshes.get(kind);
       if (!mesh?.instances) continue;
-      setSel(this.modelU, kind);
-      const aircraft = kind === 'plane' || kind === 'heli';
-      g.depthMask(!aircraft || aircraftAlpha >= 1);
-      // Zoomed out, aircraft use the low-detail silhouette, sized to meet the model at the switch.
-      const lod = aircraft && zoom < LOD_ZOOM && mesh.lod ? mesh.lod : null;
-      const lodScale = lod ? 1 + (lod.scale - 1) * smoothstep(LOD_ZOOM - 1, LOD_ZOOM, zoom) : 1;
-      g.uniform1f(this.modelU.u_base_px ?? null, modelPixels(kind, zoom) * lodScale);
-      g.uniform1f(this.modelU.u_real_px ?? null, realAircraftPx(kind, zoom, lat));
-      const model = lod ? (zoom < FLAT_LOD_ZOOM ? lod.flat : lod) : mesh;
-      g.bindVertexArray(model.vao);
-      g.drawArraysInstanced(g.TRIANGLES, 0, model.count, mesh.instances);
+      g.depthMask(!isAircraftMesh(kind) || aircraftAlpha >= 1);
+      drawModels(kind, mesh);
     }
     // While objects cross-fade, their fading-out copies where they were drawn before.
     if ((Date.now() - EPOCH_MS) / 1000 < this.fadeUntil + 0.1) {
@@ -3294,15 +3357,7 @@ export class AltitudeObjectsLayer implements CustomLayerInterface {
       for (const kind of MESH_ORDER) {
         const mesh = this.meshes.get(kind);
         if (!mesh?.instances) continue;
-        setSel(this.modelU, kind);
-        const aircraft = kind === 'plane' || kind === 'heli';
-        const lod = aircraft && zoom < LOD_ZOOM && mesh.lod ? mesh.lod : null;
-        const lodScale = lod ? 1 + (lod.scale - 1) * smoothstep(LOD_ZOOM - 1, LOD_ZOOM, zoom) : 1;
-        g.uniform1f(this.modelU.u_base_px ?? null, modelPixels(kind, zoom) * lodScale);
-        g.uniform1f(this.modelU.u_real_px ?? null, realAircraftPx(kind, zoom, lat));
-        const model = lod ? (zoom < FLAT_LOD_ZOOM ? lod.flat : lod) : mesh;
-        g.bindVertexArray(model.vao);
-        g.drawArraysInstanced(g.TRIANGLES, 0, model.count, mesh.instances);
+        drawModels(kind, mesh);
       }
       g.uniform1f(this.modelU.u_ghost ?? null, 0);
       // Keep drawing until the cross-fade is done.

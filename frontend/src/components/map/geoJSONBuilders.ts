@@ -826,6 +826,7 @@ export function buildUavGeoJSON(uavs?: UAV[], inView?: InViewFilter): FC {
             callsign: uav.callsign,
             rotation: uav.heading || 0,
             iconId: 'svgDrone',
+            model: uav.aircraft_model || '',
             name: uav.aircraft_model || uav.callsign,
             country: uav.country || '',
             uav_type: uav.uav_type || '',

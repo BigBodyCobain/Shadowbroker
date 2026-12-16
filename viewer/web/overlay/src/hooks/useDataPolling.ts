@@ -12,6 +12,7 @@
 import { useEffect } from 'react';
 import { mergeData, setBackendStatus, setPollMeta } from './useDataStore';
 import { VIEWER_DATA_BASE } from '@/viewer/config';
+import { orbitFor, orbitPointAt } from '@/lib/orbitProjection';
 import { noteManifest, noteUnreachable } from '@/viewer/feedStatus';
 
 export type BackendStatus = 'connecting' | 'connected' | 'disconnected';
@@ -88,20 +89,31 @@ async function loadOrbits(): Promise<void> {
   const hour = String(Math.floor(Date.now() / ORBITS_EVERY_MS));
   const doc = await getJson<OrbitDoc>(ORBITS_PATH, hour);
   if (doc?.schema !== 1 || !Array.isArray(doc.sats)) return;
-  orbitSats = doc.sats
-    .filter((o) => typeof o?.tle1 === 'string' && typeof o?.tle2 === 'string' && typeof o?.name === 'string')
-    .map((o) => ({
+  const now = Date.now();
+  const list: Record<string, unknown>[] = [];
+  for (const o of doc.sats) {
+    if (typeof o?.tle1 !== 'string' || typeof o?.tle2 !== 'string' || typeof o?.name !== 'string') continue;
+    const orbit = orbitFor(o.tle1, o.tle2);
+    if (!orbit) continue;
+    // Where it is now (the map re-places it from the orbit at every refresh).
+    const here = orbitPointAt(orbit, now);
+    list.push({
+      // Its own id, so the data store never mistakes this list for a snapshot without
+      // orbits that happens to have the same names and positions.
+      id: `orbit:${String(o.norad).slice(0, 12)}`,
       name: o.name.slice(0, 80),
       norad_id: o.norad,
       tle1: o.tle1,
       tle2: o.tle2,
-      // Placeholders; the map computes the real position from the orbit.
-      lat: 0,
-      lng: 0,
+      lat: here.lat,
+      lng: here.lng,
+      alt_km: Math.round(here.altKm),
       sgp4_propagated: true,
       tinygs_confirmed: false,
-    }));
-  mergeData(withOrbits({ tinygs_satellites: [] }));
+    });
+  }
+  orbitSats = list.length ? list : null;
+  if (orbitSats) mergeData({ tinygs_satellites: orbitSats });
 }
 
 export function useDataPolling() {

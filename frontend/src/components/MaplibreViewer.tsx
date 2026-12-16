@@ -46,6 +46,8 @@ import {
   satelliteObjects,
   serverReportTime,
 } from '@/components/map/altitudeObjectsLayer';
+import { tinygsObjects } from '@/components/map/tinygsAltitude';
+import { attachTinygsGlobeNames } from '@/components/map/tinygsGlobeNames';
 import { useBasemapConfig } from '@/hooks/useBasemapConfig';
 import * as maplibregl from 'maplibre-gl';
 maplibregl.setWorkerUrl('/maplibre-gl-worker.mjs');
@@ -2225,6 +2227,27 @@ const MaplibreViewer = ({
         : [],
     [isGlobe, activeLayers.satellites, data?.satellites, satStamp, satStampFor],
   );
+  // Amateur (TinyGS) satellites, also as 3D models at orbit height: placed from their orbits
+  // and moved along the ground track on the GPU, re-placed from the orbit every 30 s.
+  const [orbitTick, setOrbitTick] = useState(0);
+  useEffect(() => {
+    if (!isGlobe || !activeLayers.tinygs) return;
+    const t = setInterval(() => setOrbitTick((n) => n + 1), 30_000);
+    return () => clearInterval(t);
+  }, [isGlobe, activeLayers.tinygs]);
+  const tinygsObjs = useMemo(
+    () => {
+      void orbitTick;
+      return isGlobe && activeLayers.tinygs ? tinygsObjects(data?.tinygs_satellites, Date.now()) : [];
+    },
+    [isGlobe, activeLayers.tinygs, data?.tinygs_satellites, orbitTick],
+  );
+  // Their names, beside the models (a map label can only sit on the ground).
+  useEffect(() => {
+    const map = mapRef.current?.getMap();
+    if (!mapReady || !map || !isGlobe || !activeLayers.tinygs) return;
+    return attachTinygsGlobeNames(map, () => altitudeLayerRef.current);
+  }, [mapReady, isGlobe, activeLayers.tinygs]);
   // Aircraft come from the worker's last positions, not the per-tick interpolated copies:
   // the 3D layer moves them on the GPU from their report time, so a tick costs nothing.
   // Aircraft come from the worker's last positions, not the per-tick interpolated copies:
@@ -2251,8 +2274,8 @@ const MaplibreViewer = ({
   const uavObjs = useAircraftFeed(uavGlobeGeoJSON, isGlobe && !!activeLayers.military, dataTimestamp, allAircraftIds);
   useEffect(() => {
     // Worked out in tasks of their own, not inside React's commit.
-    altitudeLayerRef.current?.queueObjectGroups([commObjs, privObjs, jetObjs, milObjs, trackedObjs, uavObjs, satObjs]);
-  }, [mapReady, isGlobe, satObjs, commObjs, privObjs, jetObjs, milObjs, trackedObjs, uavObjs]);
+    altitudeLayerRef.current?.queueObjectGroups([commObjs, privObjs, jetObjs, milObjs, trackedObjs, uavObjs, satObjs, tinygsObjs]);
+  }, [mapReady, isGlobe, satObjs, tinygsObjs, commObjs, privObjs, jetObjs, milObjs, trackedObjs, uavObjs]);
   // Globe: the starfield turns a little with the view instead of staying stuck to the screen.
   useEffect(() => {
     const map = mapRef.current?.getMap();
@@ -3806,6 +3829,8 @@ const MaplibreViewer = ({
             id="tinygs-layer"
             type="symbol"
             layout={{
+              // On the globe these are round 3D models at orbit height instead (tinygsAltitude)
+              visibility: isGlobe ? 'none' : 'visible',
               'icon-image': 'svgLoRaSat',
               'icon-size': 0.8,
               'icon-allow-overlap': true,

@@ -261,6 +261,8 @@ function buildFlightLayerGeoJSONWorker(
         callsign: flightDisplayLabel(f),
         rotation,
         iconId,
+        // ICAO type code: picks the 3D model on the globe.
+        model: f.model || '',
         kind: 'flight',
         baseLat: f.lat,
         baseLng: f.lng,
@@ -317,6 +319,8 @@ function buildTrackedFlightsGeoJSONWorker(
         callsign: String(displayName),
         rotation,
         iconId,
+        // ICAO type code: picks the 3D model on the globe.
+        model: f.model || '',
         kind: 'flight',
         baseLat: f.lat,
         baseLng: f.lng,
