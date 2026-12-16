@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 import time
 import requests
 from services.network_utils import fetch_with_curl
@@ -9,6 +10,7 @@ from services.fetchers._store import latest_data, _data_lock, _mark_fresh
 from services.fetchers.emissions import get_emissions_info
 from services.fetchers.flight_observations import record_observation as _record_flight_observation
 from services.fetchers.plane_alert import enrich_with_plane_alert
+from services.fetchers.flights import _HELI_TYPES_BACKEND
 
 logger = logging.getLogger("services.data_fetcher")
 
@@ -78,9 +80,19 @@ def _enrich_country(icao_hex: str, flag: str) -> tuple[str, str]:
     return flag or "Military Asset", ""
 
 
-def _classify_military_type(raw_model: str) -> str:
+_ROTORCRAFT_EMITTER_CATEGORY = "A7"
+_MILITARY_HELI_DESIGNATOR = re.compile(r"^H\d")
+
+
+def _is_helicopter(model: str, emitter_category: str) -> bool:
+    if str(emitter_category or "").upper() == _ROTORCRAFT_EMITTER_CATEGORY:
+        return True
+    return bool(_MILITARY_HELI_DESIGNATOR.match(model)) or model in _HELI_TYPES_BACKEND
+
+
+def _classify_military_type(raw_model: str, emitter_category: str = "") -> str:
     model = raw_model.upper().replace("-", "").replace(" ", "")
-    if "H" in model and any(c.isdigit() for c in model):
+    if _is_helicopter(model, emitter_category):
         return "heli"
     if any(k in model for k in [
         "K35", "K46", "A33", "YY20",
@@ -242,7 +254,7 @@ def fetch_military_flights():
                         continue
 
                     mil_country, mil_force = _enrich_country(icao_hex, f.get("flag", ""))
-                    mil_cat = _classify_military_type(f.get("t", "UNKNOWN"))
+                    mil_cat = _classify_military_type(f.get("t", "UNKNOWN"), f.get("category", ""))
 
                     military_flights.append({
                         "callsign": callsign,
