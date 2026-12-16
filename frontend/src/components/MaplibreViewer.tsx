@@ -1772,6 +1772,8 @@ const MaplibreViewer = ({
   );
 
   const altitudeLayerRef = useRef<AltitudeObjectsLayer | null>(null);
+  /** Globe: where an aircraft's 3D model is on screen, for the name under it. */
+  const drawnModelPoint = useCallback((id: string) => altitudeLayerRef.current?.aircraftScreenPoint(id) ?? null, []);
   const getSelectedEntityLiveCoords = useCallback(
     (entity: ReturnType<typeof findSelectedEntity>): [number, number] | null => {
       if (!entity || entity.lat == null || entity.lng == null) return null;
@@ -5719,6 +5721,7 @@ const MaplibreViewer = ({
             zoom={mapZoom}
             inView={inView}
             interpFlight={interpFlight}
+            modelPoint={isGlobe ? drawnModelPoint : null}
           />
         )}
 
@@ -5739,7 +5742,12 @@ const MaplibreViewer = ({
 
         {/* HTML labels for UAVs (orange names) */}
         {uavGeoJSON && !selectedEntity && !isMapInteracting && data?.uavs && (
-          <UavLabels uavs={data.uavs} inView={inView} zoom={mapZoom} />
+          <UavLabels
+            uavs={data.uavs}
+            inView={inView}
+            zoom={mapZoom}
+            modelPoint={isGlobe ? drawnModelPoint : null}
+          />
         )}
 
         {/* HTML labels for earthquakes (yellow) - only show when zoomed in (~2000 miles = zoom ~5) */}

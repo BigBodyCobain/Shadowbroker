@@ -2940,11 +2940,7 @@ export class AltitudeObjectsLayer implements CustomLayerInterface {
     othersHidden: boolean;
   } {
     const points: { props: Record<string, unknown>; x: number; y: number; r: number }[] = [];
-    const cam = this.camera;
-    if (!cam) return { points, othersHidden: false };
-    const { M, F, t, W, H, eye, now, zoom, wRef } = cam;
-    const P: Vec3 = [0, 0, 0];
-    const M2: [number, number] = [0, 0];
+    if (!this.camera) return { points, othersHidden: false };
     for (const kind of MESH_ORDER) {
       const buf = this.byMesh.get(kind);
       if (!buf) continue;
@@ -2952,29 +2948,64 @@ export class AltitudeObjectsLayer implements CustomLayerInterface {
         const idx = buf[o + 26];
         const obj = idx < 0 ? undefined : this.objects[idx];
         if (!obj || obj.props.type !== type || obj.leavingUntil != null) continue;
-        moveInstance(buf, o, now, P, M2);
-        const k = drawnK(buf, o, now);
-        P[0] *= k;
-        P[1] *= k;
-        P[2] *= k;
-        if (eye && hiddenByPlanet(eye, P)) continue;
-        const z = flatZ(buf, o, k);
-        const at = (r: number) => {
-          const g = M[r] * P[0] + M[4 + r] * P[1] + M[8 + r] * P[2] + M[12 + r];
-          const f = F[r] * M2[0] + F[4 + r] * M2[1] + F[8 + r] * z + F[12 + r];
-          return t > 0.999 ? g : t < 0.001 ? f : f + (g - f) * t;
-        };
-        const w = at(3);
-        if (w <= 1e-9) continue;
-        const x = ((at(0) / w + 1) / 2) * W;
-        const y = ((1 - at(1) / w) / 2) * H;
-        if (x < -40 || y < -40 || x > W + 40 || y > H + 40) continue;
-        // Its size as the shader draws it (satellites).
-        const px = modelPixels(kind, zoom) * buf[o + 24] * Math.min(1.2, Math.max(0.7, Math.sqrt(wRef / w)));
-        points.push({ props: obj.props, x, y, r: Math.max(px, 9) * 0.88 });
+        const p = this.instanceScreenPoint(kind, buf, o);
+        if (p) points.push({ props: obj.props, ...p });
       }
     }
     return { points, othersHidden: !!this.selShown };
+  }
+
+  /**
+   * Where one aircraft's model is on screen in the last frame (CSS pixels), by its feature id:
+   * moved on from its report exactly as drawn, so a name placed here stays with the model.
+   * Null when it is not drawn, is behind the planet or is off screen. A lookup, not a search.
+   */
+  aircraftScreenPoint(id: string): { x: number; y: number; r: number } | null {
+    const at = this.slots.get(`a:${id}`);
+    const buf = at && this.byMesh.get(at.kind);
+    if (!buf) return null;
+    const idx = buf[at!.o + 26];
+    const obj = idx >= 0 ? this.objects[idx] : undefined;
+    if (!obj || obj.leavingUntil != null || String(obj.props.id ?? '') !== id) return null;
+    const p = this.instanceScreenPoint(at!.kind, buf, at!.o);
+    if (!p) return null;
+    // Half its drawn length; close up it is drawn at its real size.
+    const { zoom, lat } = this.camera!;
+    const px = Math.max(modelPixels(at!.kind, zoom) * buf[at!.o + 24], realAircraftPx(at!.kind, zoom, lat));
+    return { x: p.x, y: p.y, r: px / 2 };
+  }
+
+  /** One instance on screen in the last frame; null behind the planet or off screen. */
+  private instanceScreenPoint(
+    kind: AltitudeMesh,
+    buf: Float32Array,
+    o: number,
+  ): { x: number; y: number; r: number } | null {
+    const cam = this.camera;
+    if (!cam) return null;
+    const { M, F, t, W, H, eye, now, zoom, wRef } = cam;
+    const P: Vec3 = [0, 0, 0];
+    const M2: [number, number] = [0, 0];
+    moveInstance(buf, o, now, P, M2);
+    const k = drawnK(buf, o, now);
+    P[0] *= k;
+    P[1] *= k;
+    P[2] *= k;
+    if (eye && hiddenByPlanet(eye, P)) return null;
+    const z = flatZ(buf, o, k);
+    const at = (r: number) => {
+      const g = M[r] * P[0] + M[4 + r] * P[1] + M[8 + r] * P[2] + M[12 + r];
+      const f = F[r] * M2[0] + F[4 + r] * M2[1] + F[8 + r] * z + F[12 + r];
+      return t > 0.999 ? g : t < 0.001 ? f : f + (g - f) * t;
+    };
+    const w = at(3);
+    if (w <= 1e-9) return null;
+    const x = ((at(0) / w + 1) / 2) * W;
+    const y = ((1 - at(1) / w) / 2) * H;
+    if (x < -40 || y < -40 || x > W + 40 || y > H + 40) return null;
+    // Its size as the shader draws it (satellites).
+    const px = modelPixels(kind, zoom) * buf[o + 24] * Math.min(1.2, Math.max(0.7, Math.sqrt(wRef / w)));
+    return { x, y, r: Math.max(px, 9) * 0.88 };
   }
 
   /** CPU mirror of the vertex shader's placement, for hit-testing. */
