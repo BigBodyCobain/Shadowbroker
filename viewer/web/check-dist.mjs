@@ -14,6 +14,7 @@
  * Usage: node viewer/web/check-dist.mjs [distDir] [--list-api]
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -153,9 +154,16 @@ const playerFile = path.join(distDir, 'tv-player.html');
 if (!fs.existsSync(playerFile)) {
   problems.push('tv-player.html is missing');
 } else {
-  const policy = /http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(fs.readFileSync(playerFile, 'utf8'))?.[1] || '';
+  // As a browser reads it: line endings normalised before the scripts are hashed.
+  const html = fs.readFileSync(playerFile, 'utf8').replace(/\r\n?/g, '\n');
+  const policy = /http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(html)?.[1] || '';
   if (!/^default-src 'none'; script-src ('sha256-[A-Za-z0-9+/=]+' ?){2};/.test(policy)) {
     problems.push('tv-player.html policy must run only its own two scripts');
+  }
+  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  const allowed = (code) => policy.includes(`'sha256-${crypto.createHash('sha256').update(code).digest('base64')}'`);
+  if (scripts.length !== 2 || !scripts.every(allowed)) {
+    problems.push('tv-player.html would not run: its policy does not match its scripts');
   }
 }
 if (sandboxValues.length === 0) problems.push('the TV player frame has no sandbox');

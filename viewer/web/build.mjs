@@ -280,14 +280,16 @@ if (process.env.SB_VIEWER_BROADCAST_DIR) {
 {
   const hlsJs = fs.readFileSync(path.join(nodeModules, 'hls.js', 'dist', 'hls.min.js'), 'utf8').replace(/\n?\/\/# sourceMappingURL=\S+\s*$/, '');
   const playerJs = fs.readFileSync(path.join(here, 'tv-player', 'player.js'), 'utf8');
-  const scripts = [hlsJs, playerJs];
+  // Browsers read CRLF as LF before checking a script against its hash, so a Windows checkout
+  // must not hash the CRLF text: the browser would refuse to run the player.
+  const scripts = [hlsJs, playerJs].map((code) => code.replace(/\r\n?/g, '\n'));
   if (scripts.some((code) => /<\/script/i.test(code))) fail('a TV player script cannot be put inline');
   const hashes = scripts.map((code) => `'sha256-${crypto.createHash('sha256').update(code).digest('base64')}'`);
   const policy = `default-src 'none'; script-src ${hashes.join(' ')}; style-src 'unsafe-inline'; connect-src https:; media-src https: blob:; worker-src blob:; base-uri 'none'; form-action 'none'`;
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex"><title>Live TV</title>
 <style>html,body{margin:0;height:100%;background:#000;overflow:hidden}video{width:100%;height:100%;object-fit:contain;background:#000;display:block}</style></head>
-<body><video playsinline autoplay></video><script>${hlsJs}</script><script>${playerJs}</script></body></html>
+<body><video playsinline autoplay></video><script>${scripts[0]}</script><script>${scripts[1]}</script></body></html>
 `;
   fs.writeFileSync(path.join(buildDir, 'public', 'tv-player.html'), html);
 }
