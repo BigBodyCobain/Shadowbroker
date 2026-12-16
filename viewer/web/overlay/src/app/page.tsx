@@ -4,6 +4,8 @@
 import '@/viewer/netGuard';
 
 import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
+import { loadTvGuide } from '@/lib/broadcastGuide';
+import { loadRadioMap } from '@/lib/broadcastSource';
 import dynamic from 'next/dynamic';
 import { motion } from '@/lib/motion';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
@@ -35,7 +37,7 @@ import {
   type MapStyle,
 } from '@/lib/layerPreferences';
 import { useDataPolling } from '@/hooks/useDataPolling';
-import { useDataKey, useDataKeys } from '@/hooks/useDataStore';
+import { useDataKey, useDataKeys, mergeData } from '@/hooks/useDataStore';
 import { useFeedHealth } from '@/hooks/useFeedHealth';
 import { useWatchlist } from '@/hooks/useWatchlist';
 import { useRegionDossier } from '@/hooks/useRegionDossier';
@@ -242,6 +244,20 @@ export default function ViewerDashboard() {
       document.removeEventListener('scroll', update, true);
     };
   }, []);
+
+  // TV and radio markers: their lists are files of their own, fetched only once switched on.
+  useEffect(() => {
+    if (!activeLayers.live_tv) return;
+    loadTvGuide()
+      .then((countries) => mergeData({ live_tv: countries }))
+      .catch(() => console.warn('The TV list is not available right now'));
+  }, [activeLayers.live_tv]);
+  useEffect(() => {
+    if (!activeLayers.radio_stations) return;
+    loadRadioMap()
+      .then((stations) => mergeData({ radio_stations: stations }))
+      .catch(() => console.warn('The radio list is not available right now'));
+  }, [activeLayers.radio_stations]);
 
   const resetActiveLayers = useCallback(() => {
     setActiveLayers(getDefaultActiveLayers());

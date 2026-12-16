@@ -80,6 +80,8 @@ export function getDefaultActiveLayers(): ActiveLayers {
     satnogs: true,
     tinygs: true,
     scanners: true,
+    live_tv: false,
+    radio_stations: false,
     sigint_meshtastic: true,
     sigint_aprs: true,
     ukraine_frontline: true,

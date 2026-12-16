@@ -374,6 +374,51 @@ export interface Scanner {
   description: string;
 }
 
+// ─── Live TV (iptv-org news channels) and broadcast radio (Radio Browser) ───
+
+export interface LiveTvStream {
+  url: string;
+  quality?: string | null;
+  geo_blocked?: boolean;
+  not_24_7?: boolean;
+}
+
+export interface LiveTvChannel {
+  id: string;
+  name: string;
+  network?: string | null;
+  website?: string | null;
+  streams: LiveTvStream[];
+}
+
+export interface LiveTvCountry {
+  id: string;
+  country: string;
+  name: string;
+  lat: number;
+  lng: number;
+  channel_count: number;
+  channels: LiveTvChannel[];
+}
+
+export interface RadioStation {
+  id: string;
+  name: string;
+  url: string;
+  /** null for stations listed in the picker without coordinates */
+  lat: number | null;
+  lng: number | null;
+  country?: string;
+  state?: string | null;
+  codec?: string | null;
+  bitrate?: number | null;
+  hls?: boolean;
+  tags?: string[];
+  language?: string | null;
+  favicon?: string | null;
+  homepage?: string | null;
+}
+
 // ─── SIGINT (APRS / Meshtastic / JS8Call) ───────────────────────────────────
 
 export interface SigintSignal {
@@ -906,6 +951,8 @@ export interface DashboardData {
   satnogs_observations?: SatNOGSObservation[];
   tinygs_satellites?: TinyGSSatellite[];
   scanners?: Scanner[];
+  live_tv?: LiveTvCountry[];
+  radio_stations?: RadioStation[];
   space_weather?: SpaceWeather | null;
   internet_outages?: InternetOutage[];
   firms_fires?: FireHotspot[];
@@ -1292,6 +1339,8 @@ export interface ActiveLayers {
   satnogs: boolean;
   tinygs: boolean;
   scanners: boolean;
+  live_tv: boolean;
+  radio_stations: boolean;
   firms: boolean;
   internet_outages: boolean;
   datacenters: boolean;

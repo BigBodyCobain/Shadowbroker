@@ -23,6 +23,8 @@ import type {
   SatNOGSStation,
   TinyGSSatellite,
   Scanner,
+  LiveTvCountry,
+  RadioStation,
   FrontlineGeoJSON,
   UAV,
   Flight,
@@ -426,6 +428,55 @@ export function buildTinygsGeoJSON(
         };
       })
       .filter(Boolean) as GeoJSON.Feature[],
+  };
+}
+
+// ─── Live TV (one marker per country) ───────────────────────────────────────
+
+export function buildLiveTvGeoJSON(countries?: LiveTvCountry[]): FC {
+  if (!countries?.length) return null;
+  return {
+    type: 'FeatureCollection' as const,
+    features: countries
+      .filter((c) => Number.isFinite(c.lat) && Number.isFinite(c.lng) && c.channel_count > 0)
+      .map((c) => ({
+        type: 'Feature' as const,
+        properties: {
+          id: c.id,
+          type: 'live_tv',
+          name: c.name,
+          country: c.country,
+          channel_count: c.channel_count,
+          lat: c.lat,
+          lng: c.lng,
+        },
+        geometry: { type: 'Point' as const, coordinates: [c.lng, c.lat] },
+      })),
+  };
+}
+
+// ─── Broadcast radio stations (Radio Browser) ───────────────────────────────
+
+export function buildRadioStationGeoJSON(stations?: RadioStation[], inView?: InViewFilter): FC {
+  if (!stations?.length) return null;
+  return {
+    type: 'FeatureCollection' as const,
+    features: stations
+      .filter(
+        (s): s is RadioStation & { lat: number; lng: number } =>
+          typeof s.lat === 'number' && typeof s.lng === 'number' && Number.isFinite(s.lat) && Number.isFinite(s.lng) && (!inView || inView(s.lat, s.lng)),
+      )
+      .map((s) => ({
+        type: 'Feature' as const,
+        properties: {
+          id: s.id,
+          type: 'radio_station',
+          name: s.name,
+          lat: s.lat,
+          lng: s.lng,
+        },
+        geometry: { type: 'Point' as const, coordinates: [s.lng, s.lat] },
+      })),
   };
 }
 

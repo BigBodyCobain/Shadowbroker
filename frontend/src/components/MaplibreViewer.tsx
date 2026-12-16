@@ -215,6 +215,9 @@ import {
 } from '@/components/map/geoJSONBuilders';
 
 import { useViewportBounds } from '@/components/map/hooks/useViewportBounds';
+import { buildLiveTvGeoJSON, buildRadioStationGeoJSON } from '@/components/map/geoJSONBuilders';
+import { MediaWindows, openLiveTvWindow, openRadioWindow } from '@/components/MediaWindows';
+import { openMediaWindow } from '@/lib/mediaWindows';
 import { getLiveDataBounds } from '@/lib/liveDataViewport';
 import { MeasurementLayers } from '@/components/map/layers/MeasurementLayers';
 import { sameEntityId } from '@/components/map/featureIds';
@@ -346,6 +349,8 @@ function flightPayloadHasKnownRoute(entity: ReturnType<typeof findSelectedEntity
 
 const MAP_EXTRA_DATA_KEYS = [
   'air_quality',
+  'live_tv',
+  'radio_stations',
   'cctv',
   'correlations',
   'crowdthreat',
@@ -1189,6 +1194,8 @@ const MaplibreViewer = ({
       loadImg('svgSatDish', svgSatDish);
       loadImg('svgLoRaSat', svgLoRaSat);
       loadImg('svgScannerTower', svgScannerTower);
+      loadImg('svgLiveTv', "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2230%22%20height%3D%2230%22%20viewBox%3D%220%200%2030%2030%22%3E%3Ccircle%20cx%3D%2215%22%20cy%3D%2215%22%20r%3D%2214%22%20fill%3D%22%23111a05%22%20stroke%3D%22%23a3e635%22%20stroke-width%3D%221.6%22%2F%3E%3Cpath%20d%3D%22M11%208.5l4%203.5%204-3.5%22%20fill%3D%22none%22%20stroke%3D%22%23bef264%22%20stroke-width%3D%221.6%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3Crect%20x%3D%227.5%22%20y%3D%2212%22%20width%3D%2215%22%20height%3D%2210%22%20rx%3D%222%22%20fill%3D%22%23a3e635%22%2F%3E%3Crect%20x%3D%229.5%22%20y%3D%2214%22%20width%3D%2211%22%20height%3D%226%22%20rx%3D%221%22%20fill%3D%22%23111a05%22%2F%3E%3Ccircle%20cx%3D%2215%22%20cy%3D%2217%22%20r%3D%221.4%22%20fill%3D%22%23bef264%22%2F%3E%3C%2Fsvg%3E");
+      loadImg('svgRadioStation', "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%3E%3Ccircle%20cx%3D%2212%22%20cy%3D%2212%22%20r%3D%2211%22%20fill%3D%22%23140f24%22%20stroke%3D%22%23a78bfa%22%20stroke-width%3D%221.4%22%2F%3E%3Ccircle%20cx%3D%2212%22%20cy%3D%2212%22%20r%3D%222.2%22%20fill%3D%22%23c4b5fd%22%2F%3E%3Cpath%20d%3D%22M8.2%208.2a5.4%205.4%200%200%200%200%207.6M15.8%208.2a5.4%205.4%200%200%201%200%207.6%22%20fill%3D%22none%22%20stroke%3D%22%23a78bfa%22%20stroke-width%3D%221.5%22%20stroke-linecap%3D%22round%22%2F%3E%3Cpath%20d%3D%22M5.6%205.6a9%209%200%200%200%200%2012.8M18.4%205.6a9%209%200%200%201%200%2012.8%22%20fill%3D%22none%22%20stroke%3D%22%23a78bfa%22%20stroke-opacity%3D%220.55%22%20stroke-width%3D%221.3%22%20stroke-linecap%3D%22round%22%2F%3E%3C%2Fsvg%3E");
       loadImg('svgPlanePink', svgPlanePink);
       loadImg('svgPlaneAlertRed', svgPlaneAlertRed);
       loadImg('svgPlaneDarkBlue', svgPlaneDarkBlue);
@@ -1402,6 +1409,34 @@ const MaplibreViewer = ({
   const staticPskReporter = activeLayers.psk_reporter ? data?.psk_reporter : undefined;
   const staticSatnogsStations = activeLayers.satnogs ? data?.satnogs_stations : undefined;
   const staticScanners = activeLayers.scanners ? data?.scanners : undefined;
+  const liveTvGeoJSON = useMemo(
+    () => (activeLayers.live_tv ? buildLiveTvGeoJSON(data?.live_tv) : null),
+    [activeLayers.live_tv, data?.live_tv],
+  );
+  const radioStationsGeoJSON = useMemo(
+    () => (activeLayers.radio_stations ? buildRadioStationGeoJSON(data?.radio_stations) : null),
+    [activeLayers.radio_stations, data?.radio_stations],
+  );
+  // TV and radio markers open their own player windows instead of a map popup.
+  useEffect(() => {
+    if (selectedEntity?.type === 'live_tv') {
+      const country = data?.live_tv?.find((c) => c.id === selectedEntity.id);
+      if (country) {
+        const p = mapRef.current?.project([country.lng, country.lat]);
+        openLiveTvWindow({ countryCode: country.country, seed: country, anchor: p ? { x: p.x, y: p.y } : undefined });
+      }
+      onEntityClick?.(null);
+    } else if (selectedEntity?.type === 'radio_station') {
+      const station = data?.radio_stations?.find((s) => s.id === selectedEntity.id);
+      if (station && station.lat != null && station.lng != null) {
+        const p = mapRef.current?.project([station.lng, station.lat]);
+        openRadioWindow({ station, anchor: p ? { x: p.x, y: p.y } : undefined });
+      } else if (station) {
+        openRadioWindow({ station });
+      }
+      onEntityClick?.(null);
+    }
+  }, [selectedEntity, data?.live_tv, data?.radio_stations, onEntityClick]);
   const staticFirmsFires = activeLayers.firms ? data?.firms_fires : undefined;
   const staticInternetOutages = activeLayers.internet_outages ? data?.internet_outages : undefined;
   const staticDatacenters = activeLayers.datacenters ? data?.datacenters : undefined;
@@ -2013,6 +2048,9 @@ const MaplibreViewer = ({
     tinygsGeoJSON && 'tinygs-layer',
     scannerGeoJSON && 'scanner-clusters',
     scannerGeoJSON && 'scanner-layer',
+    liveTvGeoJSON && 'live-tv-layer',
+    radioStationsGeoJSON && 'radio-clusters',
+    radioStationsGeoJSON && 'radio-layer',
     internetOutagesGeoJSON && 'internet-outages-layer',
     dataCentersGeoJSON && 'datacenters-layer',
     powerPlantsGeoJSON && 'power-plants-layer',
@@ -2717,6 +2755,8 @@ const MaplibreViewer = ({
   useImperativeSource(mapForHook, 'psk-reporter', pskReporterGeoJSON, 75);
   useImperativeSource(mapForHook, 'satnogs', satnogsGeoJSON, 75);
   useImperativeSource(mapForHook, 'scanners', scannerGeoJSON, 75);
+  useImperativeSource(mapForHook, 'live-tv', liveTvGeoJSON, 75);
+  useImperativeSource(mapForHook, 'radio-stations', radioStationsGeoJSON, 75);
   useImperativeSource(mapForHook, 'firms-fires', firmsGeoJSON, 900);
   useImperativeSource(mapForHook, 'internet-outages', internetOutagesGeoJSON, 100);
   useImperativeSource(mapForHook, 'datacenters', dataCentersGeoJSON, 120);
@@ -3912,6 +3952,83 @@ const MaplibreViewer = ({
             layout={{
               'icon-image': 'svgScannerTower',
               'icon-size': ['interpolate', ['linear'], ['zoom'], 2, 0.5, 8, 0.8, 14, 1.0],
+              'icon-allow-overlap': true,
+            }}
+          />
+        </Source>
+
+
+        {/* Live TV — one amber marker per country, sized by channel count */}
+        <Source id="live-tv" type="geojson" data={EMPTY_FC}>
+          <Layer
+            id="live-tv-glow"
+            type="circle"
+            paint={{
+              'circle-radius': ['interpolate', ['linear'], ['get', 'channel_count'], 1, 10, 20, 16, 100, 24, 300, 30],
+              'circle-color': 'rgba(245, 158, 11, 0.10)',
+              'circle-stroke-width': 1,
+              'circle-stroke-color': 'rgba(245, 158, 11, 0.45)',
+              'circle-blur': 0.3,
+            }}
+          />
+          <Layer
+            id="live-tv-layer"
+            type="symbol"
+            layout={{
+              'icon-image': 'svgLiveTv',
+              'icon-size': ['interpolate', ['linear'], ['zoom'], 1, 0.7, 4, 0.85, 8, 1],
+              'icon-allow-overlap': true,
+              'text-field': ['concat', ['to-string', ['get', 'channel_count']], ' CH'],
+              'text-size': 9,
+              'text-offset': [0, 1.7],
+              'text-allow-overlap': false,
+              'text-optional': true,
+              'text-font': ['Noto Sans Bold'],
+            }}
+            paint={{
+              'text-color': '#bef264',
+              'text-halo-color': '#000000',
+              'text-halo-width': 1.5,
+            }}
+          />
+        </Source>
+
+        {/* Broadcast radio stations (Radio Browser) — violet dots with clusters */}
+        <Source id="radio-stations" type="geojson" data={EMPTY_FC} cluster={true} clusterRadius={40} clusterMaxZoom={12}>
+          <Layer
+            id="radio-clusters"
+            type="circle"
+            filter={['has', 'point_count']}
+            paint={{
+              'circle-radius': ['step', ['get', 'point_count'], 10, 10, 14, 50, 18, 200, 24],
+              'circle-color': 'rgba(139, 92, 246, 0.35)',
+              'circle-stroke-width': 1.5,
+              'circle-stroke-color': '#a78bfa',
+            }}
+          />
+          <Layer
+            id="radio-cluster-count"
+            type="symbol"
+            filter={['has', 'point_count']}
+            layout={{
+              'text-field': '{point_count_abbreviated}',
+              'text-size': 10,
+              'text-allow-overlap': true,
+              'text-font': ['Noto Sans Bold'],
+            }}
+            paint={{
+              'text-color': '#ede9fe',
+              'text-halo-color': '#000000',
+              'text-halo-width': 1.2,
+            }}
+          />
+          <Layer
+            id="radio-layer"
+            type="symbol"
+            filter={['!', ['has', 'point_count']]}
+            layout={{
+              'icon-image': 'svgRadioStation',
+              'icon-size': ['interpolate', ['linear'], ['zoom'], 2, 0.6, 8, 0.85, 14, 1],
               'icon-allow-overlap': true,
             }}
           />
@@ -6331,6 +6448,10 @@ const MaplibreViewer = ({
             );
           })()}
 
+
+        {/* Live TV, radio and kept-open CCTV windows (movable, resizable) */}
+        <MediaWindows />
+
         {/* SIGINT signal click popup */}
         {selectedEntity?.type === 'sigint' &&
           (() => {
@@ -7580,6 +7701,15 @@ const MaplibreViewer = ({
                 sourceAgency={sourceAgency}
                 cameraId={String(selectedEntity.id || '')}
                 onClose={() => onEntityClick(null)}
+                onKeepOpen={() => {
+                  openMediaWindow({
+                    id: `cctv-${String(selectedEntity.id || rawUrl)}`,
+                    kind: 'cctv',
+                    title: cameraName,
+                    data: { url, rawUrl, mediaType: mt, isVideo, cameraName, sourceAgency, cameraId: String(selectedEntity.id || '') },
+                  });
+                  onEntityClick(null);
+                }}
               />
             );
           })()}

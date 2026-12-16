@@ -86,6 +86,8 @@ const names = secretNames();
 const files = walk(distDir);
 let scanned = 0;
 let guardPresent = false;
+/** Every value given to a frame's sandbox attribute. */
+const sandboxValues = [];
 let cspContent = null;
 
 for (const file of files) {
@@ -93,19 +95,28 @@ for (const file of files) {
   scanned += 1;
   const rel = path.relative(distDir, file).replace(/\\/g, '/');
   const text = fs.readFileSync(file, 'utf8');
+  // The TV and radio lists are data: broadcasters' own addresses, which may well contain
+  // "/api/" or "/home/". Names of secrets and key shapes are still looked for in them; app
+  // routes and build paths only outside those addresses.
+  const isList = /^broadcast\/(?:tv|radio\/(?:countries|map|[A-Z]{2}))\.json$/.test(rel);
+  const own = isList ? text.replace(/https:\/\/[^"\\\s]+/gi, 'https://broadcaster') : text;
+  if (isList && /[?&;][a-z0-9_.-]*(?:key|token|secret|password)[a-z0-9_.-]*=/i.test(text)) {
+    problems.push(`an address with a key or token in it is in ${rel}`);
+  }
 
   for (const name of names) {
     if (text.includes(name)) problems.push(`secret name ${name} appears in ${rel}`);
   }
   for (const [label, pattern] of KEY_SHAPES) {
     pattern.lastIndex = 0;
-    if (pattern.test(text)) problems.push(`${label} pattern appears in ${rel}`);
+    if (pattern.test(label === 'build-machine folder path' ? own : text)) problems.push(`${label} pattern appears in ${rel}`);
   }
-  for (const match of text.matchAll(API_PATH)) {
+  for (const match of own.matchAll(API_PATH)) {
     const p = normalizeApi(match[0]);
     if (!apiSeen.has(p)) apiSeen.set(p, rel);
   }
   if (text.includes('__sbViewerGuard')) guardPresent = true;
+  for (const m of text.matchAll(/["']sandbox["'],\s*["']([^"']*)["']/g)) sandboxValues.push(m[1]);
   if (rel === 'index.html') {
     const m = /<meta[^>]+http-equiv="Content-Security-Policy"[^>]+content="([^"]+)"/i.exec(text);
     if (m) cspContent = m[1].replace(/&#x27;/g, "'").replace(/&amp;/g, '&');
@@ -132,6 +143,24 @@ if (!cspContent) {
     problems.push(`Content-Security-Policy connect-src is too broad: ${connect}`);
   }
   if (/'unsafe-eval'/.test(cspContent)) problems.push("Content-Security-Policy allows 'unsafe-eval'");
+  if (/frame-src ([^;]+)/.exec(cspContent)?.[1].trim() !== "'self'") problems.push("Content-Security-Policy frame-src must be 'self' only");
+}
+
+// The TV player may fetch from any broadcaster, so it must be sealed off from the page: its
+// own policy runs only the two scripts it was built with, and the page opens it in a sandbox
+// without allow-same-origin.
+const playerFile = path.join(distDir, 'tv-player.html');
+if (!fs.existsSync(playerFile)) {
+  problems.push('tv-player.html is missing');
+} else {
+  const policy = /http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(fs.readFileSync(playerFile, 'utf8'))?.[1] || '';
+  if (!/^default-src 'none'; script-src ('sha256-[A-Za-z0-9+/=]+' ?){2};/.test(policy)) {
+    problems.push('tv-player.html policy must run only its own two scripts');
+  }
+}
+if (sandboxValues.length === 0) problems.push('the TV player frame has no sandbox');
+for (const value of sandboxValues) {
+  if (value !== 'allow-scripts') problems.push(`the TV player frame's sandbox is too loose: ${value}`);
 }
 
 if (problems.length > 0) {

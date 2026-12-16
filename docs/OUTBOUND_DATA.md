@@ -100,6 +100,16 @@ Shadowbroker is **self-hosted**: each install uses its own backend egress IP. Th
 
 ---
 
+## Live TV and radio
+
+- **Code:** `backend/services/fetchers/broadcast.py`, `backend/routers/broadcast.py`, `frontend/src/components/MediaWindows.tsx`
+- **Backend fetches:** iptv-org channel/stream lists (`iptv-org.github.io`, every 12h while in use) and the Radio Browser directory (`all.api.radio-browser.info`, every 6h, plus one country at a time when someone opens the radio picker). Per-install handle UA.
+- **Viewer's browser:** the TV and radio streams themselves play directly from the broadcaster in the viewer's browser (not proxied), so the broadcaster sees the viewer's IP. This is why the page CSP allows `media-src https:`.
+- **Filtering:** only https streams; bare-IP and dynamic-DNS hosts and streams that need spoofed headers are dropped.
+- **Off by default:** nothing is fetched until the layer is switched on or WATCH / LISTEN is pressed.
+
+---
+
 ## Ukraine frontline mirror (#362)
 
 - **Layer:** `ukraine_frontline` / `frontlines`

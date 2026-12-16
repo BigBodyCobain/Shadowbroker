@@ -21,6 +21,7 @@ import {
   Moon,
   BookOpen,
   Radio,
+  Tv,
   Play,
   Pause,
   Square,
@@ -48,6 +49,7 @@ import {
 } from 'lucide-react';
 import RoadCorridorLayerControls from '@/components/RoadCorridorLayerControls';
 import { API_BASE } from '@/lib/api';
+import { openLiveTvWindow, openRadioWindow } from '@/lib/mediaWindows';
 import { useLiveUamapScraperOptIn } from '@/hooks/useLiveUamapScraperOptIn';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import { onTileLoadingChange, resetTileLoading } from '@/lib/sentinelHub';
@@ -99,6 +101,8 @@ const FRESHNESS_MAP: Record<string, string> = {
   cctv: 'cctv',
   gps_jamming: 'commercial_flights',
   kiwisdr: 'kiwisdr',
+  live_tv: 'live_tv',
+  radio_stations: 'radio_stations',
   psk_reporter: 'psk_reporter',
   satnogs: 'satnogs_stations',
   tinygs: 'tinygs_satellites',
@@ -199,6 +203,8 @@ const WORLDVIEW_PANEL_DATA_KEYS = [
   'kiwisdr',
   'psk_reporter',
   'scanners',
+  'live_tv',
+  'radio_stations',
   'frontlines',
   'gdelt',
   'telegram_osint',
@@ -1437,6 +1443,27 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
       ],
     },
     {
+      id: 'broadcast',
+      label: t('layers.broadcast').toUpperCase(),
+      icon: Tv,
+      layers: [
+        {
+          id: 'live_tv',
+          name: t('layers.liveTv'),
+          source: 'iptv-org',
+          count: (data?.live_tv || []).reduce((sum, c) => sum + (c.channel_count || 0), 0),
+          icon: Tv,
+        },
+        {
+          id: 'radio_stations',
+          name: t('layers.radioStations'),
+          source: 'Radio Browser',
+          count: data?.radio_stations?.length || 0,
+          icon: Radio,
+        },
+      ],
+    },
+    {
       id: 'sigint',
       label: t('layers.sigint').toUpperCase(),
       icon: Radio,
@@ -1828,16 +1855,24 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
                   );
 
                   return (
-                    <div key={section.id} className="flex flex-col">
+                    <div key={section.id} data-layer-section={section.id} className="flex flex-col">
                       {/* Section header */}
                       <div className="flex items-center justify-between mb-1">
                         <button
                           type="button"
                           aria-expanded={expanded}
                           className="flex items-center gap-2 cursor-pointer flex-1 min-w-0 text-left"
-                          onClick={() =>
-                            setExpandedSections((prev) => ({ ...prev, [section.id]: !expanded }))
-                          }
+                          onClick={(e) => {
+                            const opening = !expanded;
+                            setExpandedSections((prev) => ({ ...prev, [section.id]: opening }));
+                            // Small sections: once open, scroll so all of their rows show.
+                            if (opening && section.layers.length <= 4) {
+                              const sectionEl = (e.currentTarget as HTMLElement).closest('[data-layer-section]');
+                              requestAnimationFrame(() =>
+                                sectionEl?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }),
+                              );
+                            }
+                          }}
                         >
                           <SectionIcon
                             size={12}
@@ -1852,7 +1887,7 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
                           >
                             {section.label}
                           </span>
-                          {anyOn && totalCount > 0 && (
+                          {anyOn && totalCount > 0 && section.id !== 'broadcast' && (
                             <span
                               className={`shrink-0 text-[12px] font-mono ${
                                 'text-cyan-300/80'
@@ -1867,6 +1902,28 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
                             <ChevronDown size={10} className="shrink-0 text-[var(--text-muted)]" />
                           )}
                         </button>
+                        {section.id === 'broadcast' && (
+                          <div className="flex items-center gap-1 mr-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => openLiveTvWindow()}
+                              title={t('layers.watchTvHint')}
+                              aria-label={t('layers.watchTvHint')}
+                              className="h-6 w-6 flex items-center justify-center rounded border border-lime-400/40 text-lime-300 hover:bg-lime-400/15 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-lime-300"
+                            >
+                              <Tv size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openRadioWindow()}
+                              title={t('layers.listenRadioHint')}
+                              aria-label={t('layers.listenRadioHint')}
+                              className="h-6 w-6 flex items-center justify-center rounded border border-violet-400/40 text-violet-300 hover:bg-violet-500/15 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet-300"
+                            >
+                              <Radio size={12} />
+                            </button>
+                          </div>
+                        )}
                         <button
                           className="relative w-8 h-4 rounded-full transition-colors shrink-0"
                           role="switch"
@@ -2019,6 +2076,25 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
                                     </div>
                                   </div>
                                   <div className="flex items-center gap-2">
+                                    {(layer.id === 'live_tv' || layer.id === 'radio_stations') && (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          if (layer.id === 'live_tv') openLiveTvWindow();
+                                          else openRadioWindow();
+                                        }}
+                                        title={layer.id === 'live_tv' ? t('layers.watchTvHint') : t('layers.listenRadioHint')}
+                                        className={`inline-flex items-center gap-1 h-6 px-2 rounded border text-[10px] font-mono tracking-[0.12em] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-current ${
+                                          layer.id === 'live_tv'
+                                            ? 'border-lime-400/40 text-lime-300 hover:bg-lime-400/15'
+                                            : 'border-violet-400/40 text-violet-300 hover:bg-violet-500/15'
+                                        }`}
+                                      >
+                                        <Play size={9} fill="currentColor" />
+                                        {layer.id === 'live_tv' ? t('layers.watchTv') : t('layers.listenRadio')}
+                                      </button>
+                                    )}
                                     {active && (layer.count ?? 0) > 0 && (
                                       <span className="text-[12px] text-gray-300 font-mono">
                                         {(layer.count ?? 0).toLocaleString()}

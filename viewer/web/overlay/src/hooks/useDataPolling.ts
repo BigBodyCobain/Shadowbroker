@@ -79,6 +79,12 @@ let orbitSats: Record<string, unknown>[] | null = null;
 
 /** The published satellite list, or the orbit list if the published one has no orbits. */
 function withOrbits(data: Record<string, unknown>): Record<string, unknown> {
+  // The TV and radio lists come from files of their own (page.tsx), not the bundles.
+  if ('live_tv' in data || 'radio_stations' in data) {
+    data = { ...data };
+    delete data.live_tv;
+    delete data.radio_stations;
+  }
   const sats = data.tinygs_satellites;
   if (!orbitSats || !Array.isArray(sats)) return data;
   const hasOrbits = sats.some((s) => s && typeof s === 'object' && 'tle1' in (s as object));
