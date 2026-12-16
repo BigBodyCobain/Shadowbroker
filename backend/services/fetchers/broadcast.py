@@ -42,6 +42,11 @@ RADIO_COUNTRY_LIMIT = 300
 RADIO_COUNTRY_CACHE_S = 6 * 3600
 RADIO_COUNTRY_LIST_CACHE_S = 24 * 3600
 MAX_STREAMS_PER_CHANNEL = 3
+# After a failed download, how long before asking again. Many installs run this: without a
+# pause, an outage upstream would have every one of them asking on every refresh cycle.
+RETRY_AFTER_FAIL_S = 3600
+# ...and when someone is waiting with the player open.
+RETRY_AFTER_FAIL_USER_S = 60
 
 _COUNTRY_CENTERS_FILE = Path(__file__).resolve().parent.parent.parent / "data" / "country_centers.json"
 # iptv-org uses a few codes that are not ISO 3166-1 alpha-2.
@@ -62,6 +67,7 @@ _QUALITY_RANK = {"2160p": 6, "1440p": 5, "1080p": 4, "720p": 3, "576p": 2, "480p
 
 _state_lock = threading.Lock()
 _last_fetch = {"live_tv": 0.0, "radio_stations": 0.0}
+_last_failure = {"live_tv": 0.0, "radio_stations": 0.0}
 _country_centers: dict[str, dict[str, Any]] | None = None
 
 
@@ -77,14 +83,22 @@ def _load_country_centers() -> dict[str, dict[str, Any]]:
     return _country_centers
 
 
-def _due(key: str, interval_s: float, *, has_data: bool) -> bool:
+def _due(key: str, interval_s: float, *, has_data: bool, retry_s: float = RETRY_AFTER_FAIL_S) -> bool:
     with _state_lock:
+        if time.time() - _last_failure.get(key, 0.0) < retry_s:
+            return False
         return not has_data or (time.time() - _last_fetch.get(key, 0.0)) >= interval_s
 
 
 def _stamp(key: str) -> None:
     with _state_lock:
         _last_fetch[key] = time.time()
+        _last_failure[key] = 0.0
+
+
+def _stamp_failure(key: str) -> None:
+    with _state_lock:
+        _last_failure[key] = time.time()
 
 
 def _is_acceptable_stream_url(url: str) -> bool:
@@ -255,11 +269,11 @@ def fetch_live_tv(force: bool = False) -> None:
     _refresh_live_tv(force=force)
 
 
-def _refresh_live_tv(*, force: bool = False) -> None:
+def _refresh_live_tv(*, force: bool = False, retry_s: float = RETRY_AFTER_FAIL_S) -> None:
     with _tv_refresh_lock:
         with _data_lock:
             has_data = bool(latest_data.get("live_tv"))
-        if not force and not _due("live_tv", LIVE_TV_REFRESH_S, has_data=has_data):
+        if not force and not _due("live_tv", LIVE_TV_REFRESH_S, has_data=has_data, retry_s=retry_s):
             return
         _download_live_tv()
 
@@ -270,6 +284,7 @@ def _download_live_tv() -> None:
         streams = _get_json(IPTV_STREAMS_URL)
         countries = build_live_tv_countries(channels, streams)
     except (ConnectionError, TimeoutError, OSError, ValueError, TypeError) as exc:
+        _stamp_failure("live_tv")
         logger.error("Live TV fetch failed: %s", exc)
         return
     with _data_lock:
@@ -302,6 +317,7 @@ def fetch_radio_stations(force: bool = False) -> None:
         rows = _get_json(RADIO_BROWSER_URL, timeout=45, params=params)
         stations = normalize_radio_stations(rows if isinstance(rows, list) else [])
     except (ConnectionError, TimeoutError, OSError, ValueError, TypeError) as exc:
+        _stamp_failure("radio_stations")
         logger.error("Radio station fetch failed: %s", exc)
         return
     with _data_lock:
@@ -323,9 +339,12 @@ _radio_country_list: tuple[float, list[dict]] = (0.0, [])
 
 def get_tv_guide() -> list[dict]:
     """Every country's news channels, fetched on first use and cached."""
-    _refresh_live_tv()
+    _refresh_live_tv(retry_s=RETRY_AFTER_FAIL_USER_S)
     with _data_lock:
-        return list(latest_data.get("live_tv") or [])
+        guide = list(latest_data.get("live_tv") or [])
+    if not guide:
+        raise ConnectionError("no channel list yet")
+    return guide
 
 
 def build_radio_country_list(rows: list[dict]) -> list[dict]:
