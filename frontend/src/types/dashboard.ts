@@ -352,6 +352,13 @@ export interface TinyGSSatellite {
   frequency?: string;
   sgp4_propagated?: boolean;
   tinygs_confirmed?: boolean;
+  /** NORAD catalogue number. */
+  norad_id?: string;
+  /** Two-line orbit; when present the map computes the position itself. */
+  tle1?: string;
+  tle2?: string;
+  /** When lat/lng were computed (epoch seconds). */
+  pos_ts?: number;
 }
 
 // ─── POLICE SCANNERS (OpenMHZ) ──────────────────────────────────────────────

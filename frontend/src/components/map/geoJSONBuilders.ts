@@ -4,6 +4,7 @@ import type * as GeoJSON from 'geojson';
 // Each function takes data arrays + optional helpers and returns a GeoJSON FeatureCollection or null.
 
 import { sameEntityId } from '@/components/map/featureIds';
+import { orbitFor, orbitPointAt } from '@/lib/orbitProjection';
 import type {
   Earthquake,
   GPSJammingZone,
@@ -388,6 +389,7 @@ export function buildTinygsGeoJSON(
   sats?: TinyGSSatellite[],
   inView?: InViewFilter,
   interpTinygs?: (s: TinyGSSatellite) => [number, number],
+  nowMs: number = Date.now(),
 ): FC {
   if (!sats?.length) return null;
   return {
@@ -395,7 +397,15 @@ export function buildTinygsGeoJSON(
     features: sats
       .map((s, i) => {
         if (s.lat == null || s.lng == null) return null;
-        const coords = interpTinygs ? interpTinygs(s) : [s.lng, s.lat] as [number, number];
+        // With its orbit, a satellite is placed where it is now; a snapshot
+        // that is minutes old would otherwise be thousands of km off.
+        const orbit = orbitFor(s.tle1, s.tle2);
+        const here = orbit ? orbitPointAt(orbit, nowMs) : null;
+        const coords: [number, number] = here
+          ? [here.lng, here.lat]
+          : interpTinygs
+            ? interpTinygs(s)
+            : [s.lng, s.lat];
         if (inView && !inView(coords[1], coords[0])) return null;
         return {
           type: 'Feature' as const,
@@ -406,11 +416,11 @@ export function buildTinygsGeoJSON(
             status: s.status || '',
             modulation: s.modulation || '',
             frequency: s.frequency || '',
-            alt_km: s.alt_km || 0,
+            alt_km: here ? Math.round(here.altKm) : s.alt_km || 0,
             sgp4_propagated: s.sgp4_propagated || false,
             tinygs_confirmed: s.tinygs_confirmed || false,
-            lat: s.lat,
-            lng: s.lng,
+            lat: coords[1],
+            lng: coords[0],
           },
           geometry: { type: 'Point' as const, coordinates: coords },
         };

@@ -105,6 +105,12 @@ Shadowbroker is **self-hosted**: each install uses its own backend egress IP. Th
 - **Layer:** `ukraine_frontline` / `frontlines`
 - **Pin:** `DEEPSTATE_MIRROR_COMMIT`, optional `DEEPSTATE_MIRROR_REPO`
 
+## Amateur satellite orbits (TinyGS layer)
+
+- **Layer:** `tinygs` / `tinygs_satellites`
+- **Destination:** the ShadowBroker public data site (`bigbodycobain.github.io/shadowbroker-live-data/orbits/amateur.json`), at most twice a day, kept on disk in between. Override with `SB_ORBITS_URL`.
+- Installs no longer contact CelesTrak or TinyGS for this layer. The public collector fetches the amateur and cubesat orbits from CelesTrak once per run and publishes them; each install computes positions itself (SGP4 in the backend, orbit math in the map).
+
 ## Madrid CCTV (#363) / KiwiSDR (#364)
 
 - Madrid: HTTPS-first KML catalog; image URLs unchanged
