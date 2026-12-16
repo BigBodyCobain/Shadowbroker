@@ -84,7 +84,7 @@ def _type_pattern(*codes: str) -> "re.Pattern[str]":
     return re.compile(rf"(?<![A-Z0-9])(?:{alternation})(?!\d)")
 
 
-_TANKER_TYPES = _type_pattern("K35", "K46", "A33", "YY20")
+_TANKER_TYPES = _type_pattern("K35", "K46", "A33", "A332", "A330MRTT", "YY20")
 _FIGHTER_TYPES = _type_pattern(
     "F16", "F35", "F22", "F15", "F18", "T38", "T6", "A10",
     "J10", "J11", "J15", "J16", "J20", "JF17",

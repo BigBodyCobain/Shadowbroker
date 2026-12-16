@@ -69,6 +69,11 @@ class TestClassifyMilitaryType:
         ("P8", "recon"),
         ("H60", "heli"),
         ("K35", "tanker"),
+        ("A33", "tanker"),
+        ("A332", "tanker"),
+        ("A330-MRTT", "tanker"),
+        ("A330MRTT", "tanker"),
+        ("A333", "default"),
         ("Boeing 737", "default"),
         # Russian aircraft
         ("SU-27", "fighter"),

@@ -62,10 +62,10 @@ const RAW_OVERRIDES: [RegExp, string][] = [
     [/Y-?20/i, 'Xi\'an Y-20'],
 ];
 
-const AC_TYPE_WIKI_OVERRIDES: [RegExp, string][] = RAW_OVERRIDES.map(([pattern, title]) => [
-    new RegExp(`(?<![A-Za-z0-9])(?:${pattern.source})(?!\\d)`, 'i'),
-    title,
-]);
+const AC_TYPE_WIKI_OVERRIDES: [RegExp, string][] = RAW_OVERRIDES.map(([pattern, title]) => {
+    const trailingGuard = /\d$/.test(pattern.source) ? '(?!\\d)' : '';
+    return [new RegExp(`(?<![A-Za-z0-9])(?:${pattern.source})${trailingGuard}`, 'i'), title];
+});
 
 export function resolveAcTypeWiki(acType: string): string | null {
     for (const [pattern, wikiTitle] of AC_TYPE_WIKI_OVERRIDES) {
