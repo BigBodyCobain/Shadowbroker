@@ -389,7 +389,7 @@ function WithWindowWidth({ children }: { children: (width: number) => React.Reac
 }
 
 /** A feed that has not started after this long counts as failed. */
-const STALL_MS = 15000;
+const STALL_MS = 10000;
 
 function PressPlay({ accent, onPlay, what }: { accent: string; onPlay: () => void; what: string }) {
   return (
@@ -618,6 +618,9 @@ function EmptyState({ icon, title, hint, accent, action }: { icon: React.ReactNo
   );
 }
 
+/** How many channels in a row the window passes over by itself when they do not play. */
+const MAX_AUTO_SKIPS = 8;
+
 function TvWindow({ win, target }: { win: MediaWindow; target: TvWindowData }) {
   const guide = useLoaded(loadTvGuide, []);
   const countries = useMemo<LiveTvCountry[]>(() => {
@@ -632,17 +635,20 @@ function TvWindow({ win, target }: { win: MediaWindow; target: TvWindowData }) {
     return { cc: last.countryCode || localeCountry(), ch: last.channelId ?? null, auto: false };
   };
   const [countryCode, setCountryCode] = useState<string>(() => pickStart().cc);
-  // The channel on screen stays put while the user browses other countries.
   const [playing, setPlaying] = useState<{ cc: string; id: string } | null>(() => {
     const s = pickStart();
     return s.ch ? { cc: s.cc, id: s.ch } : null;
   });
   const [autoFirst, setAutoFirst] = useState<boolean>(() => pickStart().auto);
+  // A channel the window chose by itself (a country was picked, not a channel) and that does
+  // not play is passed over for the next one. One the user chose is not: it says why instead.
+  const skipsLeft = useRef(autoFirst ? MAX_AUTO_SKIPS : 0);
   useEffect(() => {
     const s = pickStart();
     setCountryCode(s.cc);
     if (s.ch || s.auto) setPlaying(s.ch ? { cc: s.cc, id: s.ch } : null);
     setAutoFirst(s.auto);
+    skipsLeft.current = s.auto ? MAX_AUTO_SKIPS : 0;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [target.nonce]);
 
@@ -653,18 +659,53 @@ function TvWindow({ win, target }: { win: MediaWindow; target: TvWindowData }) {
   }, [country, autoFirst, playing]);
   const playingCountry = playing ? (countries.find((c) => c.country === playing.cc) ?? null) : null;
   const channel = playingCountry?.channels.find((c) => c.id === playing?.id) ?? null;
-  const pickChannel = (id: string) => setPlaying({ cc: countryCode, id });
+  const pickChannel = (id: string) => {
+    skipsLeft.current = 0;
+    setPlaying({ cc: countryCode, id });
+  };
   useEffect(() => {
     if (playingCountry && channel) rememberTv(playingCountry.country, channel.id);
     else if (country) rememberTv(country.country, null);
   }, [country, playingCountry, channel]);
   const [tvStatus, setTvStatus] = useState<'loading' | 'playing' | 'failed'>('loading');
 
+  const nextChannel =
+    playingCountry && channel && playingCountry.channels.length > 1
+      ? () => {
+          const list = playingCountry.channels;
+          const i = list.findIndex((c) => c.id === channel.id);
+          setPlaying({ cc: playingCountry.country, id: list[(i + 1) % list.length].id });
+        }
+      : undefined;
+  const nextRef = useRef(nextChannel);
+  nextRef.current = nextChannel;
+  const onTvStatus = useCallback((s: 'loading' | 'playing' | 'failed') => {
+    setTvStatus(s);
+    if (s === 'playing') skipsLeft.current = 0;
+    else if (s === 'failed' && skipsLeft.current > 0 && nextRef.current) {
+      skipsLeft.current -= 1;
+      nextRef.current();
+    }
+  }, []);
+  /** Choosing a country while something is on tunes to that country; from the list, it shows its channels. */
+  const pickCountry = (cc: string) => {
+    setCountryCode(cc);
+    if (playing && playing.cc !== cc) {
+      setPlaying(null);
+      setAutoFirst(true);
+      skipsLeft.current = MAX_AUTO_SKIPS;
+    } else setAutoFirst(false);
+  };
+
   const countryOptions = useMemo<PickerOption[]>(
     () =>
       [...countries]
         .sort((a, b) => a.name.localeCompare(b.name))
-        .map((c) => ({ id: c.country, label: c.name, hint: `${c.channel_count} ch` })),
+        .map((c) => ({
+          id: c.country,
+          label: c.name,
+          hint: c.channels.some((ch) => ch.works !== false) ? `${c.channel_count} ch` : 'may not play',
+        })),
     [countries],
   );
   const channelOptions = useMemo<PickerOption[]>(
@@ -676,7 +717,7 @@ function TvWindow({ win, target }: { win: MediaWindow; target: TvWindowData }) {
           [
             c.network && c.network.toLowerCase() !== c.name.toLowerCase() ? c.network : null,
             c.streams[0]?.quality,
-            c.streams.every((s) => s.geo_blocked) ? 'geo-locked' : null,
+            c.streams.every((s) => s.geo_blocked) ? 'geo-locked' : c.works === false ? 'may not play' : null,
           ]
             .filter(Boolean)
             .join(' · ') || 'Live stream',
@@ -730,10 +771,7 @@ function TvWindow({ win, target }: { win: MediaWindow; target: TvWindowData }) {
                   className={compact ? 'w-[44%] shrink-0' : 'w-[38%] shrink-0'}
                   options={countryOptions}
                   value={country?.country ?? null}
-                  onChange={(cc) => {
-                    setCountryCode(cc);
-                    setAutoFirst(false);
-                  }}
+                  onChange={pickCountry}
                   accent={TV_ACCENT}
                   placeholder="Countries"
                   icon={<Globe2 size={13} />}
@@ -783,16 +821,8 @@ function TvWindow({ win, target }: { win: MediaWindow; target: TvWindowData }) {
                   channel={channel}
                   accent={TV_ACCENT}
                   muted={muted}
-                  onStatus={setTvStatus}
-                  onNext={
-                    playingCountry && playingCountry.channels.length > 1
-                      ? () => {
-                          const list = playingCountry.channels;
-                          const i = list.findIndex((c) => c.id === channel.id);
-                          setPlaying({ cc: playingCountry.country, id: list[(i + 1) % list.length].id });
-                        }
-                      : undefined
-                  }
+                  onStatus={onTvStatus}
+                  onNext={nextChannel}
                 />
               ) : !country ? (
                 <ChoiceList
@@ -800,10 +830,7 @@ function TvWindow({ win, target }: { win: MediaWindow; target: TvWindowData }) {
                   options={countryOptions}
                   accent={TV_ACCENT}
                   noun="countries"
-                  onPick={(cc) => {
-                    setCountryCode(cc);
-                    setAutoFirst(false);
-                  }}
+                  onPick={pickCountry}
                 />
               ) : (
                 <ChoiceList heading={`${country.channel_count} channels · ${country.name}`} subheading="Most carried first" options={channelOptions} accent={TV_ACCENT} noun="channels" onPick={pickChannel} />

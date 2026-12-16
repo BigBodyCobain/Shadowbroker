@@ -388,6 +388,8 @@ export interface LiveTvChannel {
   name: string;
   network?: string | null;
   website?: string | null;
+  /** false: it did not answer when the list was made (off air, or limited to its country). */
+  works?: boolean;
   streams: LiveTvStream[];
 }
 
