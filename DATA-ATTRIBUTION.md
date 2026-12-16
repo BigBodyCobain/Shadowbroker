@@ -19,6 +19,7 @@ derivative must also be offered under ODbL and must preserve attribution.
 | Source | URL | What we use it for |
 |---|---|---|
 | adsb.lol | https://adsb.lol | Military aircraft positions, regional commercial gap-fill, route enrichment |
+| mledoze/countries | https://github.com/mledoze/countries | Country centre points for the Live TV layer (`backend/data/country_centers.json`) |
 | OpenStreetMap contributors | https://www.openstreetmap.org/copyright | Nominatim geocoding (LOCATE bar), OpenFreeMap/CARTO basemap data (OSM-derived) |
 
 **Attribution requirement:** the ShadowBroker map UI displays
@@ -59,6 +60,8 @@ These sources have their own terms; consult each link before redistributing.
 | Meshtastic | https://meshtastic.org | Open Source | Mesh radio nodes (protocol) |
 | Meshtastic Map (Liam Cottle) | https://meshtastic.liamcottle.net | Community project (per-site terms) | Global Meshtastic node positions — polled once per day with on-disk cache trust to minimize load on this volunteer-run HTTP API |
 | APRS-IS | https://www.aprs-is.net | Open / attribution-based | Amateur radio positions |
+| iptv-org | https://github.com/iptv-org/iptv | Unlicense / CC0 (channel database) | Live TV news channel and stream list; streams belong to the broadcasters and play directly in the viewer's browser |
+| Radio Browser | https://www.radio-browser.info | Public domain / open community data | Radio station directory; streams play directly in the viewer's browser |
 | OpenFreeMap / OpenMapTiles | https://openfreemap.org | OSM/OpenMapTiles attribution | Default dark/light vector basemap |\n| CARTO basemaps | https://carto.com | CARTO attribution required | Optional keyed raster basemap override |
 | Esri World Imagery | https://www.arcgis.com | Esri terms | High-res satellite basemap |
 | IODA (Georgia Tech) | https://ioda.inetintel.cc.gatech.edu | Research/academic terms | Internet outage data |

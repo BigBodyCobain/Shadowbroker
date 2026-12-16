@@ -245,7 +245,6 @@ import uvicorn
 import hashlib
 import math
 import json as json_mod
-import orjson
 import socket
 from cachetools import TTLCache
 import threading
@@ -396,6 +395,7 @@ infonet_router = _load_optional_router("routers.infonet")
 if _MESH_ONLY:
     # Empty routers keep include_router() call sites unchanged without loading OSINT.
     cctv_router = APIRouter()
+    broadcast_router = APIRouter()
     radio_router = APIRouter()
     sigint_router = APIRouter()
     tools_router = APIRouter()
@@ -414,6 +414,7 @@ if _MESH_ONLY:
     voice_router = APIRouter()
 else:
     cctv_router = _load_optional_router("routers.cctv")
+    broadcast_router = _load_optional_router("routers.broadcast")
     radio_router = _load_optional_router("routers.radio")
     sigint_router = _load_optional_router("routers.sigint")
     tools_router = _load_optional_router("routers.tools")
@@ -903,7 +904,7 @@ def _release_attestation_snapshot() -> dict[str, Any]:
     file_required = bool(explicit_raw)
     if candidate.exists():
         try:
-            payload = orjson.loads(candidate.read_bytes())
+            payload = json_mod.loads(candidate.read_bytes())
             if not isinstance(payload, dict):
                 raise ValueError("release attestation payload must be an object")
             source = "file"
@@ -3923,6 +3924,7 @@ async def apply_no_store_to_sensitive_paths(request: Request, call_next):
 app.include_router(health_router)
 app.include_router(osm_tiles_router)
 app.include_router(cctv_router)
+app.include_router(broadcast_router)
 app.include_router(radio_router)
 app.include_router(sigint_router)
 app.include_router(tools_router)

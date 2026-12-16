@@ -25,10 +25,23 @@ function toRect(r: DOMRect): Rect {
   return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
 }
 
-export function HudAwarePopup(props: PopupProps) {
+type PopupInstance = React.ComponentRef<typeof Popup>;
+
+export const HudAwarePopup = React.forwardRef<PopupInstance, PopupProps>(function HudAwarePopup(
+  props,
+  forwardedRef,
+) {
   const { current: mapRef } = useMap();
   const map = mapRef?.getMap();
-  const popupRef = useRef<React.ComponentRef<typeof Popup>>(null);
+  const popupRef = useRef<PopupInstance | null>(null);
+  const setPopupRef = useCallback(
+    (node: PopupInstance | null) => {
+      popupRef.current = node;
+      if (typeof forwardedRef === 'function') forwardedRef(node);
+      else if (forwardedRef) forwardedRef.current = node;
+    },
+    [forwardedRef],
+  );
   const appliedRef = useRef<Displacement | null>(null);
   const frameRef = useRef(0);
   const [displacement, setDisplacement] = useState<Displacement | null>(null);
@@ -134,7 +147,7 @@ export function HudAwarePopup(props: PopupProps) {
 
   return (
     <>
-      <Popup {...props} ref={popupRef} anchor={anchor} offset={offset} />
+      <Popup {...props} ref={setPopupRef} anchor={anchor} offset={offset} />
       {callout &&
         container &&
         createPortal(
@@ -172,4 +185,4 @@ export function HudAwarePopup(props: PopupProps) {
         )}
     </>
   );
-}
+});

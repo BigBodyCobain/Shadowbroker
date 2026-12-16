@@ -28,6 +28,8 @@ _SLOW_LAYER_KEYS: frozenset[str] = frozenset(
         "scm_suppliers",
         "telegram_osint",
         "gt_risk",
+        "live_tv",
+        "radio_stations",
     }
 )
 
@@ -125,6 +127,18 @@ def _slow_fetch(key: str) -> None:
 
         fetch_telegram_osint()
         logger.info("Telegram OSINT loaded (layer enabled)")
+        return
+    if key == "live_tv":
+        from services.fetchers.broadcast import fetch_live_tv
+
+        fetch_live_tv()
+        logger.info("Live TV loaded (layer enabled)")
+        return
+    if key == "radio_stations":
+        from services.fetchers.broadcast import fetch_radio_stations
+
+        fetch_radio_stations()
+        logger.info("Radio stations loaded (layer enabled)")
         return
     if key == "gt_risk":
         from analytics.integration import maybe_refresh_gt_analytics
