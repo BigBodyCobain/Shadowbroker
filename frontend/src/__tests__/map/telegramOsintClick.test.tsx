@@ -34,18 +34,18 @@ describe('Telegram OSINT circle layer', () => {
 });
 
 describe('Telegram OSINT popup source line', () => {
-  const post = { id: 'p1', title: 'Report', source: 'channel', coords: [51.5, -0.12] as [number, number] };
+  const post = { id: 'p1', title: 'Report', source: 't.me/channel', coords: [51.5, -0.12] as [number, number] };
 
-  it('names the source and the fetch time', () => {
+  it('shows the backend source and fetch time', () => {
     render(<TelegramOsintPopup posts={[post]} lat={51.5} lng={-0.12} fetchedAt="2026-12-16T09:30:00Z" onClose={() => {}} />);
     const footer = screen.getByTestId('telegram-source-footer');
-    expect(footer.textContent).toContain('Source: Telegram channel scrape');
-    expect(footer.textContent).toContain('fetched');
+    expect(footer.textContent).toContain('t.me/channel');
+    expect(footer.textContent).toContain(formatFetchedAt('2026-12-16T09:30:00Z'));
   });
 
-  it('still names the source when the fetch time is unknown', () => {
+  it('still shows the backend source when the fetch time is unknown', () => {
     render(<TelegramOsintPopup posts={[post]} lat={51.5} lng={-0.12} fetchedAt={null} onClose={() => {}} />);
-    expect(screen.getByTestId('telegram-source-footer').textContent).toBe('Source: Telegram channel scrape');
+    expect(screen.getByTestId('telegram-source-footer').textContent).toBe('t.me/channel');
   });
 
   it('formats only valid timestamps', () => {

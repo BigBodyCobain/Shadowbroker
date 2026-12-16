@@ -295,6 +295,10 @@ export function TelegramOsintPopup({ posts, lat, lng, fetchedAt, onClose }: Tele
   const maxRisk = sortedPosts[0]?.risk_score ?? 1;
   const header = riskTheme(maxRisk);
   const fetchedLabel = formatFetchedAt(fetchedAt);
+  const sourceLabel = [
+    ...new Set(sortedPosts.map((post) => post.source).filter((value): value is string => Boolean(value))),
+  ].join(', ');
+  const footerText = [sourceLabel, fetchedLabel].filter(Boolean).join(' · ');
 
   return (
     <Popup
@@ -360,12 +364,14 @@ export function TelegramOsintPopup({ posts, lat, lng, fetchedAt, onClose }: Tele
           ))}
         </div>
 
-        <div
-          data-testid="telegram-source-footer"
-          className="px-3 py-1.5 border-t border-cyan-900/40 bg-black/40 text-[10px] text-[var(--text-muted)] uppercase tracking-widest shrink-0"
-        >
-          {fetchedLabel ? `Source: Telegram channel scrape · fetched ${fetchedLabel}` : 'Source: Telegram channel scrape'}
-        </div>
+        {footerText ? (
+          <div
+            data-testid="telegram-source-footer"
+            className="px-3 py-1.5 border-t border-cyan-900/40 bg-black/40 text-[10px] text-[var(--text-muted)] tracking-widest shrink-0"
+          >
+            {footerText}
+          </div>
+        ) : null}
       </div>
     </Popup>
   );
