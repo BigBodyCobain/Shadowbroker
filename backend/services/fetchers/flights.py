@@ -20,6 +20,7 @@ from services.fetchers.emissions import get_emissions_info
 from services.fetchers.flight_observations import record_observation as _record_flight_observation
 from services.fetchers.retry import with_retry
 from services.fetchers.route_database import lookup_route
+from services.fetchers.icao_blocks import lookup_country
 from services.fetchers.aircraft_database import lookup_aircraft_type
 from services.constants import GPS_JAMMING_NACP_THRESHOLD, GPS_JAMMING_MIN_RATIO, GPS_JAMMING_MIN_AIRCRAFT
 
@@ -557,7 +558,7 @@ def _classify_and_publish(all_adsb_flights):
             flights.append(
                 {
                     "callsign": flight_str,
-                    "country": f.get("r", "N/A"),
+                    "country": lookup_country(f.get("hex", "")),
                     "lng": float(lng),
                     "lat": float(lat),
                     "alt": alt_value,
