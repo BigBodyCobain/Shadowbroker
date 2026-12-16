@@ -86,6 +86,38 @@ describe('altitudeObjectsLayer', () => {
     expect(invert4(new Array(16).fill(0))).toBeNull();
   });
 
+  it('says where an aircraft is drawn now, not where it was last reported', () => {
+    const layer = new AltitudeObjectsLayer();
+    // 502 kt eastbound on the equator.
+    const props = { id: 'abc123', type: 'tracked_flight', alt: 13_700, spd: 502, rotation: 90 };
+    layer.setObjectGroups([aircraftObjects(fc([pt(0, 0, props)]), Date.now())]);
+    const internals = layer as unknown as {
+      slots: Map<string, { kind: string; o: number }>;
+      byMesh: Map<string, Float32Array>;
+      camera: unknown;
+    };
+    const slot = internals.slots.get('a:abc123')!;
+    const reported = internals.byMesh.get(slot.kind)![slot.o + 33]; // when, on the layer's clock (s)
+    // A flat camera over the whole world, 1 px to the kilometre.
+    const F = [2, 0, 0, 0, 0, -2, 0, 0, 0, 0, 0, 0, -1, 1, 0, 1];
+    const pointAfter = (seconds: number) => {
+      internals.camera = {
+        M: F, F, t: 0, W: 40_075, H: 40_075, eye: null, zoom: 6, wRef: 1, now: reported + seconds, airDepth: 0, lat: 0, gen: 1,
+      };
+      return layer.aircraftScreenPoint('abc123')!;
+    };
+    expect(pointAfter(0).x).toBeCloseTo(20_037.5, 0);
+    // Five minutes on it is 77 km further east, and so is its name.
+    expect(pointAfter(300).x - pointAfter(0).x).toBeCloseTo(77.5, 0);
+    const later = pointAfter(300);
+    expect(layer.screenPointsOf('tracked_flight').points[0].x).toBe(later.x);
+    expect(layer.aircraftScreenPoint('not-here')).toBeNull();
+    // A drone is found by its id too.
+    layer.setObjectGroups([aircraftObjects(fc([pt(0, 0, { id: 'uav-0', type: 'uav', alt: 6000 })]))]);
+    expect(layer.aircraftScreenPoint('uav-0')!.x).toBeCloseTo(20_037.5, 0);
+    expect(layer.aircraftScreenPoint('abc123')).toBeNull();
+  });
+
   it('picks the nearest drawn object and nothing in empty space', () => {
     const layer = new AltitudeObjectsLayer();
     const obj = aircraftObjects(fc([pt(0, 0, { id: 'x', type: 'flight' })]))[0];
