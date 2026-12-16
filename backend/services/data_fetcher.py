@@ -77,6 +77,7 @@ from services.fetchers.infrastructure import (  # noqa: F401
     fetch_psk_reporter,
 )
 from services.fetchers.road_corridor_sat import fetch_road_corridor_trends  # noqa: F401
+from services.fetchers.broadcast import fetch_live_tv, fetch_radio_stations  # noqa: F401
 from services.fetchers.airframes import sync_airframes_messages  # noqa: F401
 from services.fetchers.geo import (  # noqa: F401
     fetch_ships,
@@ -480,6 +481,8 @@ def update_slow_data():
         fetch_datacenters,
         fetch_military_bases,
         fetch_scanners,
+        fetch_live_tv,
+        fetch_radio_stations,
         fetch_psk_reporter,
         # weather_alerts + ukraine_alerts: owned by dedicated scheduler jobs
         # (5 min and 2 min) — keep off slow tier to avoid duplicate upstream work.

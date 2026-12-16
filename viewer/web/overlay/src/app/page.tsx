@@ -4,6 +4,8 @@
 import '@/viewer/netGuard';
 
 import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
+import { loadTvGuide } from '@/lib/broadcastGuide';
+import { loadRadioMap } from '@/lib/broadcastSource';
 import dynamic from 'next/dynamic';
 import { motion } from '@/lib/motion';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
@@ -21,17 +23,21 @@ import WatchlistWidget from '@/components/WatchlistWidget';
 import type { ActiveLayers, KiwiSDR, Scanner, SelectedEntity } from '@/types/dashboard';
 import {
   getDefaultActiveLayers,
+  getDefaultMapProjection,
   getDefaultMapStyle,
   loadActiveFilters,
   loadActiveLayers,
+  loadMapProjection,
   loadMapStyle,
   saveActiveFilters,
   saveActiveLayers,
+  saveMapProjection,
   saveMapStyle,
+  type MapProjection,
   type MapStyle,
 } from '@/lib/layerPreferences';
 import { useDataPolling } from '@/hooks/useDataPolling';
-import { useDataKey, useDataKeys } from '@/hooks/useDataStore';
+import { useDataKey, useDataKeys, mergeData } from '@/hooks/useDataStore';
 import { useFeedHealth } from '@/hooks/useFeedHealth';
 import { useWatchlist } from '@/hooks/useWatchlist';
 import { useRegionDossier } from '@/hooks/useRegionDossier';
@@ -176,6 +182,7 @@ export default function ViewerDashboard() {
   // Layer switches, filters and basemap live in this browser only.
   const [activeLayers, setActiveLayersRaw] = useState<ActiveLayers>(() => viewerLayers(getDefaultActiveLayers()));
   const [activeStyle, setActiveStyle] = useState<MapStyle>(() => viewerStyle(getDefaultMapStyle()));
+  const [mapProjection, setMapProjection] = useState<MapProjection>(getDefaultMapProjection);
   const [activeFilters, setActiveFilters] = useState<Record<string, string[]>>({});
   const [prefsHydrated, setPrefsHydrated] = useState(false);
 
@@ -186,6 +193,7 @@ export default function ViewerDashboard() {
   useEffect(() => {
     setActiveLayersRaw(layersOnLoad(getDefaultActiveLayers(), loadActiveLayers(), VIEWER_HIDDEN_LAYERS, readLayerRev()));
     setActiveStyle(viewerStyle(loadMapStyle()));
+    setMapProjection(loadMapProjection());
     setActiveFilters(loadActiveFilters());
     setPrefsHydrated(true);
   }, []);
@@ -197,6 +205,9 @@ export default function ViewerDashboard() {
   useEffect(() => {
     if (prefsHydrated) saveMapStyle(activeStyle);
   }, [activeStyle, prefsHydrated]);
+  useEffect(() => {
+    if (prefsHydrated) saveMapProjection(mapProjection);
+  }, [mapProjection, prefsHydrated]);
   useEffect(() => {
     if (prefsHydrated) saveActiveFilters(activeFilters);
   }, [activeFilters, prefsHydrated]);
@@ -233,6 +244,20 @@ export default function ViewerDashboard() {
       document.removeEventListener('scroll', update, true);
     };
   }, []);
+
+  // TV and radio markers: their lists are files of their own, fetched only once switched on.
+  useEffect(() => {
+    if (!activeLayers.live_tv) return;
+    loadTvGuide()
+      .then((countries) => mergeData({ live_tv: countries }))
+      .catch(() => console.warn('The TV list is not available right now'));
+  }, [activeLayers.live_tv]);
+  useEffect(() => {
+    if (!activeLayers.radio_stations) return;
+    loadRadioMap()
+      .then((stations) => mergeData({ radio_stations: stations }))
+      .catch(() => console.warn('The radio list is not available right now'));
+  }, [activeLayers.radio_stations]);
 
   const resetActiveLayers = useCallback(() => {
     setActiveLayers(getDefaultActiveLayers());
@@ -376,6 +401,7 @@ export default function ViewerDashboard() {
         <MaplibreViewer
           activeLayers={paintLayers}
           activeStyle={activeStyle}
+          projection={mapProjection}
           activeFilters={activeFilters}
           effects={memoizedEffects}
           onEntityClick={setSelectedEntity}
@@ -435,6 +461,8 @@ export default function ViewerDashboard() {
                 onLegendClick={() => setLegendOpen(true)}
                 mapStyle={activeStyle}
                 onMapStyleChange={applyStyle}
+                mapProjection={mapProjection}
+                onMapProjectionChange={setMapProjection}
                 gibsDate={gibsDate}
                 setGibsDate={setGibsDate}
                 gibsOpacity={gibsOpacity}
@@ -619,6 +647,20 @@ export default function ViewerDashboard() {
               <span className="text-[14px] text-cyan-400 font-mono font-bold">
                 {activeStyle === 'DEFAULT' ? 'MAP' : activeStyle}
               </span>
+            </button>
+            <div className="w-px h-6 bg-[var(--border-primary)]" />
+            <button
+              type="button"
+              onClick={() => setMapProjection((p) => (p === 'GLOBE' ? 'FLAT' : 'GLOBE'))}
+              title={`Switch to ${mapProjection === 'GLOBE' ? 'the flat map' : 'the 3D globe'} (also under VIEW)`}
+              aria-label={`Map view: ${mapProjection === 'GLOBE' ? 'globe' : 'flat'}. Click to switch.`}
+              aria-pressed={mapProjection === 'GLOBE'}
+              className="sb-style-cell group flex flex-col items-center w-[84px] -my-1 py-1 rounded-lg border border-transparent hover:border-cyan-500/40 hover:bg-cyan-500/10 transition-colors cursor-pointer"
+            >
+              <span className="text-[11px] text-[var(--text-muted)] font-mono tracking-[0.14em] group-hover:text-cyan-300">
+                {t('controls.projection')} ⇄
+              </span>
+              <span className="text-[14px] text-cyan-400 font-mono font-bold">{mapProjection}</span>
             </button>
             <div className="w-px h-6 bg-[var(--border-primary)]" />
             {(() => {
