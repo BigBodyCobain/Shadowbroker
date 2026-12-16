@@ -440,6 +440,7 @@ Adapted from the [OSIRIS](https://github.com/simplifaisoul/osiris) recon stack (
   * 🇦🇹 Austria ASFINAG motorway webcams
   * 🇸🇬 Singapore LTA
   * 🌍 Windy Webcams
+* **Live TV & Radio** — news channels from 110+ countries (iptv-org) and thousands of radio stations (Radio Browser). Switch the layer on to see them on the map, or press WATCH / LISTEN in the layer panel to pick a country and channel or station. Each plays in its own window that you can move, resize, minimize or maximize; CCTV feeds can be kept open in the same kind of window.
 * **Feed Rendering** — Automatic detection & rendering of video, MJPEG, HLS, embed, satellite tile, and image feeds
 * **Clustered Map Display** — Green dots cluster with count labels, decluster on zoom
 
@@ -692,8 +693,10 @@ ShadowBroker v0.9.7 is composed of three vertically-stacked planes — the **Ope
 | Spain DGT, Madrid City | CCTV cameras (Spain) | ~10min | No |
 | [Singapore LTA](https://datamall.lta.gov.sg) | Singapore traffic cameras | ~10min | **Yes** |
 | [Windy Webcams](https://www.windy.com) | Global webcams | ~10min | No |
+| [iptv-org](https://github.com/iptv-org/iptv) | Live TV news channel list | ~12h | No |
+| [Radio Browser](https://www.radio-browser.info) | Radio station directory | ~6h | No |
 | [SatNOGS](https://satnogs.org) | Amateur satellite ground stations | ~30min | No |
-| [TinyGS](https://tinygs.com) | LoRa satellite ground stations | ~30min | No |
+| [CelesTrak](https://celestrak.org) via the [ShadowBroker public data site](https://github.com/BigBodyCobain/shadowbroker-live-data) | Amateur / LoRa satellite orbits (positions computed locally by SGP4) | ~12h | No |
 | [Meshtastic MQTT](https://meshtastic.org) | Mesh radio node positions | Real-time | No |
 | [APRS-IS](https://www.aprs-is.net) | Amateur radio positions | Real-time TCP | No |
 | [KiwiSDR](https://kiwisdr.com) | Public SDR receiver locations | ~30min | No |

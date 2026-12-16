@@ -5,6 +5,9 @@ import type { Earthquake, SelectedEntity, Ship, TrackedFlight, UAV } from '@/typ
 import type { SpreadAlertItem } from '@/utils/alertSpread';
 import { TELEGRAM_MARKER_OFFSET } from '@/components/map/geoJSONBuilders';
 import { planLabelVisibility } from '@/components/map/labelVisibility';
+import { isBehindGlobe } from '@/components/map/globeOcclusion';
+import { isGrounded } from '@/lib/aircraftGrounded';
+import { classifyAircraft } from '@/utils/aircraftClassification';
 
 // Shared monospace label style base
 const LABEL_BASE: React.CSSProperties = {
@@ -82,6 +85,8 @@ export function TrackedFlightLabels({
   const placed: { x: number; y: number }[] = [];
   const collides = (lng: number, lat: number): boolean => {
     if (!map) return false;
+    // a label on the far side of the globe is hidden, so it must not claim screen room
+    if (isBehindGlobe(map, lng, lat)) return true;
     const pt = map.project([lng, lat]);
     if (placed.some((q) => Math.abs(q.x - pt.x) < 96 && Math.abs(q.y - pt.y) < 18)) return true;
     placed.push({ x: pt.x, y: pt.y });
@@ -110,7 +115,7 @@ export function TrackedFlightLabels({
           'UNKNOWN';
         if (displayName === 'Private' || displayName === 'private') return null;
 
-        const grounded = f.alt != null && f.alt <= 100;
+        const grounded = isGrounded(f.alt, f.speed_knots, classifyAircraft(f.model, f.aircraft_category) === 'heli');
         const labelColor = grounded ? '#8ea3bf' : TRACKED_LABEL_COLOR_MAP[alertColor] || alertColor;
         const [iLng, iLat] = interpFlight(f);
         if (collides(iLng, iLat)) return null;
@@ -162,6 +167,7 @@ export function CarrierLabels({ ships, inView, interpShip }: CarrierLabelsProps)
         if (!inView(s.lat, s.lng)) return null;
         const [iLng, iLat] = interpShip(s);
         if (map) {
+          if (isBehindGlobe(map, iLng, iLat)) return null;
           // two carriers in port together would print over each other — keep the first
           const pt = map.project([iLng, iLat]);
           if (placed.some((q) => Math.abs(q.x - pt.x) < 150 && Math.abs(q.y - pt.y) < 30)) return null;
@@ -350,9 +356,15 @@ interface ThreatMarkerProps {
   selectedEntity: SelectedEntity | null;
   onEntityClick?: (entity: SelectedEntity | null) => void;
   onDismiss?: (alertKey: string) => void;
+  /**
+   * Globe view: stories are drawn as markers on the ground, so only the selected story's
+   * callout shows, sitting just above its point (never spread off into space).
+   */
+  groundMode?: boolean;
 }
 
 export function ThreatMarkers({
+  groundMode = false,
   spreadAlerts,
   zoom,
   selectedEntity,
@@ -399,6 +411,8 @@ export function ThreatMarkers({
         const score = n.risk_score || 0;
         const riskColor = getRiskColor(score);
         const alertKey = n.alertKey || `${n.title}|${n.coords?.[0]},${n.coords?.[1]}`;
+        // Globe: only the selected story gets a callout; the rest are ground markers.
+        if (groundMode && !(selectedEntity?.type === 'news' && selectedEntity.id === alertKey)) return null;
 
         // Color-blind accessible border pattern based on severity
         const threatBorderClass =
@@ -411,7 +425,7 @@ export function ThreatMarkers({
         // actually clears the box; otherwise it sits just above its point with a notch and a
         // ringed anchor dot, so it never hides the spot it is about. A lifted callout slides
         // sideways (notch stays on the point) before giving up near the side rails.
-        const spread = Math.abs(n.offsetX) > HALF_W + 8 || Math.abs(n.offsetY) > HALF_H + 8;
+        const spread = !groundMode && (Math.abs(n.offsetX) > HALF_W + 8 || Math.abs(n.offsetY) > HALF_H + 8);
         const lifted = !spread;
         const liftDy = -(14 * hudZoom + HALF_H);
         let shift = 0;

@@ -526,7 +526,7 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
   return (
     <div
       onClick={handlePanelClick}
-      className={`pointer-events-auto flex flex-col ${expanded ? 'flex-1 min-h-[236px]' : 'flex-shrink-0'}`}
+      className={`pointer-events-auto flex flex-col ${expanded ? 'flex-[3_1_0%] min-h-[340px]' : 'flex-shrink-0'}`}
     >
       {panelFlyout && panelDockHeight > 0 && (
         <div aria-hidden className="pointer-events-none shrink-0" style={{ height: panelDockHeight }} />

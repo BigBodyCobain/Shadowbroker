@@ -69,6 +69,18 @@ function terminatorLatitude(lng: number, declination: number, subsolarLng: numbe
 }
 
 /**
+ * The point on Earth where the Sun is directly overhead right now (degrees).
+ * Used to light the 3D globe and its satellites from the real Sun direction.
+ */
+export function subsolarPoint(date: Date = new Date()): { lat: number; lng: number } {
+  const { declination, eqTime } = solarPosition(date);
+  const hour = date.getUTCHours() + date.getUTCMinutes() / 60 + date.getUTCSeconds() / 3600;
+  let lng = -(hour - 12) * 15 - eqTime / 4;
+  lng = ((((lng + 180) % 360) + 360) % 360) - 180;
+  return { lat: declination * RAD, lng };
+}
+
+/**
  * Generate a GeoJSON FeatureCollection containing the nighttime polygon.
  * Updated every call with the current date.
  */

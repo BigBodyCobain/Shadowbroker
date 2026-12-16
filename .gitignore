@@ -87,6 +87,8 @@ cctv.db
 # MLS bindings, relay spools, caches) and MUST NOT be committed.
 # Only static reference datasets that ship with the repo are whitelisted.
 backend/data/*
+# Country centre points for the Live TV layer (mledoze/countries, ODbL).
+!backend/data/country_centers.json
 !backend/data/datacenters.json
 !backend/data/datacenters_geocoded.json
 !backend/data/military_bases.json

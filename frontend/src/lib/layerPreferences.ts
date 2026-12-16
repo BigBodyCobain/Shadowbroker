@@ -9,6 +9,10 @@ export const LAYER_PREFERENCES_CHANGED_EVENT = 'sb:layer-preferences-changed';
 export const MAP_STYLES = ['DEFAULT', 'SATELLITE', 'OSM'] as const;
 export type MapStyle = (typeof MAP_STYLES)[number];
 
+/** FLAT is the classic Web Mercator map; GLOBE wraps the same layers round a 3D Earth. */
+export const MAP_PROJECTIONS = ['FLAT', 'GLOBE'] as const;
+export type MapProjection = (typeof MAP_PROJECTIONS)[number];
+
 export const LAYER_SECTION_IDS = [
   'aircraft',
   'maritime',
@@ -28,6 +32,7 @@ type DashboardPrefsV1 = {
   version: typeof DASHBOARD_PREFS_VERSION;
   layers?: Partial<ActiveLayers>;
   mapStyle?: string;
+  mapProjection?: string;
   filters?: Record<string, string[]>;
   layerSectionsExpanded?: Record<string, boolean>;
 };
@@ -75,6 +80,8 @@ export function getDefaultActiveLayers(): ActiveLayers {
     satnogs: true,
     tinygs: true,
     scanners: true,
+    live_tv: false,
+    radio_stations: false,
     sigint_meshtastic: true,
     sigint_aprs: true,
     ukraine_frontline: true,
@@ -304,6 +311,22 @@ export function loadMapStyle(): MapStyle {
 export function saveMapStyle(style: string): void {
   if (!MAP_STYLES.includes(style as MapStyle)) return;
   writeDashboardPrefs({ mapStyle: style });
+}
+
+export function getDefaultMapProjection(): MapProjection {
+  return 'FLAT';
+}
+
+export function loadMapProjection(): MapProjection {
+  const saved = readDashboardPrefs().mapProjection;
+  return MAP_PROJECTIONS.includes(saved as MapProjection)
+    ? (saved as MapProjection)
+    : getDefaultMapProjection();
+}
+
+export function saveMapProjection(projection: string): void {
+  if (!MAP_PROJECTIONS.includes(projection as MapProjection)) return;
+  writeDashboardPrefs({ mapProjection: projection });
 }
 
 export function loadActiveFilters(): Record<string, string[]> {
