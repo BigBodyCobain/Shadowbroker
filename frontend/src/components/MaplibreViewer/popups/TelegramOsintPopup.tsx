@@ -12,6 +12,7 @@ export interface TelegramOsintPopupProps {
   posts: TelegramOsintPost[];
   lat: number;
   lng: number;
+  fetchedAt?: string | null;
   onClose: () => void;
 }
 
@@ -238,7 +239,14 @@ function TelegramPostCard({ post }: { post: TelegramOsintPost }) {
   );
 }
 
-export function TelegramOsintPopup({ posts, lat, lng, onClose }: TelegramOsintPopupProps) {
+export function formatFetchedAt(fetchedAt?: string | null): string {
+  if (!fetchedAt) return '';
+  const parsed = new Date(fetchedAt);
+  if (Number.isNaN(parsed.getTime())) return '';
+  return parsed.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+export function TelegramOsintPopup({ posts, lat, lng, fetchedAt, onClose }: TelegramOsintPopupProps) {
   const { t, locale } = useTranslation();
   const [localizedPosts, setLocalizedPosts] = useState(posts);
 
@@ -286,6 +294,7 @@ export function TelegramOsintPopup({ posts, lat, lng, onClose }: TelegramOsintPo
 
   const maxRisk = sortedPosts[0]?.risk_score ?? 1;
   const header = riskTheme(maxRisk);
+  const fetchedLabel = formatFetchedAt(fetchedAt);
 
   return (
     <Popup
@@ -349,6 +358,13 @@ export function TelegramOsintPopup({ posts, lat, lng, onClose }: TelegramOsintPo
           {sortedPosts.map((post) => (
             <TelegramPostCard key={post.id} post={post} />
           ))}
+        </div>
+
+        <div
+          data-testid="telegram-source-footer"
+          className="px-3 py-1.5 border-t border-cyan-900/40 bg-black/40 text-[10px] text-[var(--text-muted)] uppercase tracking-widest shrink-0"
+        >
+          {fetchedLabel ? `Source: Telegram channel scrape · fetched ${fetchedLabel}` : 'Source: Telegram channel scrape'}
         </div>
       </div>
     </Popup>
