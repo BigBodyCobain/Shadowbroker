@@ -34,6 +34,7 @@ import {
   OSM_ATTRIBUTION_HTML,
 } from '@/components/map/styles/mapStyles';
 import { useBasemapConfig } from '@/hooks/useBasemapConfig';
+import { useOperatorSession } from '@/hooks/useOperatorSession';
 import * as maplibregl from 'maplibre-gl';
 maplibregl.setWorkerUrl('/maplibre-gl-worker.mjs');
 import { AlertTriangle, Radio, Activity, Play, Satellite, ExternalLink, Info } from 'lucide-react';
@@ -933,8 +934,9 @@ const MaplibreViewer = ({
   );
 
   // AI Intel layer — pins from connected AI agents and the AI co-pilot
+  const operatorSession = useOperatorSession();
   useEffect(() => {
-    if (!activeLayers.ai_intel) return;
+    if (!activeLayers.ai_intel || !operatorSession) return;
     let cancelled = false;
     const poll = async () => {
       try {
@@ -952,7 +954,7 @@ const MaplibreViewer = ({
     poll();
     const tid = setInterval(poll, 15_000); // poll every 15s
     return () => { cancelled = true; clearInterval(tid); };
-  }, [activeLayers.ai_intel, aiIntelRefreshTick]);
+  }, [activeLayers.ai_intel, aiIntelRefreshTick, operatorSession]);
   const aiIntelGeoJSON = useMemo(
     () => (activeLayers.ai_intel ? buildAIIntelGeoJSON(aiIntelPins, data) : null),
     [activeLayers.ai_intel, aiIntelPins, data],
