@@ -3,8 +3,8 @@ import { join } from 'node:path';
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('@/components/map/HudAwarePopup', () => ({
-  HudAwarePopup: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+vi.mock('react-map-gl/maplibre', () => ({
+  Popup: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));
 vi.mock('@/i18n', () => ({
   useTranslation: () => ({ t: (key: string) => key, locale: 'en' }),
