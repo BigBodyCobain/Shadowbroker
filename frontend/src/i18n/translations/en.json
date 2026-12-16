@@ -22,6 +22,7 @@
     "coordinates": "COORDINATES",
     "location": "LOCATION",
     "style": "STYLE",
+    "projection": "VIEW",
     "solar": "SOLAR",
     "hoverMap": "Hover over map...",
     "na": "N/A"

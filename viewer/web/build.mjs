@@ -59,6 +59,17 @@ function fail(message) {
   process.exit(1);
 }
 
+/** Every file under a folder, depth first. */
+function walkFiles(dir) {
+  const out = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...walkFiles(full));
+    else out.push(full);
+  }
+  return out;
+}
+
 function rmrf(target) {
   fs.rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
@@ -347,5 +358,22 @@ run(process.execPath, [next, 'build', '--webpack'], { cwd: buildDir, env });
 rmrf(distDir);
 fs.cpSync(path.join(buildDir, 'out'), distDir, { recursive: true });
 console.log(`[viewer build] static site written to ${path.relative(repo, distDir)}`);
+
+// Bundled libraries can carry the build machine's folder as a file:// URL
+// (maplibre bakes in its own import.meta.url). The value is only a fallback
+// the library discards because it is not http(s), so replacing the folder
+// part changes nothing, and the build folder never reaches the public site.
+const LOCAL_FILE_URL = /file:\/\/\/(?:[A-Za-z]:\/|(?:home|Users)\/)[^"'`\s)]*?\/node_modules\//g;
+let scrubbed = 0;
+for (const file of walkFiles(distDir)) {
+  if (!/\.(m?js|html|css|json|txt)$/i.test(file)) continue;
+  const text = fs.readFileSync(file, 'utf8');
+  const clean = text.replace(LOCAL_FILE_URL, () => {
+    scrubbed += 1;
+    return 'file:///node_modules/';
+  });
+  if (clean !== text) fs.writeFileSync(file, clean);
+}
+if (scrubbed) console.log(`[viewer build] removed ${scrubbed} build-folder path(s) from bundled libraries`);
 
 run(process.execPath, [path.join(here, 'check-dist.mjs'), distDir]);

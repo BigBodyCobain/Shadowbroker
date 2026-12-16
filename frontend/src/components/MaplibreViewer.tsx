@@ -1,4 +1,5 @@
 'use client';
+import { greatCircleLine } from '@/utils/greatCircleLine';
 import type * as GeoJSON from 'geojson';
 
 import { API_BASE } from '@/lib/api';
@@ -25,14 +26,26 @@ function formatDossierTime(raw: unknown): string {
   if (Number.isNaN(d.getTime())) return text;
   return d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
-import { computeNightPolygon } from '@/utils/solarTerminator';
+import { computeNightPolygon, subsolarPoint } from '@/utils/solarTerminator';
+import { GLOBE_NIGHT_LAYER_ID, GlobeNightLayer } from '@/components/map/globeNightLayer';
 import {
   buildBasemapStyle,
   applyBasemapPalette,
   CARTO_ATTRIBUTION_HTML,
   OPENFREEMAP_ATTRIBUTION_HTML,
   OSM_ATTRIBUTION_HTML,
+  syncGlobeSky,
 } from '@/components/map/styles/mapStyles';
+import {
+  ALTITUDE_LAYER_ID,
+  collectionFingerprint,
+  dropGhosts,
+  lazyGroup,
+  AltitudeObjectsLayer,
+  aircraftObjectsSteps,
+  satelliteObjects,
+  serverReportTime,
+} from '@/components/map/altitudeObjectsLayer';
 import { useBasemapConfig } from '@/hooks/useBasemapConfig';
 import * as maplibregl from 'maplibre-gl';
 maplibregl.setWorkerUrl('/maplibre-gl-worker.mjs');
@@ -404,9 +417,71 @@ function buildPolymarketUrl(prediction: { slug?: string; title?: string } | null
     : 'https://polymarket.com/markets';
 }
 
+
+/** 3D aircraft for one feed, rebuilt only when the feed's content changes (globe only). */
+function useAircraftFeed(
+  fc: GeoJSON.FeatureCollection | null,
+  enabled: boolean,
+  baseTime: React.MutableRefObject<number>,
+  exclude?: Set<string>,
+) {
+  const key = useMemo(() => (enabled ? collectionFingerprint(fc) : ''), [enabled, fc]);
+  // Built lazily by the 3D layer in a task of its own, not here in React's render.
+  return useMemo(
+    () =>
+      // Built in slices (a few ms each) by the layer, not in one long task.
+      lazyGroup(function* () {
+        if (!enabled) return [];
+        const objs = dropGhosts(yield* aircraftObjectsSteps(fc, baseTime.current));
+        // An aircraft in a more specific feed (tracked, military...) is drawn there only.
+        return exclude?.size
+          ? objs.filter((o) => !exclude.has(String(o.props.id)) && !exclude.has(String(o.props.icao24 ?? '')))
+          : objs;
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on content, not identity
+    [enabled, key, exclude],
+  );
+}
+
+/** Order-independent fingerprint of a feed's ids: changes only when its membership does. */
+function idsFingerprint(fc: GeoJSON.FeatureCollection | null): string {
+  let n = 0;
+  let sum = 0;
+  let xor = 0;
+  for (const f of fc?.features ?? []) {
+    const id = f.properties?.id;
+    if (id == null) continue;
+    const str = String(id);
+    let h = 2166136261;
+    for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
+    sum = (sum + h) | 0;
+    xor ^= h;
+    n++;
+  }
+  return `${n}:${sum}:${xor}`;
+}
+
+/**
+ * Ids of a feed's aircraft plus `above`, recomputed only when the feed's membership changes,
+ * so a position update in one feed does not re-filter (and re-upload) the feeds below it.
+ */
+function useFeedIds(fc: GeoJSON.FeatureCollection | null, enabled: boolean, above?: Set<string>) {
+  const key = useMemo(() => (enabled ? idsFingerprint(fc) : ''), [enabled, fc]);
+  return useMemo(
+    () => {
+      const ids = new Set<string>(above);
+      if (enabled) for (const f of fc?.features ?? []) if (f.properties?.id != null) ids.add(String(f.properties.id));
+      return ids;
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on content, not identity
+    [enabled, key, above],
+  );
+}
+
 const MaplibreViewer = ({
   activeLayers,
   activeStyle,
+  projection = 'FLAT',
   activeFilters,
   onEntityClick,
   flyToLocation,
@@ -458,7 +533,9 @@ const MaplibreViewer = ({
   const theme = sensor !== 'off' ? 'dark' : uiTheme;
   // Sensor modes (FLIR / NVG / CRT) grade the whole map canvas with the website's optic
   // filters (globals.css), so the basemap itself always uses the navy palette.
-  const basemapPalette = 'navy' as const;
+  const isGlobe = projection === 'GLOBE';
+  const ensureAltitudeLayerRef = useRef<((map: maplibregl.Map) => void) | null>(null);
+  const basemapPalette = isGlobe ? ('globe' as const) : ('navy' as const);
   const { cartoApiKey, loaded: basemapConfigLoaded } = useBasemapConfig();
   const mapThemeStyle = useMemo<maplibregl.StyleSpecification | string>(
     () => buildBasemapStyle(theme === 'light' ? 'light' : 'dark', cartoApiKey, activeStyle),
@@ -597,6 +674,8 @@ const MaplibreViewer = ({
 
   const [dynamicRoute, setDynamicRoute] = useState<DynamicRoute | null>(null);
   const [selectedTrailPoints, setSelectedTrailPoints] = useState<TrailPoint[]>([]);
+  /** Which selection the trail points belong to. */
+  const trailSelRef = useRef('');
   const prevCallsign = useRef<string | null>(null);
 
   // Oracle region intel for map entity popups
@@ -621,6 +700,7 @@ const MaplibreViewer = ({
     interpTick,
     dtSeconds,
     resetTimestamp,
+    dataTimestamp,
   } =
     useInterpolation();
 
@@ -698,6 +778,7 @@ const MaplibreViewer = ({
     let cancelled = false;
     const entity = findSelectedEntity(selectedEntity, data);
     if (!selectedEntity || !entity) {
+      trailSelRef.current = '';
       setSelectedTrailPoints([]);
       return () => {
         cancelled = true;
@@ -722,11 +803,14 @@ const MaplibreViewer = ({
 
     const kind: TrailKind = isShip ? 'ship' : 'flight';
     const fallback = parseTrailPoints((entity as Flight | Ship).trail, kind);
-    if (fallback.length >= 2) {
-      setSelectedTrailPoints(fallback);
-    } else {
-      setSelectedTrailPoints([]);
-    }
+    // Even one recorded point is worth drawing: the trail runs from it to where the aircraft
+    // is now (an aircraft the server has only just started recording). A data update for the
+    // same selection keeps the longer trail already shown until the server's arrives, so the
+    // trail does not shrink or vanish for a moment at each update.
+    const selKeyNow = `${selectedEntity.type}:${selectedEntity.id}`;
+    const sameSel = trailSelRef.current === selKeyNow;
+    trailSelRef.current = selKeyNow;
+    setSelectedTrailPoints((prev) => (sameSel && prev.length > fallback.length ? prev : fallback));
 
     const trailId = String(selectedEntity.id || '').trim();
     if (!trailId) {
@@ -749,10 +833,13 @@ const MaplibreViewer = ({
         .then((payload) => {
           if (cancelled || !payload) return;
           const points = parseTrailPoints(payload.trail, kind);
-          setSelectedTrailPoints(points.length >= 2 ? points : fallback);
+          // Whichever history is longest: the server's, the one that came with the feed, or
+          // the one already shown (a short or failed answer must not shrink it for a moment).
+          const best = points.length >= fallback.length ? points : fallback;
+          setSelectedTrailPoints((prev) => (prev.length > best.length ? prev : best));
         })
         .catch(() => {
-          if (!cancelled) setSelectedTrailPoints(fallback);
+          if (!cancelled) setSelectedTrailPoints((prev) => (prev.length > fallback.length ? prev : fallback));
         });
     };
     refreshSelectedTrail();
@@ -1203,14 +1290,26 @@ const MaplibreViewer = ({
   const onMapLoad = useCallback((e: { target: maplibregl.Map }) => {
     if (theme !== 'light') applyBasemapPalette(e.target, basemapPalette);
     initializeMap(e.target);
+    syncGlobeSky(e.target, isGlobe);
     setMapReady(true);
-  }, [initializeMap, theme, basemapPalette]);
+  }, [initializeMap, theme, basemapPalette, isGlobe]);
 
   const onMapStyleData = useCallback((e: { target: maplibregl.Map }) => {
     if (theme !== 'light') applyBasemapPalette(e.target, basemapPalette);
     initializeMap(e.target);
+    syncGlobeSky(e.target, isGlobe);
+    // A basemap switch drops custom layers; put the 3D layer back.
+    ensureAltitudeLayerRef.current?.(e.target);
     setMapReady(true);
-  }, [initializeMap, theme, basemapPalette]);
+  }, [initializeMap, theme, basemapPalette, isGlobe]);
+
+  // The atmosphere glow belongs to the globe only; the flat map keeps its plain look.
+  useEffect(() => {
+    const map = mapRef.current?.getMap();
+    if (!map) return;
+    if (theme !== 'light') applyBasemapPalette(map, basemapPalette);
+    syncGlobeSky(map, isGlobe);
+  }, [isGlobe, theme, basemapPalette]);
 
 
 
@@ -1237,9 +1336,12 @@ const MaplibreViewer = ({
   const satellitesGeoJSON = useMemo(
     () => {
       void interpTick;
-      return activeLayers.satellites ? buildSatellitesGeoJSON(data?.satellites, inView, interpSat) : null;
+      // On the globe satellites sit high above the ground, so one over an off-screen ground
+      // point can still be in view: keep them all (a few hundred) instead of culling.
+      const keep = isGlobe ? () => true : inView;
+      return activeLayers.satellites ? buildSatellitesGeoJSON(data?.satellites, keep, interpSat) : null;
     },
-    [activeLayers.satellites, data?.satellites, inView, interpSat, interpTick],
+    [activeLayers.satellites, data?.satellites, inView, interpSat, interpTick, isGlobe],
   );
 
   const commConfig = useMemo<FlightLayerConfig>(
@@ -1632,9 +1734,13 @@ const MaplibreViewer = ({
     [activeLayers.sar, sarAoisList],
   );
 
+  const altitudeLayerRef = useRef<AltitudeObjectsLayer | null>(null);
   const getSelectedEntityLiveCoords = useCallback(
     (entity: ReturnType<typeof findSelectedEntity>): [number, number] | null => {
       if (!entity || entity.lat == null || entity.lng == null) return null;
+      // Globe: under the 3D model as drawn (moved on the GPU), so rings and route sit there.
+      const drawn = isGlobe ? altitudeLayerRef.current?.selectedLngLat() : null;
+      if (drawn) return drawn;
       switch (selectedEntity?.type) {
         case 'ship':
           return interpShip(entity);
@@ -1649,7 +1755,7 @@ const MaplibreViewer = ({
           return [entity.lng, entity.lat];
       }
     },
-    [interpFlight, interpShip, selectedEntity?.type],
+    [interpFlight, interpShip, selectedEntity?.type, isGlobe],
   );
 
   const activeRouteGeoJSON = useMemo(() => {
@@ -1681,7 +1787,7 @@ const MaplibreViewer = ({
       features.push({
         type: 'Feature',
         properties: { type: 'route-origin' },
-        geometry: { type: 'LineString', coordinates: [currentLoc, originLoc] },
+        geometry: { type: 'LineString', coordinates: greatCircleLine(currentLoc, originLoc) },
       });
       features.push({
         type: 'Feature',
@@ -1693,7 +1799,7 @@ const MaplibreViewer = ({
       features.push({
         type: 'Feature',
         properties: { type: 'route-dest' },
-        geometry: { type: 'LineString', coordinates: [currentLoc, destLoc] },
+        geometry: { type: 'LineString', coordinates: greatCircleLine(currentLoc, destLoc) },
       });
       features.push({
         type: 'Feature',
@@ -1710,7 +1816,7 @@ const MaplibreViewer = ({
   const trailGeoJSON = useMemo(() => {
     void interpTick;
     const entity = findSelectedEntity(selectedEntity, data);
-    if (!entity || selectedTrailPoints.length < 2) return null;
+    if (!entity || selectedTrailPoints.length < 1) return null;
     if (selectedEntity && FLIGHT_SELECTION_TYPES.has(selectedEntity.type) && flightPayloadHasKnownRoute(entity)) {
       return null;
     }
@@ -1720,6 +1826,31 @@ const MaplibreViewer = ({
     const points = [...selectedTrailPoints];
 
     const currentLoc = getSelectedEntityLiveCoords(entity);
+    // The server's trail can be a report ahead of the feed the aircraft is drawn from: leave
+    // out points it has not reached yet along its heading (they return once it gets there),
+    // so the trail never runs past the aircraft and doubles back.
+    // Only points newer than the report it is drawn from can be ahead of it (a hovering or
+    // turning helicopter's older points may lie "ahead" along its heading: they stay), and
+    // its oldest point always stays.
+    const heading = Number((entity as { heading?: number | null }).heading);
+    const rep = entity as { pos_ts?: number | null; _seen_at?: number };
+    const reportTs = typeof rep.pos_ts === 'number' ? rep.pos_ts : rep._seen_at;
+    // At most the newest two: the server is a report or two ahead at most, and a turned
+    // aircraft's newer points can all lie "ahead" along its new heading (which emptied a
+    // helicopter's trail for a moment after it turned).
+    if (currentLoc && Number.isFinite(heading)) {
+      const h = (heading * Math.PI) / 180;
+      const cosLat = Math.cos((currentLoc[1] * Math.PI) / 180);
+      const keep = Math.max(1, points.length - 2);
+      while (points.length > keep) {
+        const p = points[points.length - 1];
+        if (typeof reportTs === 'number' && typeof p.ts === 'number' && p.ts <= reportTs + 1) break;
+        const dLng = ((((p.lng - currentLoc[0]) % 360) + 540) % 360) - 180;
+        const ahead = dLng * cosLat * Math.sin(h) + (p.lat - currentLoc[1]) * Math.cos(h);
+        if (ahead > 0.002) points.pop(); // ~200 m ahead
+        else break;
+      }
+    }
     if (currentLoc && points.length > 0) {
       const lastPt = points[points.length - 1];
       points.push({
@@ -1769,8 +1900,13 @@ const MaplibreViewer = ({
 
   // Predictive vector GeoJSON: dotted line projecting ~5 min ahead based on heading + speed
   // Skip when entity has a known route (origin+dest) — the route line already shows where it's going
+  // On the globe it starts at the selected model as drawn (the follow below keeps it there),
+  // not at the position interpolated once a second, which trails the model by a few hundred
+  // metres.
+  const predictiveEntityRef = useRef<Record<string, unknown> | null>(null);
   const predictiveGeoJSON = useMemo(() => {
     void interpTick;
+    predictiveEntityRef.current = null;
     const entity = findSelectedEntity(selectedEntity, data);
     if (dynamicRoute?.orig_loc || dynamicRoute?.dest_loc) {
       return null;
@@ -1783,14 +1919,17 @@ const MaplibreViewer = ({
     ) {
       return null;
     }
-    const currentLoc = getSelectedEntityLiveCoords(entity);
+    const currentLoc =
+      (isGlobe && selectedEntity ? altitudeLayerRef.current?.selectedLngLat() : null) ??
+      getSelectedEntityLiveCoords(entity);
     if (!entity || !currentLoc) return buildPredictiveGeoJSON(entity);
+    predictiveEntityRef.current = entity as unknown as Record<string, unknown>;
     return buildPredictiveGeoJSON({
       ...entity,
       lng: currentLoc[0],
       lat: currentLoc[1],
     });
-  }, [selectedEntity, data, dynamicRoute, getSelectedEntityLiveCoords, interpTick]);
+  }, [selectedEntity, data, dynamicRoute, getSelectedEntityLiveCoords, interpTick, isGlobe]);
 
   // Proximity range rings: 10nm, 50nm, 100nm around selected entity
   const proximityRingsGeoJSON = useMemo(() => {
@@ -1809,6 +1948,26 @@ const MaplibreViewer = ({
     const sorted = [...data.news].sort((a, b) => (b.risk_score || 0) - (a.risk_score || 0));
     return spreadAlertItems(sorted.slice(0, maxAlerts), mapZoom, dismissedAlerts);
   }, [data?.news, mapZoom, dismissedAlerts]);
+
+  // Globe: news stories sit on the ground as flat markers (a screen-space callout box would
+  // hang off the planet into space); clicking one opens its callout.
+  const newsGroundGeoJSON = useMemo<GeoJSON.FeatureCollection | null>(() => {
+    if (!isGlobe || !activeLayers.global_incidents || !spreadAlerts.length) return null;
+    return {
+      type: 'FeatureCollection',
+      features: spreadAlerts.map((n) => ({
+        type: 'Feature' as const,
+        properties: {
+          id: n.alertKey,
+          type: 'news',
+          name: n.title,
+          risk: n.risk_score || 0,
+          count: n.cluster_count || 1,
+        },
+        geometry: { type: 'Point' as const, coordinates: [n.coords[1], n.coords[0]] },
+      })),
+    };
+  }, [isGlobe, activeLayers.global_incidents, spreadAlerts]);
 
   const uavGeoJSON = useMemo(
     () => (activeLayers.military ? buildUavGeoJSON(data?.uavs, inView) : null),
@@ -1833,6 +1992,8 @@ const MaplibreViewer = ({
     carriersGeoJSON && 'carriers-layer',
     trackedFlightsGeoJSON && 'tracked-flights-layer',
     uavGeoJSON && 'uav-layer',
+    newsGroundGeoJSON && 'news-ground-layer',
+    isGlobe && telegramOsintGeoJSON && 'telegram-osint-layer',
     gdeltGeoJSON && 'gdelt-layer',
     liveuaGeoJSON && 'liveuamap-layer',
     frontlineGeoJSON && 'ukraine-frontline-layer',
@@ -1931,13 +2092,602 @@ const MaplibreViewer = ({
 
   // --- Imperative source updates: bypass React reconciliation for GeoJSON layers ---
   const mapForHook = mapReady ? mapRef.current : null;
-  useImperativeSource(mapForHook, 'commercial-flights', commFlightsGeoJSON);
-  useImperativeSource(mapForHook, 'private-flights', privFlightsGeoJSON);
-  useImperativeSource(mapForHook, 'private-jets', privJetsGeoJSON);
-  useImperativeSource(mapForHook, 'military-flights', milFlightsGeoJSON);
-  useImperativeSource(mapForHook, 'tracked-flights', trackedFlightsGeoJSON);
-  useImperativeSource(mapForHook, 'uavs', uavGeoJSON);
-  useImperativeSource(mapForHook, 'satellites', satellitesGeoJSON);
+  useImperativeSource(mapForHook, 'commercial-flights', isGlobe ? null : commFlightsGeoJSON);
+  useImperativeSource(mapForHook, 'private-flights', isGlobe ? null : privFlightsGeoJSON);
+  useImperativeSource(mapForHook, 'private-jets', isGlobe ? null : privJetsGeoJSON);
+  useImperativeSource(mapForHook, 'military-flights', isGlobe ? null : milFlightsGeoJSON);
+  useImperativeSource(mapForHook, 'tracked-flights', isGlobe ? null : trackedFlightsGeoJSON);
+  useImperativeSource(mapForHook, 'uavs', isGlobe ? null : uavGeoJSON);
+
+  // Globe only: satellites and aircraft as 3D models at their real altitude, and
+  // day/night shaded per pixel from the real Sun.
+  const nightLayerRef = useRef<GlobeNightLayer | null>(null);
+  const dayNightOn = Boolean(activeLayers.day_night);
+  useEffect(() => {
+    // Move the Sun every minute: day/night, satellite lighting and the sky follow it.
+    if (!isGlobe) return;
+    const tick = () => {
+      const sun = subsolarPoint(new Date());
+      nightLayerRef.current?.setSubsolarPoint(sun.lng, sun.lat);
+      altitudeLayerRef.current?.setSubsolarPoint(sun.lng, sun.lat);
+      const map = mapRef.current?.getMap();
+      if (map) syncGlobeSky(map, true);
+    };
+    tick();
+    const timer = window.setInterval(tick, 60_000);
+    // The horizon dims when the view moves onto the night side.
+    const map = mapRef.current?.getMap();
+    const onMoveEnd = () => {
+      if (map) syncGlobeSky(map, true);
+    };
+    map?.on('moveend', onMoveEnd);
+    return () => {
+      window.clearInterval(timer);
+      map?.off('moveend', onMoveEnd);
+    };
+  }, [mapReady, isGlobe, dayNightOn]);
+  const ensureAltitudeLayer = useCallback(
+    (map: maplibregl.Map | undefined) => {
+      if (!map) return;
+      try {
+        if (isGlobe) {
+          if (!altitudeLayerRef.current) {
+            const sun = subsolarPoint(new Date());
+            altitudeLayerRef.current = new AltitudeObjectsLayer();
+            altitudeLayerRef.current.setSubsolarPoint(sun.lng, sun.lat);
+          }
+          // A hot reload can leave an older layer object on the map: swap it for ours.
+          const current = map.getLayer(ALTITUDE_LAYER_ID) as { implementation?: unknown } | undefined;
+          if (current && current.implementation !== altitudeLayerRef.current) map.removeLayer(ALTITUDE_LAYER_ID);
+          if (!map.getLayer(ALTITUDE_LAYER_ID)) map.addLayer(altitudeLayerRef.current);
+          // Above every icon and cluster layer, including ones added later by a layer toggle.
+          const order = map.getLayersOrder();
+          if (order[order.length - 1] !== ALTITUDE_LAYER_ID) map.moveLayer(ALTITUDE_LAYER_ID);
+        } else if (map.getLayer(ALTITUDE_LAYER_ID)) {
+          map.removeLayer(ALTITUDE_LAYER_ID);
+        }
+        // On the globe always: it draws the atmosphere rim, and the day/night shading when on.
+        if (isGlobe) {
+          if (!nightLayerRef.current) {
+            const sun = subsolarPoint(new Date());
+            nightLayerRef.current = new GlobeNightLayer();
+            nightLayerRef.current.setSubsolarPoint(sun.lng, sun.lat);
+          }
+          nightLayerRef.current.setNightVisible(dayNightOn);
+          const currentNight = map.getLayer(GLOBE_NIGHT_LAYER_ID) as { implementation?: unknown } | undefined;
+          if (currentNight && currentNight.implementation !== nightLayerRef.current) {
+            map.removeLayer(GLOBE_NIGHT_LAYER_ID);
+          }
+          if (!map.getLayer(GLOBE_NIGHT_LAYER_ID)) {
+            // Over land, sea, roads and buildings (buildings appear from zoom 13 and would
+            // otherwise cover a city's night); under borders (so countries keep their shape at
+            // night), labels and every data layer.
+            const layers = map.getStyle()?.layers ?? [];
+            // The basemap's own layers share the water layer's source; data layers do not.
+            const base = (layers.find((l) => l.id === 'water') as { source?: string } | undefined)?.source;
+            let lastGround = -1;
+            layers.forEach((l, i) => {
+              const src = (l as { source?: string }).source;
+              if ((l.type === 'fill' || l.type === 'line') && src === base && !/boundary|admin/.test(l.id)) lastGround = i;
+            });
+            const firstAbove =
+              lastGround >= 0
+                ? layers[lastGround + 1]
+                : layers.find((l) => l.type === 'symbol' || /boundary|admin/.test(l.id));
+            map.addLayer(nightLayerRef.current, firstAbove?.id);
+            // Airfields stay readable after dark (as lit runways do): their runways, taxiways
+            // and areas go just above the night shading, in their own order.
+            if (firstAbove) {
+              for (const l of layers) {
+                if (l.id.startsWith('aeroway') && (l.type === 'fill' || l.type === 'line')) map.moveLayer(l.id, firstAbove.id);
+              }
+            }
+          }
+        } else if (map.getLayer(GLOBE_NIGHT_LAYER_ID)) {
+          map.removeLayer(GLOBE_NIGHT_LAYER_ID);
+        }
+      } catch {
+        // Style still loading; the next styledata event retries.
+      }
+    },
+    [isGlobe, dayNightOn],
+  );
+  useEffect(() => {
+    if (mapReady) ensureAltitudeLayer(mapRef.current?.getMap());
+  }, [mapReady, ensureAltitudeLayer]);
+  useEffect(() => {
+    ensureAltitudeLayerRef.current = ensureAltitudeLayer;
+  }, [ensureAltitudeLayer]);
+  // One object list per feed, each rebuilt only when its own feed changes; the 3D layer
+  // reuses the instance data of feeds passed again unchanged.
+  // Satellites from their reported positions (not the per-tick interpolated copy): the 3D
+  // layer moves them along their ground track on the GPU.
+  // Stamped when the satellite data itself changes. (dataTimestamp is reset in an effect,
+  // after this render, so it still held the previous update's time: every satellite then
+  // looked ahead of its new report, and the whole shell slowed down or faded at once.)
+  // The server's own time for them is better still: the positions were computed then, and
+  // reach the page up to a poll later (receipt time put every satellite seconds ahead).
+  const [satStamp, setSatStamp] = useState(() =>
+    serverReportTime(data?.freshness?.satellites, Date.now()),
+  );
+  const [satStampFor, setSatStampFor] = useState(data?.satellites);
+  if (satStampFor !== data?.satellites) {
+    setSatStampFor(data?.satellites);
+    setSatStamp(serverReportTime(data?.freshness?.satellites, Date.now()));
+  }
+  const satObjs = useMemo(
+    () =>
+      isGlobe && activeLayers.satellites && satStampFor === data?.satellites
+        ? satelliteObjects(
+            buildSatellitesGeoJSON(data?.satellites, () => true, (s) => [s.lng, s.lat]),
+            satStamp,
+          )
+        : [],
+    [isGlobe, activeLayers.satellites, data?.satellites, satStamp, satStampFor],
+  );
+  // Aircraft come from the worker's last positions, not the per-tick interpolated copies:
+  // the 3D layer moves them on the GPU from their report time, so a tick costs nothing.
+  // Aircraft come from the worker's last positions, not the per-tick interpolated copies:
+  // the 3D layer moves them on the GPU from their report time. The worker also re-sends
+  // unchanged collections several times a second, so each feed rebuilds only when its
+  // content changes.
+  // Priority when one aircraft is in several feeds: tracked, military, jets, private, commercial.
+  const trackedIds = useFeedIds(dynamicMapLayers.trackedFlightsGeoJSON, isGlobe);
+  const aboveJets = useFeedIds(dynamicMapLayers.militaryFlightsGeoJSON, isGlobe, trackedIds);
+  const abovePriv = useFeedIds(dynamicMapLayers.privateJetsGeoJSON, isGlobe, aboveJets);
+  const aboveComm = useFeedIds(dynamicMapLayers.privateFlightsGeoJSON, isGlobe, abovePriv);
+  const trackedObjs = useAircraftFeed(dynamicMapLayers.trackedFlightsGeoJSON, isGlobe, dataTimestamp);
+  const milObjs = useAircraftFeed(dynamicMapLayers.militaryFlightsGeoJSON, isGlobe, dataTimestamp, trackedIds);
+  const jetObjs = useAircraftFeed(dynamicMapLayers.privateJetsGeoJSON, isGlobe, dataTimestamp, aboveJets);
+  const privObjs = useAircraftFeed(dynamicMapLayers.privateFlightsGeoJSON, isGlobe, dataTimestamp, abovePriv);
+  const commObjs = useAircraftFeed(dynamicMapLayers.commercialFlightsGeoJSON, isGlobe, dataTimestamp, aboveComm);
+  // Drones: every one (not just those in view), keyed on content, and only those not already
+  // drawn from an aircraft feed (which carries their motion).
+  const uavGlobeGeoJSON = useMemo(
+    () => (isGlobe && activeLayers.military ? buildUavGeoJSON(data?.uavs) : null),
+    [isGlobe, activeLayers.military, data?.uavs],
+  );
+  const allAircraftIds = useFeedIds(dynamicMapLayers.commercialFlightsGeoJSON, isGlobe, aboveComm);
+  const uavObjs = useAircraftFeed(uavGlobeGeoJSON, isGlobe && !!activeLayers.military, dataTimestamp, allAircraftIds);
+  useEffect(() => {
+    // Worked out in tasks of their own, not inside React's commit.
+    altitudeLayerRef.current?.queueObjectGroups([commObjs, privObjs, jetObjs, milObjs, trackedObjs, uavObjs, satObjs]);
+  }, [mapReady, isGlobe, satObjs, commObjs, privObjs, jetObjs, milObjs, trackedObjs, uavObjs]);
+  // Globe: the starfield turns a little with the view instead of staying stuck to the screen.
+  useEffect(() => {
+    const map = mapRef.current?.getMap();
+    if (!map || !isGlobe) return;
+    const container = map.getContainer().closest('[data-map-projection]') as HTMLElement | null;
+    if (!container) return;
+    const layers = 19; // star layers in globals.css; the last background layer stays put
+    const move = () => {
+      const c = map.getCenter();
+      const b = map.getBearing();
+      const dx = Math.round((-c.lng * 2.2 - b * 1.5) * 10) / 10;
+      const dy = Math.round(c.lat * 2.2 * 10) / 10;
+      container.style.backgroundPosition = `${Array(layers).fill(`${dx}px ${dy}px`).join(', ')}, 0 0`;
+    };
+    move();
+    map.on('move', move);
+    return () => {
+      map.off('move', move);
+      container.style.backgroundPosition = '';
+    };
+  }, [isGlobe, mapReady]);
+
+  // Globe: keep the satellite popup's tip on the 3D model, which sits at orbit height
+  // rather than on the ground point the popup is anchored to.
+  const satPopupRef = useRef<maplibregl.Popup | null>(null);
+  useEffect(() => {
+    const map = mapRef.current?.getMap();
+    if (!map || !isGlobe || selectedEntity?.type !== 'satellite') return;
+    let last = '';
+    let hidden: HTMLElement | null = null;
+    // A thin leader line from the model to the popup, for when the popup has to sit away
+    // from it (beside a panel, at a screen edge), so it is clear which satellite it is for.
+    const NS = 'http://www.w3.org/2000/svg';
+    const leader = document.createElementNS(NS, 'svg');
+    leader.setAttribute('class', 'sb-sat-leader');
+    // Fixed above the side panels: the satellite may sit beyond one, the popup this side.
+    leader.style.cssText =
+      'position:fixed;left:0;top:0;width:100vw;height:100vh;pointer-events:none;z-index:60;overflow:visible';
+    const line = document.createElementNS(NS, 'line');
+    const ring = document.createElementNS(NS, 'circle');
+    for (const el of [line, ring]) {
+      el.setAttribute('stroke', 'rgba(0,200,255,0.75)');
+      el.setAttribute('stroke-width', '1.5');
+      el.setAttribute('fill', 'none');
+    }
+    line.setAttribute('stroke-dasharray', '4 3');
+    // Over the side panels the line is faint, so it does not cross out their text.
+    const mask = document.createElementNS(NS, 'mask');
+    mask.setAttribute('id', 'sb-sat-leader-mask');
+    mask.setAttribute('maskUnits', 'userSpaceOnUse');
+    const maskAll = document.createElementNS(NS, 'rect');
+    maskAll.setAttribute('fill', '#fff');
+    const maskPanels = [0, 1].map(() => {
+      const r = document.createElementNS(NS, 'rect');
+      r.setAttribute('fill', '#8a8a8a');
+      return r;
+    });
+    mask.append(maskAll, ...maskPanels);
+    const defs = document.createElementNS(NS, 'defs');
+    defs.append(mask);
+    line.setAttribute('mask', 'url(#sb-sat-leader-mask)');
+    leader.append(defs, line, ring);
+    leader.style.display = 'none';
+    document.body.appendChild(leader);
+    const drawLeader = () => {
+      const at = altitudeLayerRef.current?.selectedScreenPoint();
+      const popEl = satPopupRef.current?.getElement();
+      if (!at || !popEl || popEl.style.visibility === 'hidden') {
+        leader.style.display = 'none';
+        return;
+      }
+      const box = map.getContainer().getBoundingClientRect();
+      const r = popEl.querySelector('.maplibregl-popup-content')?.getBoundingClientRect() ?? popEl.getBoundingClientRect();
+      const ax = box.left + at.x;
+      const ay = box.top + at.y;
+      const px = Math.min(Math.max(ax, r.left), r.right);
+      const py = Math.min(Math.max(ay, r.top), r.bottom);
+      const d = Math.hypot(px - ax, py - ay);
+      if (d < at.r + 24) {
+        leader.style.display = 'none';
+        return;
+      }
+      const ringR = Math.max(at.r + 3, 7);
+      const ux = (px - ax) / d;
+      const uy = (py - ay) / d;
+      line.setAttribute('x1', String(ax + ux * ringR));
+      line.setAttribute('y1', String(ay + uy * ringR));
+      line.setAttribute('x2', String(px));
+      line.setAttribute('y2', String(py));
+      ring.setAttribute('cx', String(ax));
+      ring.setAttribute('cy', String(ay));
+      ring.setAttribute('r', String(ringR));
+      const set = (el: Element, x: number, y: number, w: number, h: number) => {
+        el.setAttribute('x', String(x));
+        el.setAttribute('y', String(y));
+        el.setAttribute('width', String(Math.max(0, w)));
+        el.setAttribute('height', String(Math.max(0, h)));
+      };
+      set(maskAll, 0, 0, window.innerWidth, window.innerHeight);
+      ['.sb-left-col', '.sb-right-col'].forEach((sel, i) => {
+        const pr = document.querySelector(sel)?.getBoundingClientRect();
+        if (pr && pr.width > 0) set(maskPanels[i], pr.left, pr.top, pr.width, pr.height);
+        else set(maskPanels[i], 0, 0, 0, 0);
+      });
+      leader.style.display = '';
+    };
+    const place = () => {
+      const popup = satPopupRef.current;
+      const at = altitudeLayerRef.current?.selectedScreenPoint();
+      if (!popup) return;
+      // Model off screen or behind the planet: hide the popup until it is back, rather than
+      // leaving it stranded where it last was.
+      const popEl = popup.getElement();
+      if (!at) {
+        if (popEl) popEl.style.visibility = 'hidden';
+        hidden = popEl;
+        return;
+      }
+      if (popEl?.style.visibility) popEl.style.visibility = '';
+      hidden = null;
+      const ground = map.project(popup.getLngLat());
+      // Open above the model, or below it when there is no room above (a high orbit near
+      // the top of the screen). Hysteresis keeps it from flipping back and forth.
+      const el = popup.getElement();
+      // In a small window the map between the side panels can be narrower than the popup:
+      // shrink it to fit (down to 80%, still readable) rather than open it under a panel.
+      const content = el?.querySelector('.maplibregl-popup-content') as HTMLElement | null;
+      const zoomNow = Number(content?.style.zoom || 1) || 1;
+      const natW = (el?.offsetWidth ?? 0) / zoomNow;
+      const natH = (el?.offsetHeight ?? 0) / zoomNow;
+      {
+        const b = map.getCanvas().getBoundingClientRect();
+        const lc = document.querySelector('.sb-left-col')?.getBoundingClientRect();
+        const rc = document.querySelector('.sb-right-col')?.getBoundingClientRect();
+        const freeW =
+          (rc && rc.width > 0 ? rc.left - b.left : b.width) - (lc && lc.width > 0 ? lc.right - b.left : 0) - 16;
+        const fit = natW > 0 && natH > 0 ? Math.min(1, freeW / natW, (b.height - 24) / natH) : 1;
+        const z = Math.max(0.8, fit);
+        if (content && Math.abs(z - zoomNow) > 0.02) {
+          content.style.zoom = z < 0.999 ? String(z) : '';
+          last = '';
+        }
+      }
+      const zoomed = Number(content?.style.zoom || 1) || 1;
+      const height = natH * zoomed;
+      const width = natW * zoomed;
+      const current = popup.options.anchor ?? 'bottom';
+      const vertical = current.startsWith('top')
+        ? at.y - at.r - height > 40
+          ? 'bottom'
+          : 'top'
+        : at.y - at.r - height < 12
+          ? 'top'
+          : 'bottom';
+      // Keep it clear of the side panels: when a centred popup would run under one, open it
+      // to the other side of the model, with the tip at its corner.
+      const box = map.getCanvas().getBoundingClientRect();
+      const leftCol = document.querySelector('.sb-left-col')?.getBoundingClientRect();
+      const rightCol = document.querySelector('.sb-right-col')?.getBoundingClientRect();
+      const minX = (leftCol && leftCol.width > 0 ? leftCol.right - box.left : 0) + 8;
+      const maxX = (rightCol && rightCol.width > 0 ? rightCol.left - box.left : box.width) - 8;
+      const side =
+        at.x + width / 2 > maxX && at.x - width >= minX - 40
+          ? '-right'
+          : at.x - width / 2 < minX && at.x + width <= maxX + 40
+            ? '-left'
+            : '';
+      const gap = at.r + 6;
+      // Any panel over the map (search, time machine...) where the popup would open? Then
+      // open it on the other side of the model.
+      const container = map.getContainer();
+      // Thin strips (the scale and measure bar, the dock) can slip between grid samples.
+      const strips = [...document.querySelectorAll('.sb-scalebar, .sb-dock')]
+        .map((e) => e.getBoundingClientRect())
+        .filter((r) => r.width > 0 && r.height > 0);
+      const boxCovered = (left: number, top: number) => {
+        const x0 = box.left + left;
+        const y0 = box.top + top;
+        for (const r of strips)
+          if (x0 < r.right && x0 + width > r.left && y0 < r.bottom && y0 + height > r.top) return true;
+        // A 5 x 5 grid out to the edges, so small side tabs are seen as well as panels.
+        for (const fx of [0.01, 0.25, 0.5, 0.75, 0.99])
+          for (const fy of [0.01, 0.25, 0.5, 0.75, 0.99]) {
+            const hit = document.elementFromPoint(box.left + left + width * fx, box.top + top + height * fy);
+            // Off the window (no element) counts as covered too.
+            if (!hit || !container.contains(hit)) return true;
+          }
+        return false;
+      };
+      const covered = (v: string) =>
+        boxCovered(
+          side === '-right' ? at.x - width : side === '-left' ? at.x : at.x - width / 2,
+          v === 'top' ? at.y + gap : at.y - gap - height,
+        );
+      const other = vertical === 'top' ? 'bottom' : 'top';
+      const finalVertical = height && covered(vertical) && !covered(other) ? other : vertical;
+      let anchor = `${finalVertical}${side}` as typeof current;
+      // Its tip points at the model; beside it, far from the model's height, there is
+      // nothing to point at, so the tip is hidden.
+      let tipFar = false;
+      let offset: [number, number] = [
+        Math.round(at.x - ground.x),
+        Math.round(at.y + (finalVertical === 'top' ? gap : -gap) - ground.y),
+      ];
+      // Covered above and below (a model at the screen edge, under a side panel): open beside
+      // it instead, on the side with more free map, kept clear of the panels and on screen.
+      if (height && covered(finalVertical)) {
+        const leftEdge = Math.min(at.x - gap, maxX);
+        const rightEdge = Math.max(at.x + gap, minX);
+        const toLeft = leftEdge - minX >= maxX - rightEdge;
+        // The height nearest the model where the popup is clear of docks and bars.
+        const clampY = (v: number) => Math.min(Math.max(v, height / 2 + 8), box.height - height / 2 - 8);
+        const bx = toLeft ? leftEdge - width : rightEdge;
+        let y = clampY(at.y);
+        for (let d = 0; d < box.height; d += 16) {
+          const up = clampY(at.y - d);
+          if (!boxCovered(bx, up - height / 2)) {
+            y = up;
+            break;
+          }
+          const down = clampY(at.y + d);
+          if (!boxCovered(bx, down - height / 2)) {
+            y = down;
+            break;
+          }
+        }
+        anchor = toLeft ? 'right' : 'left';
+        offset = [Math.round((toLeft ? leftEdge : rightEdge) - ground.x), Math.round(y - ground.y)];
+        tipFar = Math.abs(y - at.y) > 60;
+      }
+      if (tipFar !== popup.getElement()?.classList.contains('sb-popup-notip')) {
+        if (tipFar) popup.addClassName('sb-popup-notip');
+        else popup.removeClassName('sb-popup-notip');
+      }
+      if (popup.options.anchor !== anchor) {
+        popup.options.anchor = anchor;
+        last = '';
+      }
+      const key = offset.join(',');
+      if (key === last) return;
+      last = key;
+      popup.setOffset(offset);
+    };
+    const follow = () => {
+      place();
+      drawLeader();
+    };
+    map.on('render', follow);
+    follow();
+    return () => {
+      map.off('render', follow);
+      leader.remove();
+      if (hidden) hidden.style.visibility = '';
+    };
+  }, [isGlobe, selectedEntity, mapReady]);
+  // Globe: when the Telegram popup opens partly under a side panel or tab, pan the map just
+  // enough to bring it clear.
+  useEffect(() => {
+    const map = mapRef.current?.getMap();
+    if (!map || !isGlobe || selectedEntity?.type !== 'telegram_osint') return;
+    const timer = setTimeout(() => {
+      const el = map.getContainer().querySelector('.maplibregl-popup.threat-popup') as HTMLElement | null;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      const container = map.getContainer();
+      const box = container.getBoundingClientRect();
+      // The clear area: narrowed by side panels and tabs the popup's edges run under, and
+      // from below or above by strips running across it (the dock, the scale bar).
+      let minX = box.left + 8;
+      let maxX = box.right - 8;
+      let minY = box.top + 8;
+      let maxY = box.bottom - 8;
+      for (const fy of [0.05, 0.3, 0.5, 0.7, 0.95]) {
+        const y = r.top + r.height * fy;
+        for (const side of [-1, 1]) {
+          const hit = document.elementFromPoint(side < 0 ? r.left + 2 : r.right - 2, y);
+          if (!hit || container.contains(hit)) continue;
+          const h = hit.getBoundingClientRect();
+          if (h.left <= r.left + 4 && h.right >= r.right - 4 && h.height < 120) {
+            if (h.top > r.top + r.height / 2) maxY = Math.min(maxY, h.top - 12);
+            else minY = Math.max(minY, h.bottom + 12);
+          } else if (side < 0) minX = Math.max(minX, h.right + 12);
+          else maxX = Math.min(maxX, h.left - 12);
+        }
+      }
+      // Shift into the clear area; one too small keeps the popup's left and top edges clear,
+      // so a pan never pushes it under the opposite panel.
+      const fit = (lo: number, hi: number, a: number, b: number) =>
+        a < lo || b - a > hi - lo ? lo - a : b > hi ? hi - b : 0;
+      const dx = fit(minX, maxX, r.left, r.right);
+      const dy = fit(minY, maxY, r.top, r.bottom);
+      if (Math.abs(dx) > 1 || Math.abs(dy) > 1) map.panBy([-dx, -dy], { duration: 300 });
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [isGlobe, selectedEntity, mapReady]);
+  // Globe: the selected object's range rings and route start follow its model as drawn
+  // (moved on the GPU every frame), set straight on the map sources a few times a second.
+  const activeRouteRef = useRef(activeRouteGeoJSON);
+  const trailRef = useRef(trailGeoJSON);
+  // New data was written (from the reported position): the follow below redoes its ends at
+  // the drawn aircraft even if that has not moved (a hovering helicopter).
+  const followStaleRef = useRef(false);
+  useEffect(() => {
+    activeRouteRef.current = activeRouteGeoJSON;
+    trailRef.current = trailGeoJSON;
+    followStaleRef.current = true;
+  }, [activeRouteGeoJSON, trailGeoJSON]);
+  useEffect(() => {
+    const map = mapRef.current?.getMap();
+    if (!map || !isGlobe || !selectedEntity) return;
+    let lastT = 0;
+    let lastCleared = -Infinity;
+    let lastAt: [number, number] | null = null;
+    const follow = () => {
+      const t = performance.now();
+      if (t - lastT < 150) return;
+      lastT = t;
+      const layer = altitudeLayerRef.current;
+      const at = layer?.selectedLngLat();
+      // Its model is no longer drawn (it left the 3D feed): rings, route and trail would mark
+      // an empty spot, so they go too (once a second, as data updates may put them back).
+      if (!at && layer?.selectionLost() && t - lastCleared > 1000) {
+        lastCleared = t;
+        lastAt = null;
+        for (const id of ['proximity-rings', 'active-route', 'flight-trail']) {
+          (map.getSource(id) as maplibregl.GeoJSONSource | undefined)?.setData(EMPTY_FC);
+        }
+        return;
+      }
+      if (
+        !at ||
+        (!followStaleRef.current && lastAt && Math.abs(at[0] - lastAt[0]) < 1e-6 && Math.abs(at[1] - lastAt[1]) < 1e-6)
+      )
+        return;
+      lastAt = at;
+      followStaleRef.current = false;
+      try {
+        const rings = map.getSource('proximity-rings') as maplibregl.GeoJSONSource | undefined;
+        rings?.setData(buildProximityRingsGeoJSON(at[1], at[0], [10, 50, 100]) as GeoJSON.FeatureCollection);
+        // The predicted path starts at the model as drawn too.
+        const predEntity = predictiveEntityRef.current;
+        const predSrc = map.getSource('predictive-path') as maplibregl.GeoJSONSource | undefined;
+        if (predEntity && predSrc) {
+          const pred = buildPredictiveGeoJSON({ ...predEntity, lng: at[0], lat: at[1] } as never);
+          if (pred) predSrc.setData(pred as GeoJSON.FeatureCollection);
+        }
+        const route = activeRouteRef.current;
+        const src = map.getSource('active-route') as maplibregl.GeoJSONSource | undefined;
+        if (route && src) {
+          src.setData({
+            ...route,
+            features: route.features.map((f) =>
+              f.geometry.type === 'LineString' &&
+              (f.properties?.type === 'route-origin' || f.properties?.type === 'route-dest')
+                ? { ...f, geometry: { ...f.geometry, coordinates: greatCircleLine(at, f.geometry.coordinates[f.geometry.coordinates.length - 1]) } }
+                : f,
+            ),
+          });
+        }
+        // The trail's newest segment ends at the aircraft as drawn.
+        const trail = trailRef.current;
+        const trailSrc = map.getSource('flight-trail') as maplibregl.GeoJSONSource | undefined;
+        const lastSeg = trail?.features[trail.features.length - 1];
+        if (trail && trailSrc && lastSeg?.geometry.type === 'LineString') {
+          trailSrc.setData({
+            ...trail,
+            features: [
+              ...trail.features.slice(0, -1),
+              { ...lastSeg, geometry: { ...lastSeg.geometry, coordinates: [lastSeg.geometry.coordinates[0], at] } },
+            ],
+          });
+        }
+      } catch {
+        // Sources not added yet (style loading): the next frame tries again.
+      }
+    };
+    map.on('render', follow);
+    return () => {
+      map.off('render', follow);
+    };
+  }, [isGlobe, selectedEntity, mapReady]);
+  // Selection changed or cleared: the follow above may have written rings, route and trail
+  // that React's data never had (an aircraft with no data entry), so nothing else clears them.
+  const selKey = selectedEntity ? `${selectedEntity.type}:${selectedEntity.id}` : '';
+  const prevSelKey = useRef(selKey);
+  useEffect(() => {
+    if (prevSelKey.current === selKey) return;
+    prevSelKey.current = selKey;
+    const map = mapRef.current?.getMap();
+    if (!map || !isGlobe) return;
+    for (const id of ['proximity-rings', 'active-route', 'flight-trail']) {
+      (map.getSource(id) as maplibregl.GeoJSONSource | undefined)?.setData(EMPTY_FC);
+    }
+  }, [selKey, isGlobe]);
+  useEffect(() => {
+    altitudeLayerRef.current?.setSelected(
+      selectedEntity ? { type: selectedEntity.type, id: selectedEntity.id } : null,
+    );
+  }, [selectedEntity, mapReady, isGlobe]);
+  // Globe: written already ending at (centred on) the selected model as drawn, not at its
+  // reported position, so they do not jump there and back until the follow catches up.
+  const drawnSelected = () => (isGlobe && selectedEntity ? (altitudeLayerRef.current?.selectedLngLat() ?? null) : null);
+  const trailForMap = useMemo(() => {
+    const at = drawnSelected();
+    const lastSeg = trailGeoJSON?.features[trailGeoJSON.features.length - 1];
+    if (!at || !trailGeoJSON || lastSeg?.geometry.type !== 'LineString') return trailGeoJSON;
+    return {
+      ...trailGeoJSON,
+      features: [
+        ...trailGeoJSON.features.slice(0, -1),
+        { ...lastSeg, geometry: { ...lastSeg.geometry, coordinates: [lastSeg.geometry.coordinates[0], at] } },
+      ],
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reads the layer's drawn point when the data changes
+  }, [trailGeoJSON, isGlobe, selectedEntity]);
+  const routeForMap = useMemo(() => {
+    const at = drawnSelected();
+    if (!at || !activeRouteGeoJSON) return activeRouteGeoJSON;
+    return {
+      ...activeRouteGeoJSON,
+      features: activeRouteGeoJSON.features.map((f) =>
+        f.geometry.type === 'LineString' &&
+        (f.properties?.type === 'route-origin' || f.properties?.type === 'route-dest')
+          ? { ...f, geometry: { ...f.geometry, coordinates: greatCircleLine(at, f.geometry.coordinates[f.geometry.coordinates.length - 1]) } }
+          : f,
+      ),
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reads the layer's drawn point when the data changes
+  }, [activeRouteGeoJSON, isGlobe, selectedEntity]);
+  const ringsForMap = useMemo(() => {
+    const at = drawnSelected();
+    return at && proximityRingsGeoJSON ? buildProximityRingsGeoJSON(at[1], at[0], [10, 50, 100]) : proximityRingsGeoJSON;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reads the layer's drawn point when the data changes
+  }, [proximityRingsGeoJSON, isGlobe, selectedEntity]);
+  useImperativeSource(mapForHook, 'satellites', isGlobe ? null : satellitesGeoJSON);
   useImperativeSource(mapForHook, 'tinygs', tinygsGeoJSON);
   useImperativeSource(mapForHook, 'cctv', cctvGeoJSON, 75);
   useImperativeSource(mapForHook, 'kiwisdr', kiwisdrGeoJSON, 75);
@@ -1959,7 +2709,15 @@ const MaplibreViewer = ({
   useImperativeSource(mapForHook, 'wastewater-source', wastewaterGeoJSON, 100);
   useImperativeSource(mapForHook, 'crowdthreat-source', crowdthreatGeoJSON, 100);
   useImperativeSource(mapForHook, 'malware-source', malwareGeoJSON, 100);
-  useImperativeSource(mapForHook, 'telegram-osint-source', telegramOsintGeoJSONPlaced, 100);
+  // The flat map nudges Telegram pins clear of news callouts; on the globe those callouts are
+  // closed until clicked, so pins stay on their true spot.
+  useImperativeSource(
+    mapForHook,
+    'telegram-osint-source',
+    isGlobe ? telegramOsintGeoJSON : telegramOsintGeoJSONPlaced,
+    100,
+  );
+  useImperativeSource(mapForHook, 'news-ground', newsGroundGeoJSON, 150);
   useImperativeSource(mapForHook, 'submarine-cables-source', submarineCablesGeoJSON, 600);
   useImperativeSource(mapForHook, 'ships', shipsGeoJSON, 75);
   useImperativeSource(mapForHook, 'meshtastic-source', meshtasticGeoJSON, 60);
@@ -1972,7 +2730,8 @@ const MaplibreViewer = ({
   const routeReportFC = useMemo(() => routeReportGeoJSON(routeReport), [routeReport]);
   useImperativeSource(mapForHook, 'route-report', routeReportFC);
   // Remaining reactive sources → imperative (avoids React reconciling FeatureCollections)
-  useImperativeSource(mapForHook, 'night-overlay', nightGeoJSON, 250);
+  // On the globe the day/night shading is drawn per pixel by GlobeNightLayer instead.
+  useImperativeSource(mapForHook, 'night-overlay', isGlobe ? null : nightGeoJSON, 250);
   // Twilight feather: the terminator line alone (no polygon closing edges), drawn wide and
   // blurred over the night fill's hard edge so day fades into night instead of a seam.
   const terminatorLine = useMemo<GeoJSON.FeatureCollection>(() => {
@@ -1984,7 +2743,7 @@ const MaplibreViewer = ({
       features: line.length > 1 ? [{ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: line } }] : [],
     };
   }, [nightGeoJSON]);
-  useImperativeSource(mapForHook, 'night-twilight', terminatorLine, 250);
+  useImperativeSource(mapForHook, 'night-twilight', isGlobe ? null : terminatorLine, 250);
   useImperativeSource(mapForHook, 'frontlines', frontlineGeoJSON, 200);
   useImperativeSource(mapForHook, 'earthquakes', earthquakesGeoJSON, 100);
   useImperativeSource(mapForHook, 'gps-jamming', jammingGeoJSON, 150);
@@ -1997,16 +2756,24 @@ const MaplibreViewer = ({
   useImperativeSource(mapForHook, 'weather-alerts-source', weatherAlertsGeoJSON, 120);
   useImperativeSource(mapForHook, 'weather-alert-labels-source', weatherAlertLabelsGeoJSON, 120);
   useImperativeSource(mapForHook, 'carriers', carriersGeoJSON, 75);
-  useImperativeSource(mapForHook, 'active-route', activeRouteGeoJSON, 50);
-  useImperativeSource(mapForHook, 'flight-trail', trailGeoJSON, 40);
+  useImperativeSource(mapForHook, 'active-route', routeForMap, 50);
+  useImperativeSource(mapForHook, 'flight-trail', trailForMap, 40);
   useImperativeSource(mapForHook, 'predictive-path', predictiveGeoJSON, 40);
-  useImperativeSource(mapForHook, 'proximity-rings', proximityRingsGeoJSON, 60);
+  useImperativeSource(mapForHook, 'proximity-rings', ringsForMap, 60);
 
   const handleMouseMove = useCallback(
     (evt: MapLayerMouseEvent) => {
       if (onMouseCoords) onMouseCoords({ lat: evt.lngLat.lat, lng: evt.lngLat.lng });
+      // 3D satellites and aircraft are not map features, so set the pointer for them here.
+      // Skipped while dragging or animating: no hover to show, and it saves a pick per move.
+      if (isGlobe && !evt.originalEvent.buttons && !evt.target.isMoving()) {
+        const hit = altitudeLayerRef.current?.pick(evt.point.x, evt.point.y);
+        const canvas = evt.target.getCanvas();
+        if (hit) canvas.style.cursor = 'pointer';
+        else if (canvas.style.cursor === 'pointer' && !evt.features?.length) canvas.style.cursor = '';
+      }
     },
-    [onMouseCoords],
+    [onMouseCoords, isGlobe],
   );
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -2025,6 +2792,7 @@ const MaplibreViewer = ({
 
   return (
     <div
+      data-map-projection={isGlobe ? 'globe' : 'flat'}
       className={`relative h-full w-full z-0 isolate ${selectedEntity && ['region_dossier', 'gdelt', 'liveuamap', 'news', 'telegram_osint', 'gt_risk'].includes(selectedEntity.type) ? 'map-focus-active' : ''}`}
       style={pinPlacementMode || sarAoiDropMode ? { cursor: 'crosshair' } : undefined}
     >
@@ -2034,10 +2802,12 @@ const MaplibreViewer = ({
       <Map
         ref={mapRef}
         reuseMaps
+        canvasContextAttributes={{ antialias: true }}
         maxTileCacheSize={200}
         fadeDuration={0}
         style={{ width: '100%', height: '100%' }}
         initialViewState={initialViewState}
+        projection={isGlobe ? 'globe' : 'mercator'}
         onMoveStart={() => {
           setIsMapInteracting((prev) => (prev ? prev : true));
         }}
@@ -2108,8 +2878,30 @@ const MaplibreViewer = ({
               return;
             }
           }
+          // News and Telegram markers on the ground are large, deliberate targets; tiny aircraft
+          // flying over them (thousands over Europe) must not swallow the click.
+          // Asked of the map itself, not only e.features: the click's feature list depends on
+          // which layers are marked interactive, and a marker missing from it let a nearby
+          // aircraft take the click.
+          const storyLayers = ['news-ground-layer', 'telegram-osint-layer'].filter((id) => e.target.getLayer(id));
+          const groundStory =
+            e.features?.some((f) => f.layer?.id === 'news-ground-layer' || f.layer?.id === 'telegram-osint-layer') ||
+            (isGlobe && storyLayers.length > 0 && e.target.queryRenderedFeatures(e.point, { layers: storyLayers }).length > 0);
+          // ...unless the click lands right on a 3D model as drawn.
+          const directPick = isGlobe ? altitudeLayerRef.current?.pick(e.point.x, e.point.y, 0, true) : null;
+          const altitudePick =
+            isGlobe && !groundStory ? altitudeLayerRef.current?.pick(e.point.x, e.point.y) : directPick;
           if (selectedEntity) {
             onEntityClick?.(null);
+          } else if (altitudePick) {
+            const props = altitudePick.props as Record<string, string | number | undefined>;
+            onEntityClick?.({
+              id: props.id as string | number,
+              type: String(props.type ?? ''),
+              name: props.name as string | undefined,
+              media_url: props.media_url as string | undefined,
+              extra: props,
+            });
           } else if (e.features && e.features.length > 0) {
             // SAR AOI fill spans large polygons (often hundreds of km wide)
             // and renders above entity layers. If an entity (flight, ship,
@@ -2118,7 +2910,10 @@ const MaplibreViewer = ({
             const nonAoiFeature = e.features.find(
               (f) => f.layer?.id !== 'sar-aois-fill',
             );
-            const feature = nonAoiFeature ?? e.features[0];
+            const storyFeature = e.features.find(
+              (f) => f.layer?.id === 'news-ground-layer' || f.layer?.id === 'telegram-osint-layer',
+            );
+            const feature = storyFeature ?? nonAoiFeature ?? e.features[0];
             const props = feature.properties || {};
 
             // If the clicked feature is a cluster, zoom into it instead of selecting an entity
@@ -2349,11 +3144,13 @@ const MaplibreViewer = ({
             <Layer
               id="night-overlay-layer"
               type="fill"
+              layout={{ visibility: isGlobe ? 'none' : 'visible' }}
               paint={{
                 // light tone: a faint blue dusk instead of a grey lens
-                'fill-color': theme === 'light' ? '#1d3a66' : '#0a0e1a',
-                // softer on the light basemap so the terminator isn't a hard grey slab
-                'fill-opacity': theme === 'light' ? 0.08 : 0.35,
+                'fill-color': theme === 'light' ? '#1d3a66' : isGlobe ? '#01040c' : '#0a0e1a',
+                // softer on the light basemap so the terminator isn't a hard grey slab;
+                // stronger on the brighter globe so the night side reads at a glance
+                'fill-opacity': theme === 'light' ? 0.08 : isGlobe ? 0.55 : 0.35,
                 'fill-antialias': true,
               }}
             />
@@ -2364,11 +3161,12 @@ const MaplibreViewer = ({
             <Layer
               id="night-twilight-layer"
               type="line"
+              layout={{ visibility: isGlobe ? 'none' : 'visible' }}
               paint={{
-                'line-color': theme === 'light' ? '#1d3a66' : '#0a0e1a',
+                'line-color': theme === 'light' ? '#1d3a66' : isGlobe ? '#01040c' : '#0a0e1a',
                 'line-width': ['interpolate', ['linear'], ['zoom'], 1, 180, 4, 320, 7, 460],
                 'line-blur': ['interpolate', ['linear'], ['zoom'], 1, 180, 4, 320, 7, 460],
-                'line-opacity': theme === 'light' ? 0.08 : 0.34,
+                'line-opacity': theme === 'light' ? 0.08 : isGlobe ? 0.5 : 0.34,
               }}
             />
           </Source>
@@ -4093,8 +4891,10 @@ const MaplibreViewer = ({
           <Layer
             id="telegram-osint-layer"
             type="circle"
-            minzoom={2}
+            minzoom={isGlobe ? 0 : 2}
             paint={{
+              // Globe: painted flat on the planet's surface, like the map itself.
+              'circle-pitch-alignment': isGlobe ? 'map' : 'viewport',
               'circle-radius': [
                 'interpolate',
                 ['linear'],
@@ -4107,11 +4907,59 @@ const MaplibreViewer = ({
                 ['case', ['>', ['get', 'post_count'], 1], 26, 22],
               ],
               'circle-color': '#ef4444',
-              'circle-stroke-width': 1,
+              'circle-stroke-width': isGlobe ? 2 : 1,
               'circle-stroke-color': '#fca5a5',
               // Keep a visible MapLibre fallback while the HTML pins are
-              // temporarily suppressed during map interaction.
-              'circle-opacity': 0.65,
+              // temporarily suppressed during map interaction. On the globe these are the pins.
+              'circle-opacity': isGlobe ? 0.85 : 0.65,
+            }}
+          />
+        </Source>
+
+        {/* Globe: news stories as flat markers on the ground, coloured by risk */}
+        <Source id="news-ground" type="geojson" data={EMPTY_FC}>
+          <Layer
+            id="news-ground-glow"
+            type="circle"
+            paint={{
+              'circle-pitch-alignment': 'map',
+              'circle-radius': ['interpolate', ['linear'], ['zoom'], 0, 13, 4, 18, 8, 26],
+              'circle-color': [
+                'step',
+                ['get', 'risk'],
+                '#22d3ee',
+                4,
+                '#eab308',
+                7,
+                '#f97316',
+                9,
+                '#ef4444',
+              ],
+              'circle-opacity': 0.18,
+              'circle-blur': 0.6,
+            }}
+          />
+          <Layer
+            id="news-ground-layer"
+            type="circle"
+            paint={{
+              'circle-pitch-alignment': 'map',
+              'circle-radius': ['interpolate', ['linear'], ['zoom'], 0, 6, 4, 8, 8, 12],
+              // A dark tint of the risk colour, so the marker does not read as a hole.
+              'circle-color': ['step', ['get', 'risk'], '#0b3440', 4, '#3d3209', 7, '#43230b', 9, '#45110f'],
+              'circle-stroke-width': 2.5,
+              'circle-stroke-color': [
+                'step',
+                ['get', 'risk'],
+                '#22d3ee',
+                4,
+                '#eab308',
+                7,
+                '#f97316',
+                9,
+                '#ef4444',
+              ],
+              'circle-opacity': 0.9,
             }}
           />
         </Source>
@@ -4410,6 +5258,8 @@ const MaplibreViewer = ({
             id="commercial-flights-layer"
             type="symbol"
             layout={{
+              // On the globe these are drawn as 3D models at altitude instead (altitudeObjectsLayer)
+              visibility: isGlobe ? 'none' : 'visible',
               'icon-image': ['get', 'iconId'],
               'icon-size': ['interpolate', ['linear'], ['zoom'], 5, 0.8, 8, 1.0, 12, 2.0],
               'icon-allow-overlap': true,
@@ -4425,6 +5275,8 @@ const MaplibreViewer = ({
             id="private-flights-layer"
             type="symbol"
             layout={{
+              // On the globe these are drawn as 3D models at altitude instead (altitudeObjectsLayer)
+              visibility: isGlobe ? 'none' : 'visible',
               'icon-image': ['get', 'iconId'],
               'icon-size': ['interpolate', ['linear'], ['zoom'], 5, 0.8, 8, 1.0, 12, 2.0],
               'icon-allow-overlap': true,
@@ -4440,6 +5292,8 @@ const MaplibreViewer = ({
             id="private-jets-layer"
             type="symbol"
             layout={{
+              // On the globe these are drawn as 3D models at altitude instead (altitudeObjectsLayer)
+              visibility: isGlobe ? 'none' : 'visible',
               'icon-image': ['get', 'iconId'],
               'icon-size': ['interpolate', ['linear'], ['zoom'], 5, 0.8, 8, 1.0, 12, 2.0],
               'icon-allow-overlap': true,
@@ -4455,6 +5309,8 @@ const MaplibreViewer = ({
             id="military-flights-layer"
             type="symbol"
             layout={{
+              // On the globe these are drawn as 3D models at altitude instead (altitudeObjectsLayer)
+              visibility: isGlobe ? 'none' : 'visible',
               'icon-image': ['get', 'iconId'],
               'icon-size': ['interpolate', ['linear'], ['zoom'], 5, 0.8, 8, 1.0, 12, 2.0],
               'icon-allow-overlap': true,
@@ -4644,6 +5500,7 @@ const MaplibreViewer = ({
           <Layer
             id="tracked-flights-halo"
             type="circle"
+            layout={{ visibility: isGlobe ? 'none' : 'visible' }}
             filter={[
               'any',
               ['==', ['get', 'iconId'], 'svgPotusPlane'],
@@ -4662,6 +5519,8 @@ const MaplibreViewer = ({
             id="tracked-flights-layer"
             type="symbol"
             layout={{
+              // On the globe these are drawn as 3D models at altitude instead (altitudeObjectsLayer)
+              visibility: isGlobe ? 'none' : 'visible',
               'icon-image': ['get', 'iconId'],
               'icon-size': [
                 'interpolate', ['linear'], ['zoom'],
@@ -4694,6 +5553,8 @@ const MaplibreViewer = ({
             id="uav-layer"
             type="symbol"
             layout={{
+              // On the globe these are drawn as 3D models at altitude instead (altitudeObjectsLayer)
+              visibility: isGlobe ? 'none' : 'visible',
               'icon-image': ['get', 'iconId'],
               'icon-size': ['interpolate', ['linear'], ['zoom'], 5, 0.8, 8, 1.0, 12, 2.0],
               'icon-allow-overlap': true,
@@ -4750,6 +5611,7 @@ const MaplibreViewer = ({
         {/* Maplibre HTML Custom Markers for high-importance Threat Overlays (highest z-index) */}
         {activeLayers.global_incidents && !isMapInteracting && (
           <ThreatMarkers
+            groundMode={isGlobe}
             spreadAlerts={spreadAlerts}
             zoom={mapZoom}
             selectedEntity={selectedEntity}
@@ -4761,7 +5623,7 @@ const MaplibreViewer = ({
           />
         )}
 
-        {activeLayers.telegram_osint && !isMapInteracting && telegramOsintGeoJSONPlaced?.features?.length ? (
+        {activeLayers.telegram_osint && !isGlobe && !isMapInteracting && telegramOsintGeoJSONPlaced?.features?.length ? (
           <TelegramOsintMarkers
             features={telegramOsintGeoJSONPlaced.features}
             onEntityClick={onEntityClick}
@@ -4775,6 +5637,7 @@ const MaplibreViewer = ({
           <Layer
             id="satellites-iss-halo"
             type="circle"
+            layout={{ visibility: isGlobe ? 'none' : 'visible' }}
             filter={['==', ['get', 'isISS'], true]}
             paint={{
               'circle-radius': ['interpolate', ['linear'], ['zoom'], 0, 10, 3, 14, 6, 18, 10, 24],
@@ -4789,6 +5652,8 @@ const MaplibreViewer = ({
             id="satellites-layer"
             type="symbol"
             layout={{
+              // On the globe these are drawn as 3D models at altitude instead (altitudeObjectsLayer)
+              visibility: isGlobe ? 'none' : 'visible',
               'icon-image': ['get', 'iconId'],
               'icon-size': ['interpolate', ['linear'], ['zoom'], 0, 0.4, 3, 0.5, 6, 0.7, 10, 1.0],
               'icon-allow-overlap': true,
@@ -4820,6 +5685,8 @@ const MaplibreViewer = ({
             return (
               <SatellitePopup
                 sat={sat}
+                followModel={isGlobe}
+                popupRef={satPopupRef}
                 maneuverAlert={maneuverAlert}
                 onClose={() => onEntityClick?.(null)}
               />
@@ -6099,6 +6966,7 @@ const MaplibreViewer = ({
               lat={pinLat}
               lng={pinLng}
               onClose={() => onEntityClick?.(null)}
+              fitToScreen={isGlobe}
             />
           );
         })()}

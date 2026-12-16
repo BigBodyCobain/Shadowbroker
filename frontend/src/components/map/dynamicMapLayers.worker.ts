@@ -6,6 +6,7 @@ import type { Flight, Ship, SigintSignal } from '@/types/dashboard';
 import type { FlightLayerConfig } from '@/components/map/geoJSONBuilders';
 import { filterShipsByActiveFilters } from '@/components/map/shipFilters';
 import { shipFeatureId, trackedFlightFeatureId } from '@/components/map/featureIds';
+import { isGrounded } from '@/lib/aircraftGrounded';
 
 type BoundsTuple = [number, number, number, number];
 type FC = GeoJSON.FeatureCollection | null;
@@ -236,7 +237,7 @@ function buildFlightLayerGeoJSONWorker(
     if (f.icao24 && trackedIcaos.has(f.icao24.toLowerCase())) continue;
 
     const acType = classifyAircraft(f.model, f.aircraft_category);
-    const grounded = f.alt != null && f.alt <= 100;
+    const grounded = isGrounded(f.alt, f.speed_knots, acType === 'heli');
 
     let iconId: string;
     if (milSpecialMap) {
@@ -264,8 +265,11 @@ function buildFlightLayerGeoJSONWorker(
         baseLat: f.lat,
         baseLng: f.lng,
         spd: f.speed_knots ?? null,
+        // When the position was taken (else when the server last saw it): the globe dead-reckons from it.
+        ts: typeof f.pos_ts === 'number' ? f.pos_ts : (f._seen_at ?? null),
         hdg: rotation,
         alt: f.alt ?? null,
+        gnd: f.gnd ?? 0,
       },
       geometry: { type: 'Point', coordinates: [f.lng, f.lat] },
     });
@@ -291,7 +295,7 @@ function buildTrackedFlightsGeoJSONWorker(
 
     const alertColor = ('alert_color' in f ? f.alert_color : '') || 'white';
     const acType = classifyAircraft(f.model, f.aircraft_category);
-    const grounded = f.alt != null && f.alt <= 100;
+    const grounded = isGrounded(f.alt, f.speed_knots, acType === 'heli');
     const icaoHex = (f.icao24 || '').toUpperCase();
     const isPotus = POTUS_ICAOS.has(icaoHex.toLowerCase());
     const potusIcon = acType === 'heli' ? 'svgPotusHeli' : 'svgPotusPlane';
@@ -317,8 +321,11 @@ function buildTrackedFlightsGeoJSONWorker(
         baseLat: f.lat,
         baseLng: f.lng,
         spd: f.speed_knots ?? null,
+        // When the position was taken (else when the server last saw it): the globe dead-reckons from it.
+        ts: typeof f.pos_ts === 'number' ? f.pos_ts : (f._seen_at ?? null),
         hdg: rotation,
         alt: f.alt ?? null,
+        gnd: f.gnd ?? 0,
       },
       geometry: { type: 'Point', coordinates: [f.lng, f.lat] },
     });

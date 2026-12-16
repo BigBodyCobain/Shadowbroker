@@ -63,6 +63,9 @@ const KEY_SHAPES = [
   ['private key block', new RegExp(`-----BEGIN [A-Z ]*${'PRIVATE'} ${'KEY'}-----`, 'g')],
   ['bearer token literal', /\bBearer\s+[A-Za-z0-9._-]{24,}\b/g],
   ['key in URL', /[?&](?:api[_-]?key|apikey|access[_-]?token|token|secret)=[A-Za-z0-9._-]{12,}/gi],
+  // A folder on the build machine (drive letter or home folder) names the
+  // person who built it; the build scrubs these, so any left is a mistake.
+  ['build-machine folder path', /(?:file:\/\/\/|\b)(?:[A-Za-z]:[\\/]{1,2}(?:Users|AI|sb-|Shadowbroker)|\/(?:home|Users)\/[A-Za-z0-9._-]+\/)/g],
 ];
 
 const API_PATH = /\/api\/[A-Za-z0-9_\-./]*/g;

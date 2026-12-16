@@ -54,7 +54,7 @@ import { onTileLoadingChange, resetTileLoading } from '@/lib/sentinelHub';
 import packageJson from '../../package.json';
 import { useTheme } from '@/lib/ThemeContext';
 import DisplayMenu, { SENSOR_CODE } from '@/components/DisplayMenu';
-import type { MapStyle } from '@/lib/layerPreferences';
+import type { MapProjection, MapStyle } from '@/lib/layerPreferences';
 import { useTranslation } from '@/i18n';
 import SarModeChooserModal from './SarModeChooserModal';
 import KiwiSdrConsentDialog from './ui/KiwiSdrConsentDialog';
@@ -716,6 +716,8 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
   onLegendClick,
   mapStyle,
   onMapStyleChange,
+  mapProjection,
+  onMapProjectionChange,
   gibsDate,
   setGibsDate,
   gibsOpacity,
@@ -745,6 +747,8 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
   onLegendClick?: () => void;
   mapStyle?: MapStyle;
   onMapStyleChange?: (style: MapStyle) => void;
+  mapProjection?: MapProjection;
+  onMapProjectionChange?: (projection: MapProjection) => void;
   gibsDate?: string;
   setGibsDate?: (d: string) => void;
   gibsOpacity?: number;
@@ -1601,7 +1605,7 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
       initial={{ opacity: 0, x: -50 }}
       animate={{ opacity: 1, x: 0 }}
       transition={{ duration: 1 }}
-      className={`w-full flex flex-col pointer-events-none ${displayOpen ? 'relative z-[40]' : ''} ${isMinimized ? 'flex-shrink-0' : 'flex-[3.4_1_0%] min-h-[264px]'}`}
+      className={`w-full flex flex-col pointer-events-none ${displayOpen ? 'relative z-[40]' : ''} ${isMinimized ? 'flex-shrink-0' : 'flex-[2_1_0%] min-h-[240px]'}`}
     >
       {/* Header */}
       <div className="sb-panel sb-header-card relative z-[30] !overflow-visible mb-3 px-3.5 py-3 pointer-events-auto">
@@ -1652,6 +1656,8 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
           onClose={() => setDisplayOpen(false)}
           mapStyle={mapStyle}
           onMapStyleChange={onMapStyleChange}
+          mapProjection={mapProjection}
+          onMapProjectionChange={onMapProjectionChange}
         />
       </div>
 

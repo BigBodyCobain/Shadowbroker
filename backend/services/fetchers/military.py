@@ -9,6 +9,7 @@ from services.fetchers._store import latest_data, _data_lock, _mark_fresh
 from services.fetchers.emissions import get_emissions_info
 from services.fetchers.flight_observations import record_observation as _record_flight_observation
 from services.fetchers.plane_alert import enrich_with_plane_alert
+from services.fetchers.ground_elevation import ground_for
 
 logger = logging.getLogger("services.data_fetcher")
 
@@ -251,6 +252,7 @@ def fetch_military_flights():
                         "lng": float(lng),
                         "lat": float(lat),
                         "alt": alt_value,
+                        "gnd": ground_for(lat, lng, alt_value, speed_knots),
                         "heading": heading,
                         "type": "military_flight",
                         "military_type": mil_cat,

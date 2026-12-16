@@ -21,6 +21,10 @@ export interface FlightBase {
   aircraft_category?: string;
   nac_p?: number;
   _seen_at?: number;
+  /** When the position was taken, epoch seconds (OpenSky time_position). */
+  pos_ts?: number | null;
+  /** Ground elevation (m) under a low aircraft near a high airport; heights are above sea level. */
+  gnd?: number;
   origin_loc?: [number, number] | null;
   dest_loc?: [number, number] | null;
   origin_name?: string;
@@ -172,6 +176,8 @@ export interface Satellite {
   alt_km: number;
   speed_knots: number;
   heading: number;
+  /** When the position was computed, epoch seconds. */
+  pos_ts?: number;
 }
 
 export interface SatManeuverAlert {
@@ -1335,6 +1341,8 @@ export interface MaplibreViewerProps {
   data: DashboardData;
   activeLayers: ActiveLayers;
   activeStyle?: string;
+  /** FLAT (Web Mercator, the default) or GLOBE (3D Earth). */
+  projection?: 'FLAT' | 'GLOBE';
   activeFilters?: Record<string, string[]>;
   effects?: MapEffects;
   onEntityClick: (entity: SelectedEntity | null) => void;

@@ -44,6 +44,7 @@ import type {
   SarAoi,
 } from '@/types/dashboard';
 import { classifyAircraft } from '@/utils/aircraftClassification';
+import { isGrounded } from '@/lib/aircraftGrounded';
 import { MISSION_COLORS, MISSION_ICON_MAP } from '@/components/map/icons/SatelliteIcons';
 import { weatherIconId } from '@/components/map/icons/AircraftIcons';
 import { interpolatePosition, projectPoint } from '@/utils/positioning';
@@ -765,7 +766,7 @@ export function buildFlightLayerGeoJSON(
         if (!inView(iLat, iLng)) return null;
         if (f.icao24 && trackedIcaoSet.has(f.icao24.toLowerCase())) return null;
         const acType = classifyAircraft(f.model, f.aircraft_category);
-        const grounded = f.alt != null && f.alt <= 100;
+        const grounded = isGrounded(f.alt, f.speed_knots, acType === 'heli');
 
         let iconId: string;
         if (milSpecialMap) {
@@ -821,6 +822,7 @@ export function buildUavGeoJSON(uavs?: UAV[], inView?: InViewFilter): FC {
             alt: uav.alt || 0,
             wiki: uav.wiki || '',
             speed_knots: uav.speed_knots || 0,
+            spd: uav.speed_knots || 0,
             icao24: uav.icao24 || '',
             registration: uav.registration || '',
             squawk: uav.squawk || '',
@@ -856,6 +858,11 @@ export function buildSatellitesGeoJSON(
             sat_type: s.sat_type || 'Satellite',
             country: s.country || '',
             alt_km: s.alt_km || 0,
+            // Ground-track speed and heading, for the globe's own motion between reports.
+            spd: s.speed_knots || 0,
+            hdg: s.heading || 0,
+            // When the position was computed: the globe moves it on from then.
+            pos_ts: s.pos_ts ?? null,
             wiki: s.wiki || '',
             color: MISSION_COLORS[s.mission] || '#aaaaaa',
             iconId:
