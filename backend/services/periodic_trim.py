@@ -1,4 +1,4 @@
-"""Return freed heap pages to the operating system after a large transient load."""
+"""Periodically return freed heap pages to the operating system."""
 
 from __future__ import annotations
 

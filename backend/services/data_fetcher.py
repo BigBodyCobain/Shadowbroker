@@ -1026,7 +1026,7 @@ def start_scheduler():
         misfire_grace_time=3600,
     )
 
-    from services.heap_trim import trim_and_log
+    from services.periodic_trim import trim_and_log
 
     _scheduler.add_job(
         lambda: _run_task_with_health(trim_and_log, "heap_trim"),
