@@ -22,7 +22,7 @@ import os
 import random
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -77,6 +77,7 @@ from services.fetchers.infrastructure import (  # noqa: F401
     fetch_psk_reporter,
 )
 from services.fetchers.road_corridor_sat import fetch_road_corridor_trends  # noqa: F401
+from services.fetchers.broadcast import fetch_live_tv, fetch_radio_stations  # noqa: F401
 from services.fetchers.airframes import sync_airframes_messages  # noqa: F401
 from services.fetchers.geo import (  # noqa: F401
     fetch_ships,
@@ -480,6 +481,8 @@ def update_slow_data():
         fetch_datacenters,
         fetch_military_bases,
         fetch_scanners,
+        fetch_live_tv,
+        fetch_radio_stations,
         fetch_psk_reporter,
         # weather_alerts + ukraine_alerts: owned by dedicated scheduler jobs
         # (5 min and 2 min) — keep off slow tier to avoid duplicate upstream work.
@@ -705,6 +708,15 @@ def update_all_data(*, startup_mode: bool = False):
 
 
 _scheduler = None
+
+
+def _now_utc() -> datetime:
+    """Timezone-aware UTC now, for scheduler first-run times.
+
+    The scheduler runs on the machine's local zone, which reads a naive
+    utcnow() as local time: west of UTC every first run then lands hours late.
+    """
+    return datetime.now(timezone.utc)
 _STARTUP_CCTV_INGEST_DELAY_S = int(os.environ.get("SHADOWBROKER_STARTUP_CCTV_INGEST_DELAY_S", "180"))
 _FINANCIAL_REFRESH_MINUTES = 30
 
@@ -833,7 +845,7 @@ def start_scheduler():
         id="geoip_daily_check",
         max_instances=1,
         misfire_grace_time=6 * 3600,
-        next_run_time=datetime.utcnow() + timedelta(minutes=10),
+        next_run_time=_now_utc() + timedelta(minutes=10),
     )
 
     # Telegram OSINT — hourly t.me/s channel scrape (kept off the 5-minute slow tier).
@@ -852,7 +864,7 @@ def start_scheduler():
         lambda: _run_task_with_health(_fetch_telegram_osint_with_gt, "fetch_telegram_osint"),
         "interval",
         minutes=_telegram_interval_m,
-        next_run_time=datetime.utcnow() + timedelta(seconds=45),
+        next_run_time=_now_utc() + timedelta(seconds=45),
         id="telegram_osint",
         max_instances=1,
         misfire_grace_time=600,
@@ -865,7 +877,7 @@ def start_scheduler():
     _pm_interval_m = max(5, int(os.environ.get("PREDICTION_MARKETS_INTERVAL_MINUTES", "7")))
     _pm_jitter_s = max(0, int(os.environ.get("PREDICTION_MARKETS_SCHEDULER_JITTER_S", "240")))
     _pm_initial_max_s = max(0, int(os.environ.get("PREDICTION_MARKETS_INITIAL_DELAY_MAX_S", "180")))
-    _pm_first_run = datetime.utcnow() + timedelta(
+    _pm_first_run = _now_utc() + timedelta(
         seconds=random.randint(30, max(30, _pm_initial_max_s))
     )
     _scheduler.add_job(
@@ -1074,7 +1086,7 @@ def start_scheduler():
                 id="gt_analytics_louvain",
                 max_instances=1,
                 misfire_grace_time=300,
-                next_run_time=datetime.utcnow() + timedelta(minutes=3),
+                next_run_time=_now_utc() + timedelta(minutes=3),
             )
             _scheduler.add_job(
                 _freeze_gt_weekly_snapshot,
@@ -1130,7 +1142,7 @@ def start_scheduler():
         id="cctv_ingest",
         max_instances=1,
         misfire_grace_time=120,
-        next_run_time=datetime.utcnow() + timedelta(seconds=_STARTUP_CCTV_INGEST_DELAY_S),
+        next_run_time=_now_utc() + timedelta(seconds=_STARTUP_CCTV_INGEST_DELAY_S),
     )
 
     # Financial tickers — every 30 minutes (Yahoo Finance rate-limits aggressively)
@@ -1144,7 +1156,7 @@ def start_scheduler():
         id="financial_tickers",
         max_instances=1,
         misfire_grace_time=120,
-        next_run_time=datetime.utcnow() + timedelta(minutes=_FINANCIAL_REFRESH_MINUTES),
+        next_run_time=_now_utc() + timedelta(minutes=_FINANCIAL_REFRESH_MINUTES),
     )
 
     # Unusual Whales — every 15 minutes (congress trades, dark pool, flow alerts)
@@ -1262,7 +1274,7 @@ def start_scheduler():
         id="sar_catalog",
         max_instances=1,
         misfire_grace_time=600,
-        next_run_time=datetime.utcnow() + timedelta(minutes=3),
+        next_run_time=_now_utc() + timedelta(minutes=3),
     )
 
     # SAR products (Mode B) — every 30 minutes, opt-in only.
@@ -1276,7 +1288,7 @@ def start_scheduler():
         id="sar_products",
         max_instances=1,
         misfire_grace_time=600,
-        next_run_time=datetime.utcnow() + timedelta(minutes=5),
+        next_run_time=_now_utc() + timedelta(minutes=5),
     )
 
     # ── Time Machine auto-snapshots ─────────────────────────────────────
@@ -1325,7 +1337,7 @@ def start_scheduler():
         id="timemachine_high_freq",
         max_instances=1,
         misfire_grace_time=60,
-        next_run_time=datetime.utcnow() + timedelta(minutes=2),  # first snapshot 2m after startup
+        next_run_time=_now_utc() + timedelta(minutes=2),  # first snapshot 2m after startup
     )
     _scheduler.add_job(
         _auto_snapshot_standard,
@@ -1334,7 +1346,7 @@ def start_scheduler():
         id="timemachine_standard",
         max_instances=1,
         misfire_grace_time=300,
-        next_run_time=datetime.utcnow() + timedelta(minutes=5),  # first snapshot 5m after startup
+        next_run_time=_now_utc() + timedelta(minutes=5),  # first snapshot 5m after startup
     )
 
     _airframes_interval_m = max(5, int(os.environ.get("AIRFRAMES_SYNC_INTERVAL_MINUTES", "15")))
@@ -1345,7 +1357,7 @@ def start_scheduler():
         id="airframes_datalink",
         max_instances=1,
         misfire_grace_time=120,
-        next_run_time=datetime.utcnow() + timedelta(seconds=90),
+        next_run_time=_now_utc() + timedelta(seconds=90),
     )
 
     _scheduler.start()

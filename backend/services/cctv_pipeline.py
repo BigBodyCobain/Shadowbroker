@@ -3157,6 +3157,8 @@ def _detect_media_type(url: str) -> str:
 
 def scheduled_cctv_ingestors() -> List[tuple["BaseCCTVIngestor", str]]:
     """Canonical list of CCTV ingestors for startup, scheduler, and DB seeding."""
+    from services.cctv_sources_more import more_cctv_ingestors
+
     return [
         (TFLJamCamIngestor(), "cctv_tfl"),
         (LTASingaporeIngestor(), "cctv_lta"),
@@ -3225,6 +3227,7 @@ def scheduled_cctv_ingestors() -> List[tuple["BaseCCTVIngestor", str]]:
         (Quebec511Ingestor(), "cctv_qc511"),
         (CalgaryTrafficIngestor(), "cctv_yyc"),
         (EstoniaTarkTeeIngestor(), "cctv_ee_tarktee"),
+        *more_cctv_ingestors(),
     ]
 
 

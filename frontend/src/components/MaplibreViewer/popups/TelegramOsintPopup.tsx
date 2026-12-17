@@ -14,6 +14,8 @@ export interface TelegramOsintPopupProps {
   lng: number;
   fetchedAt?: string | null;
   onClose: () => void;
+  /** Globe: let the popup open on whichever side has room, close to the ground marker. */
+  fitToScreen?: boolean;
 }
 
 function formatTime(pubDate?: string) {
@@ -246,7 +248,7 @@ export function formatFetchedAt(fetchedAt?: string | null): string {
   return parsed.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 }
 
-export function TelegramOsintPopup({ posts, lat, lng, fetchedAt, onClose }: TelegramOsintPopupProps) {
+export function TelegramOsintPopup({ posts, lat, lng, fetchedAt, onClose, fitToScreen }: TelegramOsintPopupProps) {
   const { t, locale } = useTranslation();
   const [localizedPosts, setLocalizedPosts] = useState(posts);
 
@@ -307,8 +309,8 @@ export function TelegramOsintPopup({ posts, lat, lng, fetchedAt, onClose }: Tele
       closeButton={false}
       closeOnClick={false}
       onClose={onClose}
-      anchor="bottom"
-      offset={TELEGRAM_MARKER_OFFSET}
+      anchor={fitToScreen ? undefined : 'bottom'}
+      offset={fitToScreen ? 12 : TELEGRAM_MARKER_OFFSET}
       className="threat-popup"
       maxWidth="560px"
     >

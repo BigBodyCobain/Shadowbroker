@@ -21,6 +21,7 @@ from services.fetchers.flight_observations import record_observation as _record_
 from services.fetchers.retry import with_retry
 from services.fetchers.route_database import lookup_route
 from services.fetchers.aircraft_database import lookup_aircraft_type
+from services.fetchers.ground_elevation import ground_for
 from services.constants import GPS_JAMMING_NACP_THRESHOLD, GPS_JAMMING_MIN_RATIO, GPS_JAMMING_MIN_AIRCRAFT
 
 logger = logging.getLogger("services.data_fetcher")
@@ -576,6 +577,8 @@ def _classify_and_publish(all_adsb_flights):
                     "aircraft_category": ac_category,
                     "nac_p": f.get("nac_p"),
                     "source": source,
+                    "pos_ts": f.get("pos_ts") if isinstance(f.get("pos_ts"), (int, float)) else None,
+                    "gnd": ground_for(lat, lng, alt_value, speed_knots),
                 }
             )
         except (ValueError, TypeError, KeyError, AttributeError) as loop_e:
@@ -1012,6 +1015,11 @@ def _enrich_with_opensky_and_supplemental(adsb_flights):
                                     "t": "Unknown",
                                     "is_opensky": True,
                                     "source": "OpenSky",
+                                    # When the position was taken (time_position, else
+                                    # last_contact): states are cached for minutes, so
+                                    # clients dead-reckon from this, not from when they
+                                    # received it.
+                                    "pos_ts": s[3] or s[4],
                                 }
                             )
                     elif os_res.status_code == 429:
