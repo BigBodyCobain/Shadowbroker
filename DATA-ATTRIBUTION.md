@@ -109,6 +109,9 @@ media proxy and keeps no archive.
 | Gresik Regency | https://cctvkanjeng.gresikkab.go.id | Regency terms | Gresik, Indonesia, live streams |
 | Busan ITS | https://its.busan.go.kr | City terms | Busan live streams |
 | Ulsan ITS | https://www.its.ulsan.kr | City terms | Ulsan live streams |
+| Japan Meteorological Agency | https://www.data.jma.go.jp/vois/data/obs/volcam/volcam.php | Public Data License 1.0 (出典：気象庁ホームページ) | Volcano cameras; current frame looked up when a camera is opened (`cctv_live_lookup.py`) |
+| Seoul TOPIS | https://topis.seoul.go.kr | City terms | Seoul live streams; looked up when a camera is opened |
+| Gyeonggi-do GITS | https://gits.gg.go.kr | Province terms | Gyeonggi live streams; looked up when a camera is opened |
 
 ---
 
