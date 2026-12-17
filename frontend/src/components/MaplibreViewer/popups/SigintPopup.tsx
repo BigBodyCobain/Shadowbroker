@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Popup } from 'react-map-gl/maplibre';
+import { HudAwarePopup as Popup } from '@/components/map/HudAwarePopup';
 import { AlertTriangle, Radio, Play } from 'lucide-react';
 import { SigintSendForm, MeshtasticChannelFeed } from '@/components/map/panels/SigintPanels';
 import type { KiwiSDR, SigintSignal } from '@/types/dashboard';
