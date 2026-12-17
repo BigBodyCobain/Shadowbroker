@@ -1266,6 +1266,7 @@ ShadowBroker is built in the open. These people shipped real code:
 | [@csysp](https://github.com/csysp) | Dismissible threat alerts + stable entity IDs for GDELT & News | #48, #63 |
 | [@suranyami](https://github.com/suranyami) | Parallel multi-arch Docker builds (11min → 3min) + runtime BACKEND_URL fix | #35, #44 |
 | [@chr0n1x](https://github.com/chr0n1x) | Kubernetes / Helm chart architecture for HA deployments | — |
+| [@SRF-Audio](https://github.com/SRF-Audio) | Tools header tabs shrink so AI Intel is not clipped, Meshtastic send lock released on every failure path, PATCH requests proxied through the API route, public mesh notice collapses once acknowledged, custom pin click flies to a local 30-50 km view | #792, #793, #794, #796, #797 |
 
 </details>
 
