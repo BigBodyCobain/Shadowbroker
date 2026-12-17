@@ -78,13 +78,16 @@ export function useMediaSource(
       send({ tv: 'play' });
       return Promise.resolve();
     };
+    // The camera window's pause button calls pause() on the element.
+    el.pause = () => send({ tv: 'pause' });
     el.insertAdjacentElement('afterend', frame);
     return () => {
       cancelled = true;
       window.removeEventListener('message', onMessage);
       el.removeEventListener('volumechange', onVolume);
-      // Back to the element's own method.
+      // Back to the element's own methods.
       delete (el as { play?: unknown }).play;
+      delete (el as { pause?: unknown }).pause;
       frame.remove();
     };
   }, [ref, url, isHls]);

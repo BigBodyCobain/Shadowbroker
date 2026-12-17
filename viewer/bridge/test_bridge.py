@@ -204,11 +204,40 @@ def test_direct_media_keeps_only_browser_loadable_cameras(tmp_path):
     assert report["items_dropped"] == 8
 
 
+def test_direct_media_keeps_streams_only_from_listed_hosts(tmp_path):
+    policy = _policy(
+        cctv={
+            "tier": "fast",
+            "public": True,
+            "direct_media": {
+                "url_field": "media_url",
+                "type_field": "media_type",
+                "drop_types": ["hls"],
+                "drop_url_contains": [".m3u8"],
+                "hls_hosts": ["stream.cams.example"],
+            },
+        }
+    )
+    cams = [
+        {"id": "listed", "media_url": "https://stream.cams.example/live/1/playlist.m3u8", "media_type": "hls"},
+        {"id": "listed-port", "media_url": "https://stream.cams.example:8443/1.m3u8", "media_type": "hls"},
+        {"id": "other-host", "media_url": "https://cams.example/live/1/playlist.m3u8", "media_type": "hls"},
+        {"id": "look-alike", "media_url": "https://stream.cams.example.evil.example/1.m3u8", "media_type": "hls"},
+        {"id": "plain-http", "media_url": "http://stream.cams.example/1.m3u8", "media_type": "hls"},
+        {"id": "token", "media_url": "https://stream.cams.example/1.m3u8?token=abcdef", "media_type": "hls"},
+        {"id": "user", "media_url": "https://me:pw@stream.cams.example/1.m3u8", "media_type": "hls"},
+    ]
+    _bridge(tmp_path, policy).publish_tier("fast", {"cctv": cams})
+    assert [c["id"] for c in _read(tmp_path, "fast.json")["cctv"]] == ["listed", "listed-port"]
+
+
 def test_real_policy_publishes_cameras_direct_only():
     policy = br.Policy.load(br.DEFAULT_POLICY)
     rule = policy.rule("cctv")
     assert policy.is_public("cctv", "fast") and rule["direct_media"]["drop_types"] == ["hls"]
     assert policy.engine_layers["cctv"] is True
+    hosts = rule["direct_media"]["hls_hosts"]
+    assert "stream.oktraffic.org" in hosts and all(h == h.lower() and "/" not in h and ":" not in h for h in hosts)
 
 
 def test_real_policy_publishes_radio_positions_without_any_text(tmp_path):
