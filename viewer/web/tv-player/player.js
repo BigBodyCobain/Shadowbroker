@@ -4,7 +4,7 @@
  * means fetching from that broadcaster's servers, which the page itself may never do.
  * build.mjs puts this and hls.js into one file, tv-player.html, whose policy runs nothing else.
  *
- * In:  {tv: 'load', url, muted} | {tv: 'mute', muted} | {tv: 'play'}
+ * In:  {tv: 'load', url, muted} | {tv: 'mute', muted} | {tv: 'play'} | {tv: 'pause'}
  * Out: {tv: 'ready' | 'playing' | 'waiting' | 'blocked' | 'failed'}
  */
 (function () {
@@ -82,6 +82,7 @@
       load(e.data.url);
     } else if (e.data.tv === 'mute') video.muted = Boolean(e.data.muted);
     else if (e.data.tv === 'play') play();
+    else if (e.data.tv === 'pause') video.pause();
   });
   tell('ready');
 })();
