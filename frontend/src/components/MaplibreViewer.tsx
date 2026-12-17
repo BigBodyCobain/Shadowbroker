@@ -2032,7 +2032,7 @@ const MaplibreViewer = ({
     trackedFlightsGeoJSON && 'tracked-flights-layer',
     uavGeoJSON && 'uav-layer',
     newsGroundGeoJSON && 'news-ground-layer',
-    isGlobe && telegramOsintGeoJSON && 'telegram-osint-layer',
+    (isGlobe ? telegramOsintGeoJSON : telegramOsintGeoJSONPlaced) && 'telegram-osint-layer',
     gdeltGeoJSON && 'gdelt-layer',
     liveuaGeoJSON && 'liveuamap-layer',
     frontlineGeoJSON && 'ukraine-frontline-layer',
@@ -7119,6 +7119,7 @@ const MaplibreViewer = ({
               posts={clusterPosts}
               lat={pinLat}
               lng={pinLng}
+              fetchedAt={data.telegram_osint.timestamp}
               onClose={() => onEntityClick?.(null)}
               fitToScreen={isGlobe}
             />
