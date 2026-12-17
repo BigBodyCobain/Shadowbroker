@@ -1434,12 +1434,12 @@ export default function AIIntelPanel({
 
   // ── Render ───────────────────────────────────────────────────────
   return (
-    <div className={embedded ? "flex flex-col select-none pointer-events-auto" : "sb-panel overflow-hidden flex flex-col shrink-0 select-none pointer-events-auto"}>
+    <div className={embedded ? "flex flex-col pointer-events-auto" : "sb-panel overflow-hidden flex flex-col shrink-0 pointer-events-auto"}>
       {/* Header */}
       {!embedded && (
       <div
         onClick={() => setIsMinimized(!isMinimized)}
-        className="flex items-center justify-between px-3 py-2.5 cursor-pointer hover:bg-[rgba(var(--sb-accent-rgb),0.08)] transition-colors border-b border-[var(--border-primary)] bg-[rgba(var(--sb-accent-rgb),0.035)]"
+        className="flex items-center justify-between px-3 py-2.5 cursor-pointer select-none hover:bg-[rgba(var(--sb-accent-rgb),0.08)] transition-colors border-b border-[var(--border-primary)] bg-[rgba(var(--sb-accent-rgb),0.035)]"
       >
         <div className="flex items-center gap-2">
           <Brain size={16} className="text-violet-400" />
