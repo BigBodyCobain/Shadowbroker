@@ -36,6 +36,8 @@ class DashboardData(TypedDict, total=False):
     gdelt: List[Dict[str, Any]]
     liveuamap: List[Dict[str, Any]]
     kiwisdr: List[Dict[str, Any]]
+    live_tv: List[Dict[str, Any]]
+    radio_stations: List[Dict[str, Any]]
     space_weather: Optional[Dict[str, Any]]
     internet_outages: List[Dict[str, Any]]
     firms_fires: List[Dict[str, Any]]
@@ -97,6 +99,8 @@ latest_data: DashboardData = {
     "gdelt": [],
     "liveuamap": [],
     "kiwisdr": [],
+    "live_tv": [],
+    "radio_stations": [],
     "space_weather": None,
     "internet_outages": [],
     "firms_fires": [],
@@ -475,6 +479,8 @@ active_layers: dict[str, bool] = {
     "gps_jamming": True,
     "kiwisdr": True,
     "scanners": True,
+    "live_tv": False,
+    "radio_stations": False,
     "firms": False,
     "internet_outages": True,
     "datacenters": False,

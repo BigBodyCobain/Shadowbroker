@@ -4,6 +4,11 @@ import { Marker, useMap } from 'react-map-gl/maplibre';
 import type { Earthquake, SelectedEntity, Ship, TrackedFlight, UAV } from '@/types/dashboard';
 import type { SpreadAlertItem } from '@/utils/alertSpread';
 import { TELEGRAM_MARKER_OFFSET } from '@/components/map/geoJSONBuilders';
+import { isBehindGlobe } from '@/components/map/globeOcclusion';
+import { isGrounded } from '@/lib/aircraftGrounded';
+import { classifyAircraft } from '@/utils/aircraftClassification';
+import { trackedFlightFeatureId } from '@/components/map/featureIds';
+import { ModelLabels, type ModelPoint } from '@/components/map/ModelLabels';
 
 // Shared monospace label style base
 const LABEL_BASE: React.CSSProperties = {
@@ -67,6 +72,50 @@ interface TrackedFlightLabelsProps {
   zoom: number;
   inView: (lat: number, lng: number) => boolean;
   interpFlight: (f: TrackedFlight) => [number, number];
+  /** Globe: where each 3D model is drawn. The names then follow the models, not the ground. */
+  modelPoint?: ModelPoint | null;
+}
+
+/** A tracked aircraft's name and its colour at this zoom, or null when it gets none. */
+function trackedFlightLabel(f: TrackedFlight, zoom: number): { name: string; color: string } | null {
+  const alertColor = f.alert_color || '#ff1493';
+  if (alertColor === 'yellow' || alertColor === 'black') return null;
+
+  const isHighPriority =
+    alertColor === '#ff1493' || alertColor === 'pink' || alertColor === 'red';
+  if (!isHighPriority && zoom < 5) return null;
+
+  const name =
+    f.alert_operator ||
+    f.operator ||
+    f.owner ||
+    f.name ||
+    f.callsign ||
+    f.icao24 ||
+    'UNKNOWN';
+  if (name === 'Private' || name === 'private') return null;
+
+  const grounded = isGrounded(f.alt, f.speed_knots, classifyAircraft(f.model, f.aircraft_category) === 'heli');
+  return { name: String(name), color: grounded ? '#8ea3bf' : TRACKED_LABEL_COLOR_MAP[alertColor] || alertColor };
+}
+
+/** An aircraft's name plate, the same on the flat map and on the globe. */
+function AircraftNamePlate({ kind, name, color, zoom }: { kind: string; name: string; color: string; zoom: number }) {
+  return (
+    <div
+      data-sb-label={kind}
+      style={{
+        ...LABEL_BASE,
+        ...LABEL_PLATE,
+        color,
+        fontSize: `${Math.max(10, Math.min(16, 10 + (zoom - 5) * 1.2))}px`,
+        textShadow: LABEL_SHADOW_EXTRA,
+        whiteSpace: 'nowrap',
+      }}
+    >
+      {name}
+    </div>
+  );
 }
 
 export function TrackedFlightLabels({
@@ -74,13 +123,32 @@ export function TrackedFlightLabels({
   zoom,
   inView,
   interpFlight,
+  modelPoint,
 }: TrackedFlightLabelsProps) {
   const { current: mapRef } = useMap();
   const map = mapRef?.getMap?.();
+  if (modelPoint) {
+    return (
+      <ModelLabels
+        pointOf={modelPoint}
+        labels={flights.flatMap((f, i) => {
+          const label = trackedFlightLabel(f, zoom);
+          if (!label) return [];
+          return [{
+            key: `tf-label-${i}`,
+            ids: [trackedFlightFeatureId(f)],
+            node: <AircraftNamePlate kind="tracked" zoom={zoom} {...label} />,
+          }];
+        })}
+      />
+    );
+  }
   // Screen-space declutter: skip a label whose box would overlap one already placed.
   const placed: { x: number; y: number }[] = [];
   const collides = (lng: number, lat: number): boolean => {
     if (!map) return false;
+    // a label on the far side of the globe is hidden, so it must not claim screen room
+    if (isBehindGlobe(map, lng, lat)) return true;
     const pt = map.project([lng, lat]);
     if (placed.some((q) => Math.abs(q.x - pt.x) < 96 && Math.abs(q.y - pt.y) < 18)) return true;
     placed.push({ x: pt.x, y: pt.y });
@@ -92,25 +160,8 @@ export function TrackedFlightLabels({
         if (f.lat == null || f.lng == null) return null;
         if (!inView(f.lat, f.lng)) return null;
 
-        const alertColor = f.alert_color || '#ff1493';
-        if (alertColor === 'yellow' || alertColor === 'black') return null;
-
-        const isHighPriority =
-          alertColor === '#ff1493' || alertColor === 'pink' || alertColor === 'red';
-        if (!isHighPriority && zoom < 5) return null;
-
-        const displayName =
-          f.alert_operator ||
-          f.operator ||
-          f.owner ||
-          f.name ||
-          f.callsign ||
-          f.icao24 ||
-          'UNKNOWN';
-        if (displayName === 'Private' || displayName === 'private') return null;
-
-        const grounded = f.alt != null && f.alt <= 100;
-        const labelColor = grounded ? '#8ea3bf' : TRACKED_LABEL_COLOR_MAP[alertColor] || alertColor;
+        const label = trackedFlightLabel(f, zoom);
+        if (!label) return null;
         const [iLng, iLat] = interpFlight(f);
         if (collides(iLng, iLat)) return null;
 
@@ -123,19 +174,7 @@ export function TrackedFlightLabels({
             offset={[0, 10]}
             style={{ zIndex: 2 }}
           >
-            <div
-              data-sb-label="tracked"
-              style={{
-                ...LABEL_BASE,
-                ...LABEL_PLATE,
-                color: labelColor,
-                fontSize: `${Math.max(10, Math.min(16, 10 + (zoom - 5) * 1.2))}px`,
-                textShadow: LABEL_SHADOW_EXTRA,
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {String(displayName)}
-            </div>
+            <AircraftNamePlate kind="tracked" zoom={zoom} {...label} />
           </Marker>
         );
       })}
@@ -161,6 +200,7 @@ export function CarrierLabels({ ships, inView, interpShip }: CarrierLabelsProps)
         if (!inView(s.lat, s.lng)) return null;
         const [iLng, iLat] = interpShip(s);
         if (map) {
+          if (isBehindGlobe(map, iLng, iLat)) return null;
           // two carriers in port together would print over each other — keep the first
           const pt = map.project([iLng, iLat]);
           if (placed.some((q) => Math.abs(q.x - pt.x) < 150 && Math.abs(q.y - pt.y) < 30)) return null;
@@ -254,16 +294,34 @@ interface UavLabelsProps {
   uavs: UAV[];
   inView: (lat: number, lng: number) => boolean;
   zoom?: number;
+  /** Globe: where each 3D model is drawn (see TrackedFlightLabels). */
+  modelPoint?: ModelPoint | null;
 }
 
-export function UavLabels({ uavs, inView, zoom = 5 }: UavLabelsProps) {
-  const labelSize = `${Math.max(10, Math.min(16, 10 + (zoom - 5) * 1.2))}px`;
+const uavLabel = (uav: UAV) => ({
+  name: uav.aircraft_model ? `[UAV: ${uav.aircraft_model}]` : `[UAV: ${uav.callsign}]`,
+  color: '#ff8c00',
+});
+
+export function UavLabels({ uavs, inView, zoom = 5, modelPoint }: UavLabelsProps) {
+  if (modelPoint) {
+    return (
+      <ModelLabels
+        pointOf={modelPoint}
+        labels={uavs.map((uav, i) => ({
+          key: `uav-label-${i}`,
+          // A drone that is also in an aircraft feed is drawn from there, under its ICAO id.
+          ids: [String(uav.id || uav.icao24 || `uav-${i}`), String(uav.icao24 || '')],
+          node: <AircraftNamePlate kind="uav" zoom={zoom} {...uavLabel(uav)} />,
+        }))}
+      />
+    );
+  }
   return (
     <>
       {uavs.map((uav, i) => {
         if (uav.lat == null || uav.lng == null) return null;
         if (!inView(uav.lat, uav.lng)) return null;
-        const name = uav.aircraft_model ? `[UAV: ${uav.aircraft_model}]` : `[UAV: ${uav.callsign}]`;
         return (
           <Marker
             key={`uav-label-${i}`}
@@ -273,19 +331,7 @@ export function UavLabels({ uavs, inView, zoom = 5 }: UavLabelsProps) {
             offset={[0, 10]}
             style={{ zIndex: 2 }}
           >
-            <div
-              data-sb-label="uav"
-              style={{
-                ...LABEL_BASE,
-                ...LABEL_PLATE,
-                color: '#ff8c00',
-                fontSize: labelSize,
-                textShadow: LABEL_SHADOW_EXTRA,
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {name}
-            </div>
+            <AircraftNamePlate kind="uav" zoom={zoom} {...uavLabel(uav)} />
           </Marker>
         );
       })}
@@ -349,9 +395,15 @@ interface ThreatMarkerProps {
   selectedEntity: SelectedEntity | null;
   onEntityClick?: (entity: SelectedEntity | null) => void;
   onDismiss?: (alertKey: string) => void;
+  /**
+   * Globe view: stories are drawn as markers on the ground, so only the selected story's
+   * callout shows, sitting just above its point (never spread off into space).
+   */
+  groundMode?: boolean;
 }
 
 export function ThreatMarkers({
+  groundMode = false,
   spreadAlerts,
   zoom,
   selectedEntity,
@@ -398,6 +450,8 @@ export function ThreatMarkers({
         const score = n.risk_score || 0;
         const riskColor = getRiskColor(score);
         const alertKey = n.alertKey || `${n.title}|${n.coords?.[0]},${n.coords?.[1]}`;
+        // Globe: only the selected story gets a callout; the rest are ground markers.
+        if (groundMode && !(selectedEntity?.type === 'news' && selectedEntity.id === alertKey)) return null;
 
         // Color-blind accessible border pattern based on severity
         const threatBorderClass =
@@ -410,7 +464,7 @@ export function ThreatMarkers({
         // actually clears the box; otherwise it sits just above its point with a notch and a
         // ringed anchor dot, so it never hides the spot it is about. A lifted callout slides
         // sideways (notch stays on the point) before giving up near the side rails.
-        const spread = Math.abs(n.offsetX) > HALF_W + 8 || Math.abs(n.offsetY) > HALF_H + 8;
+        const spread = !groundMode && (Math.abs(n.offsetX) > HALF_W + 8 || Math.abs(n.offsetY) > HALF_H + 8);
         const lifted = !spread;
         const liftDy = -(14 * hudZoom + HALF_H);
         let shift = 0;

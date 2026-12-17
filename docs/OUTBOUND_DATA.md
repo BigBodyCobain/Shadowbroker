@@ -100,10 +100,26 @@ Shadowbroker is **self-hosted**: each install uses its own backend egress IP. Th
 
 ---
 
+## Live TV and radio
+
+- **Code:** `backend/services/fetchers/broadcast.py`, `backend/routers/broadcast.py`, `frontend/src/components/MediaWindows.tsx`
+- **Backend fetches:** iptv-org channel/stream lists (`iptv-org.github.io`, every 12h while in use) and the Radio Browser directory (`all.api.radio-browser.info`, every 6h, plus one country at a time when someone opens the radio picker). Per-install handle UA.
+- **Viewer's browser:** the TV and radio streams themselves play directly from the broadcaster in the viewer's browser (not proxied), so the broadcaster sees the viewer's IP. This is why the page CSP allows `media-src https:`.
+- **Filtering:** only https streams; bare-IP and dynamic-DNS hosts and streams that need spoofed headers are dropped.
+- **Off by default:** nothing is fetched until the layer is switched on or WATCH / LISTEN is pressed.
+
+---
+
 ## Ukraine frontline mirror (#362)
 
 - **Layer:** `ukraine_frontline` / `frontlines`
 - **Pin:** `DEEPSTATE_MIRROR_COMMIT`, optional `DEEPSTATE_MIRROR_REPO`
+
+## Amateur satellite orbits (TinyGS layer)
+
+- **Layer:** `tinygs` / `tinygs_satellites`
+- **Destination:** the ShadowBroker public data site (`bigbodycobain.github.io/shadowbroker-live-data/orbits/amateur.json`), at most twice a day, kept on disk in between. Override with `SB_ORBITS_URL`.
+- Installs no longer contact CelesTrak or TinyGS for this layer. The public collector fetches the amateur and cubesat orbits from CelesTrak once per run and publishes them; each install computes positions itself (SGP4 in the backend, orbit math in the map).
 
 ## Madrid CCTV (#363) / KiwiSDR (#364)
 
