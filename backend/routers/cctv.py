@@ -145,6 +145,13 @@ _BATCH4_IMAGE_MEDIA_HOSTS = {
 _QUEBEC511_HOST = "www.quebec511.info"
 _CCTV_PROXY_ALLOWED_HOSTS |= _BATCH4_IMAGE_MEDIA_HOSTS | {_QUEBEC511_HOST}
 _TXDOT_SNAPSHOT_PATH = "/its/districtits/getcctvsnapshotbyicdid"
+# Fifth batch: more US states and cities and other countries (cctv_sources_more).
+from services.cctv_sources_more import (  # noqa: E402
+    MORE_CCTV_HLS_HOSTS as _MORE_HLS_HOSTS,
+    MORE_CCTV_MEDIA_HOSTS as _MORE_MEDIA_HOSTS,
+)
+
+_CCTV_PROXY_ALLOWED_HOSTS |= set(_MORE_MEDIA_HOSTS)
 
 
 @dataclass(frozen=True)
@@ -328,7 +335,7 @@ def _cctv_proxy_profile_for_url(target_url: str) -> _CCTVProxyProfile:
     if host == "its.txdot.gov" and path == _TXDOT_SNAPSHOT_PATH:
         return _CCTVProxyProfile(name="txdot-snapshot", timeout=(_CCTV_PROXY_CONNECT_TIMEOUT_S, 12.0), cache_seconds=30,
             headers={"Accept": "application/json"})
-    if any(host == h or host.endswith(f".{h}") for h in _DOT_HLS_MEDIA_HOSTS):
+    if any(host == h or host.endswith(f".{h}") for h in (*_DOT_HLS_MEDIA_HOSTS, *_MORE_HLS_HOSTS)):
         return _CCTVProxyProfile(name="dot-hls", timeout=(_CCTV_PROXY_CONNECT_TIMEOUT_S, 20.0), cache_seconds=5,
             headers={"Accept": "application/vnd.apple.mpegurl,application/x-mpegURL,video/*,*/*;q=0.8"})
     if host == _EISMOINFO_HOST:
@@ -342,7 +349,8 @@ def _cctv_proxy_profile_for_url(target_url: str) -> _CCTVProxyProfile:
     if any(host == h or host.endswith(f".{h}") for h in _DOT_VIDEO_MEDIA_HOSTS):
         return _CCTVProxyProfile(name="dot-video", timeout=(_CCTV_PROXY_CONNECT_TIMEOUT_S, 20.0), cache_seconds=60,
             headers={"Accept": "video/mp4,video/*;q=0.9,*/*;q=0.8", "Accept-Encoding": "identity"})
-    if any(host == h or host.endswith(f".{h}") for h in _DOT_IMAGE_MEDIA_HOSTS | _INTL_IMAGE_MEDIA_HOSTS | _BATCH4_IMAGE_MEDIA_HOSTS):
+    if any(host == h or host.endswith(f".{h}") for h in
+           (*_DOT_IMAGE_MEDIA_HOSTS, *_INTL_IMAGE_MEDIA_HOSTS, *_BATCH4_IMAGE_MEDIA_HOSTS, *_MORE_MEDIA_HOSTS)):
         return _CCTVProxyProfile(name="dot-image", timeout=(_CCTV_PROXY_CONNECT_TIMEOUT_S, 15.0), cache_seconds=30,
             headers={"Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8"})
     return _CCTVProxyProfile(name="generic-cctv", timeout=(_CCTV_PROXY_CONNECT_TIMEOUT_S, 8.0), cache_seconds=30,
