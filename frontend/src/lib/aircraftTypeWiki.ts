@@ -1,0 +1,75 @@
+const RAW_OVERRIDES: [RegExp, string][] = [
+    [/F-?22/i, 'Lockheed Martin F-22 Raptor'],
+    [/F-?35/i, 'Lockheed Martin F-35 Lightning II'],
+    [/F-?16/i, 'General Dynamics F-16 Fighting Falcon'],
+    [/F-?15E/i, 'McDonnell Douglas F-15E Strike Eagle'],
+    [/F-?15/i, 'McDonnell Douglas F-15 Eagle'],
+    [/F.?\/A.?18/i, 'Boeing F/A-18E/F Super Hornet'],
+    [/F-?18/i, 'Boeing F/A-18E/F Super Hornet'],
+    [/A-?10/i, 'Fairchild Republic A-10 Thunderbolt II'],
+    [/B-?52/i, 'Boeing B-52 Stratofortress'],
+    [/B-?1B|B-?1\b/i, 'Rockwell B-1 Lancer'],
+    [/B-?2\b/i, 'Northrop Grumman B-2 Spirit'],
+    [/B-?21/i, 'Northrop Grumman B-21 Raider'],
+    [/KC-?135/i, 'Boeing KC-135 Stratotanker'],
+    [/KC-?46/i, 'Boeing KC-46 Pegasus'],
+    [/KC-?10/i, 'McDonnell Douglas KC-10 Extender'],
+    [/C-?17/i, 'Boeing C-17 Globemaster III'],
+    [/C-?130J/i, 'Lockheed Martin C-130J Super Hercules'],
+    [/C-?130/i, 'Lockheed C-130 Hercules'],
+    [/C-?5/i, 'Lockheed C-5 Galaxy'],
+    [/V-?22/i, 'Bell Boeing V-22 Osprey'],
+    [/P-?8/i, 'Boeing P-8 Poseidon'],
+    [/E-?3/i, 'Boeing E-3 Sentry'],
+    [/E-?6/i, 'Boeing E-6 Mercury'],
+    [/E-?4/i, 'Boeing E-4'],
+    [/E-?8|Joint.?STARS/i, 'Northrop Grumman E-8 Joint STARS'],
+    [/RC-?135/i, 'Boeing RC-135'],
+    [/EP-?3/i, 'Lockheed EP-3'],
+    [/P-?3/i, 'Lockheed P-3 Orion'],
+    [/U-?2/i, 'Lockheed U-2'],
+    [/RQ-?4|Global.?Hawk/i, 'Northrop Grumman RQ-4 Global Hawk'],
+    [/MQ-?9|Reaper/i, 'General Atomics MQ-9 Reaper'],
+    [/MQ-?4C|Triton/i, 'Northrop Grumman MQ-4C Triton'],
+    [/AH-?64|Apache/i, 'Boeing AH-64 Apache'],
+    [/CH-?47|Chinook/i, 'Boeing CH-47 Chinook'],
+    [/UH-?60|Black.?Hawk/i, 'Sikorsky UH-60 Black Hawk'],
+    [/SH-?60|MH-?60|Seahawk/i, 'Sikorsky SH-60 Seahawk'],
+    [/Eurofighter|Typhoon/i, 'Eurofighter Typhoon'],
+    [/Rafale/i, 'Dassault Rafale'],
+    [/Tornado/i, 'Panavia Tornado'],
+    [/Gripen/i, 'Saab JAS 39 Gripen'],
+    [/A400M/i, 'Airbus A400M Atlas'],
+    [/A330\s*MRTT|Voyager/i, 'Airbus A330 MRTT'],
+    [/Hawk\s*T/i, 'BAE Systems Hawk'],
+    [/Su-?57/i, 'Sukhoi Su-57'],
+    [/Su-?35/i, 'Sukhoi Su-35'],
+    [/Su-?34/i, 'Sukhoi Su-34'],
+    [/Su-?30/i, 'Sukhoi Su-30'],
+    [/Su-?27/i, 'Sukhoi Su-27'],
+    [/Su-?25/i, 'Sukhoi Su-25'],
+    [/MiG-?31/i, 'Mikoyan MiG-31'],
+    [/MiG-?29/i, 'Mikoyan MiG-29'],
+    [/Tu-?160/i, 'Tupolev Tu-160'],
+    [/Tu-?95/i, 'Tupolev Tu-95'],
+    [/Tu-?22M/i, 'Tupolev Tu-22M'],
+    [/Il-?76/i, 'Ilyushin Il-76'],
+    [/Il-?78/i, 'Ilyushin Il-78'],
+    [/A-?50\b/i, 'Beriev A-50'],
+    [/J-?20/i, 'Chengdu J-20'],
+    [/J-?16/i, 'Shenyang J-16'],
+    [/J-?10/i, 'Chengdu J-10'],
+    [/Y-?20/i, 'Xi\'an Y-20'],
+];
+
+const AC_TYPE_WIKI_OVERRIDES: [RegExp, string][] = RAW_OVERRIDES.map(([pattern, title]) => {
+    const trailingGuard = /\d$/.test(pattern.source) ? '(?!\\d)' : '';
+    return [new RegExp(`(?<![A-Za-z0-9])(?:${pattern.source})${trailingGuard}`, 'i'), title];
+});
+
+export function resolveAcTypeWiki(acType: string): string | null {
+    for (const [pattern, wikiTitle] of AC_TYPE_WIKI_OVERRIDES) {
+        if (pattern.test(acType)) return wikiTitle;
+    }
+    return null;
+}
