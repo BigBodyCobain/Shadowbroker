@@ -14,6 +14,7 @@ import { API_BASE } from '@/lib/api';
 import { sameEntityId } from '@/components/map/featureIds';
 import DatalinkMessagesBlock from '@/components/DatalinkMessagesBlock';
 import { lookupShodanHost } from '@/lib/shodanClient';
+import { newsTitleAction } from '@/lib/newsArticles';
 import type { ShodanHost } from '@/types/shodan';
 
 // Format time from pubish string "Tue, 24 Feb 2026 15:30:00 GMT" to "15:30"
@@ -1997,7 +1998,11 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
                                     </div>
 
                                     <button
-                                        onClick={() => onArticleClick?.(idx, item.coords?.[0], item.coords?.[1], item.title)}
+                                        onClick={() => {
+                                            const action = newsTitleAction(item);
+                                            if (action.kind === 'open') window.open(action.url, '_blank', 'noopener,noreferrer');
+                                            else onArticleClick?.(idx, item.coords?.[0], item.coords?.[1], item.title);
+                                        }}
                                         className={`sb-prose text-left text-[13.5px] font-semibold ${titleClass} hover:text-[var(--text-primary)] transition-colors !leading-snug cursor-pointer`}
                                     >
                                         {item.title}

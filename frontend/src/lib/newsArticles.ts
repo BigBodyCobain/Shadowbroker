@@ -36,3 +36,16 @@ export function articleSourceUrl(value: unknown): string | null {
     return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password ? url.href : null;
   } catch { return null; }
 }
+
+export type NewsTitleAction =
+  | { kind: 'locate'; lat: number; lng: number }
+  | { kind: 'open'; url: string }
+  | { kind: 'none' };
+
+export function newsTitleAction(item: { coords?: ArrayLike<number> | null; link?: unknown }): NewsTitleAction {
+  const lat = item.coords?.[0];
+  const lng = item.coords?.[1];
+  if (typeof lat === 'number' && typeof lng === 'number') return { kind: 'locate', lat, lng };
+  const url = articleSourceUrl(item.link);
+  return url ? { kind: 'open', url } : { kind: 'none' };
+}
