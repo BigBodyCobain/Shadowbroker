@@ -691,6 +691,9 @@ export interface NewsArticle {
   oracle_score?: number;
   sentiment?: number;
   breaking?: boolean;
+  alertKey?: string;
+  published?: string;
+  articles?: NewsArticle[];
   prediction_odds?: {
     title: string;
     polymarket_pct: number | null;
