@@ -21,6 +21,7 @@ from typing import Any
 import defusedxml.ElementTree as ET
 import requests
 
+from services.heap_trim import release_free_memory
 
 
 def _aircraft_db_user_agent() -> str:
@@ -39,7 +40,8 @@ _REFRESH_INTERVAL_S = 5 * 24 * 3600
 _LIST_TIMEOUT_S = 30
 _DOWNLOAD_TIMEOUT_S = 600
 _lock = threading.RLock()
-_aircraft_by_hex: dict[str, dict[str, str]] = {}
+_aircraft_by_hex: dict[str, tuple[str, str, str, str, str]] = {}
+_FIELDS = ("typecode", "model", "manufacturer", "registration", "operator")
 _last_refresh = 0.0
 _in_progress = False
 
@@ -65,7 +67,7 @@ def _latest_snapshot_key() -> str:
     return sorted(keys)[-1]
 
 
-def _stream_csv_index(url: str) -> dict[str, dict[str, str]]:
+def _stream_csv_index(url: str) -> dict[str, tuple[str, str, str, str, str]]:
     """Stream-parse the OpenSky aircraft CSV into a hex-keyed index.
 
     The CSV uses single-quote quoting, so csv.DictReader is configured with
@@ -85,7 +87,12 @@ def _stream_csv_index(url: str) -> dict[str, dict[str, str]]:
             if line
         )
         reader = csv.DictReader(line_iter, quotechar="'")
-        index: dict[str, dict[str, str]] = {}
+        index: dict[str, tuple[str, str, str, str, str]] = {}
+        pool: dict[str, str] = {}
+
+        def shared(value: str) -> str:
+            return pool.setdefault(value, value)
+
         for row in reader:
             hex_code = (row.get("icao24") or "").strip().lower()
             if not hex_code or hex_code == "000000":
@@ -97,18 +104,13 @@ def _stream_csv_index(url: str) -> dict[str, dict[str, str]]:
             operator = (row.get("operator") or "").strip()
             if not (typecode or model):
                 continue
-            entry: dict[str, str] = {}
-            if typecode:
-                entry["typecode"] = typecode
-            if model:
-                entry["model"] = model
-            if mfr:
-                entry["manufacturer"] = mfr
-            if registration:
-                entry["registration"] = registration
-            if operator:
-                entry["operator"] = operator
-            index[hex_code] = entry
+            index[hex_code] = (
+                shared(typecode),
+                shared(model),
+                shared(mfr),
+                registration,
+                shared(operator),
+            )
     return index
 
 
@@ -118,7 +120,7 @@ def refresh_aircraft_database(force: bool = False) -> bool:
     Returns True if a refresh was performed (success or attempted), False if
     skipped because the cache is still fresh or another refresh is in flight.
     """
-    global _last_refresh, _in_progress
+    global _aircraft_by_hex, _last_refresh, _in_progress
 
     now = time.time()
     with _lock:
@@ -133,17 +135,19 @@ def refresh_aircraft_database(force: bool = False) -> bool:
         key = _latest_snapshot_key()
         index = _stream_csv_index(_BUCKET_BASE + key)
         with _lock:
-            _aircraft_by_hex.clear()
-            _aircraft_by_hex.update(index)
+            _aircraft_by_hex = index
             _last_refresh = time.time()
+        count = len(index)
+        del index
+        release_free_memory()
         logger.info(
             "aircraft database refreshed in %.1fs from %s: %d aircraft",
             time.time() - started,
             key,
-            len(index),
+            count,
         )
         return True
-    except (requests.RequestException, OSError, ValueError, ET.ParseError) as exc:
+    except (requests.RequestException, OSError, ValueError, EOFError, ET.ParseError) as exc:
         logger.warning("aircraft database refresh failed: %s", exc)
         return True
     finally:
@@ -158,7 +162,9 @@ def lookup_aircraft(icao24: str) -> dict[str, str] | None:
         return None
     with _lock:
         entry = _aircraft_by_hex.get(key)
-    return dict(entry) if entry else None
+    if not entry:
+        return None
+    return {field: value for field, value in zip(_FIELDS, entry) if value}
 
 
 def lookup_aircraft_type(icao24: str) -> str:
