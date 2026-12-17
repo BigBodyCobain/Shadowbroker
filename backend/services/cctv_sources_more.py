@@ -1078,6 +1078,13 @@ class UlsanITSIngestor(_cp.BaseCCTVIngestor):
         return cameras
 
 
+def _live_lookup_ingestors() -> List[tuple]:
+    # Sources whose current picture is looked up when a camera is opened.
+    from services.cctv_live_lookup import live_cctv_ingestors
+
+    return live_cctv_ingestors()
+
+
 def more_cctv_ingestors() -> List[tuple]:
     """(ingestor, scheduler key) for every source in this module."""
     return [
@@ -1147,4 +1154,5 @@ def more_cctv_ingestors() -> List[tuple]:
         (GresikCCTVIngestor(), "cctv_id_gresik"),
         (BusanITSIngestor(), "cctv_kr_busan"),
         (UlsanITSIngestor(), "cctv_kr_ulsan"),
+        *_live_lookup_ingestors(),
     ]
