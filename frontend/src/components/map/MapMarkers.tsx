@@ -4,6 +4,7 @@ import { Marker, useMap } from 'react-map-gl/maplibre';
 import type { Earthquake, SelectedEntity, Ship, TrackedFlight, UAV } from '@/types/dashboard';
 import type { SpreadAlertItem } from '@/utils/alertSpread';
 import { TELEGRAM_MARKER_OFFSET } from '@/components/map/geoJSONBuilders';
+import { planLabelVisibility } from '@/components/map/labelVisibility';
 import { isBehindGlobe } from '@/components/map/globeOcclusion';
 import { isGrounded } from '@/lib/aircraftGrounded';
 import { classifyAircraft } from '@/utils/aircraftClassification';
@@ -714,6 +715,7 @@ export function LabelDeclutter() {
     const pad = 6;
     const run = () => {
       const boxes: DOMRect[] = [];
+      const webglClusters: DOMRect[] = [];
       const hits = (r: DOMRect) =>
         boxes.some(
           (b) => r.left - pad < b.right && r.right + pad > b.left && r.top - pad < b.bottom && r.bottom + pad > b.top,
@@ -755,7 +757,7 @@ export function LabelDeclutter() {
             const p = map.project(f.geometry.coordinates as [number, number]);
             const x = canvas.left + p.x;
             const y = canvas.top + p.y;
-            boxes.push(new DOMRect(x - 12, y - 12, 24, 24));
+            webglClusters.push(new DOMRect(x - 12, y - 12, 24, 24));
           }
         } catch {
           /* style mid-reload: skip the WebGL obstacles this pass */
@@ -766,16 +768,18 @@ export function LabelDeclutter() {
         const r = el.getBoundingClientRect();
         if (r.width > 0) boxes.push(new DOMRect(r.left - 6, r.top - 4, r.width + 12, r.height + 8));
       });
-      for (const kind of ['carrier', 'tracked', 'yacht', 'uav', 'quake']) {
-        document.querySelectorAll<HTMLElement>(`[data-sb-label="${kind}"]`).forEach((el) => {
+      const groups = ['carrier', 'tracked', 'yacht', 'uav', 'quake'].map((kind) => {
+        const els = Array.from(document.querySelectorAll<HTMLElement>(`[data-sb-label="${kind}"]`));
+        els.forEach((el) => {
           el.style.visibility = 'visible';
-          const r = el.getBoundingClientRect();
-          if (r.width === 0) return;
-          if (hits(r)) {
-            el.style.visibility = 'hidden';
-          } else {
-            boxes.push(r);
-          }
+        });
+        return { kind, els, rects: els.map((el) => el.getBoundingClientRect()) };
+      });
+      const plan = planLabelVisibility({ fixed: boxes, webglClusters, groups, pad });
+      for (const group of groups) {
+        const visible = plan.get(group.kind) ?? [];
+        group.els.forEach((el, i) => {
+          if (visible[i] === false) el.style.visibility = 'hidden';
         });
       }
     };
