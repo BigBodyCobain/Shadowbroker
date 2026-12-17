@@ -1026,6 +1026,17 @@ def start_scheduler():
         misfire_grace_time=3600,
     )
 
+    from services.heap_trim import trim_and_log
+
+    _scheduler.add_job(
+        lambda: _run_task_with_health(trim_and_log, "heap_trim"),
+        "interval",
+        minutes=5,
+        id="heap_trim",
+        max_instances=1,
+        misfire_grace_time=300,
+    )
+
     # GDELT — every 30 minutes (downloads 32 ZIP files per call, avoid rate limits)
     def _fetch_gdelt_with_gt():
         fetch_gdelt()
