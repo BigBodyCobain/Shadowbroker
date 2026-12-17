@@ -7,7 +7,7 @@ import pytest
 
 from services.fetchers import aircraft_database as adb
 from services.fetchers import route_database as rdb
-from services.heap_trim import release_free_memory
+from services.heap_trim import release_free_memory, trim_and_log
 
 _ROUTES_CSV = "Callsign,Number,AirlineCode,AirportCodes\n" + "\n".join(
     f"{prefix}{n},{n},{prefix},{codes}"
@@ -170,3 +170,10 @@ def test_aircraft_index_is_compact_and_lookup_keeps_its_shape(served, monkeypatc
 
 def test_release_free_memory_is_safe_to_call():
     release_free_memory()
+
+
+def test_trim_and_log_reports_non_negative_release(caplog):
+    with caplog.at_level("INFO", logger="services.heap_trim"):
+        released = trim_and_log()
+    assert released >= 0
+    assert any("heap_trim released_mb=" in record.message for record in caplog.records)
