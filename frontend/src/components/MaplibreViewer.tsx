@@ -3960,12 +3960,16 @@ const MaplibreViewer = ({
         </Source>
 
 
-        {/* Live TV — one amber marker per country, sized by channel count */}
+        {/* Live TV — one amber marker per country, sized by channel count.
+            Its point is the country's centre, which is also where GDELT puts country-level
+            events, so the marker is drawn a fixed distance to the right of the point (glow,
+            icon and label together) and the incident dot underneath stays visible. */}
         <Source id="live-tv" type="geojson" data={EMPTY_FC}>
           <Layer
             id="live-tv-glow"
             type="circle"
             paint={{
+              'circle-translate': ['interpolate', ['linear'], ['zoom'], 1, ['literal', [19.6, 0]], 4, ['literal', [23.8, 0]], 8, ['literal', [28, 0]]],
               'circle-radius': ['interpolate', ['linear'], ['get', 'channel_count'], 1, 10, 20, 16, 100, 24, 300, 30],
               'circle-color': 'rgba(245, 158, 11, 0.10)',
               'circle-stroke-width': 1,
@@ -3979,10 +3983,13 @@ const MaplibreViewer = ({
             layout={{
               'icon-image': 'svgLiveTv',
               'icon-size': ['interpolate', ['linear'], ['zoom'], 1, 0.7, 4, 0.85, 8, 1],
+              // 28 px at full size; icon-offset scales with icon-size, so the glow above and
+              // the label below use the same distance at each zoom (label: px / 9 px text).
+              'icon-offset': [28, 0],
               'icon-allow-overlap': true,
               'text-field': ['concat', ['to-string', ['get', 'channel_count']], ' CH'],
               'text-size': 9,
-              'text-offset': [0, 1.7],
+              'text-offset': ['interpolate', ['linear'], ['zoom'], 1, ['literal', [2.18, 1.7]], 4, ['literal', [2.64, 1.7]], 8, ['literal', [3.11, 1.7]]],
               'text-allow-overlap': false,
               'text-optional': true,
               'text-font': ['Noto Sans Bold'],
