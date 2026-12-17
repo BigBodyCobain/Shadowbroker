@@ -19,7 +19,7 @@ from services.fetchers.plane_alert import enrich_with_plane_alert, enrich_with_t
 from services.fetchers.emissions import get_emissions_info
 from services.fetchers.flight_observations import record_observation as _record_flight_observation
 from services.fetchers.retry import with_retry
-from services.fetchers.route_database import lookup_route
+from services.fetchers.route_database import lookup_airline_name, lookup_route
 from services.fetchers.aircraft_database import lookup_aircraft_type
 from services.fetchers.ground_elevation import ground_for
 from services.constants import GPS_JAMMING_NACP_THRESHOLD, GPS_JAMMING_MIN_RATIO, GPS_JAMMING_MIN_AIRCRAFT
@@ -574,6 +574,7 @@ def _classify_and_publish(all_adsb_flights):
                     "speed_knots": speed_knots,
                     "squawk": f.get("squawk", ""),
                     "airline_code": airline_code,
+                    "airline_name": lookup_airline_name(airline_code),
                     "aircraft_category": ac_category,
                     "nac_p": f.get("nac_p"),
                     "source": source,
