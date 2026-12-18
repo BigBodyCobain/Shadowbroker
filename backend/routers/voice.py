@@ -570,8 +570,11 @@ else:
                 from services.api_settings import OPERATOR_KEYS_ENV_PATH, _parse_env_file
 
                 rows = _parse_env_file(OPERATOR_KEYS_ENV_PATH)
-                env_key = str(os.environ.get("VOICE_UNSLOTH_API_KEY") or "").strip()
-                if env_key and env_key != str(rows.get("VOICE_UNSLOTH_API_KEY") or "").strip():
+                # Match _persist_voice_env semantics: compare the raw env value
+                # against the raw file row so whitespace differences are caught.
+                env_key = str(os.environ.get("VOICE_UNSLOTH_API_KEY") or "")
+                file_key = str(rows.get("VOICE_UNSLOTH_API_KEY") or "")
+                if env_key.strip() and env_key != file_key:
                     return JSONResponse(status_code=400, content={"ok": False, "error": "environment_key_locked", "detail": "Remove the environment-managed Unsloth key before changing its destination and credential."})
             if not api_key and not old_key:
                 return JSONResponse(status_code=400, content={"ok": False, "error": "missing_field", "field": "apiKey"})

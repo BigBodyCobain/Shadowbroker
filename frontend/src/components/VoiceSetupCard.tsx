@@ -86,7 +86,7 @@ function readProviderFlags(status: unknown): ProviderFlags | null {
 function isProviderConfigured(wire: WireProvider, flags: ProviderFlags | null): boolean {
   if (!flags) return false;
   if (flags.keysSet[wire]) return true;
-  if (wire === 'xai' || wire === 'openrouter' || wire === 'meta') return false;
+  if (wire === 'xai' || wire === 'openrouter' || wire === 'meta' || wire === 'unsloth') return false;
   if (wire === 'openai') return flags.openaiKeySet;
   if (wire === 'gemini') return flags.geminiKeySet;
   if (wire === 'anthropic') return flags.anthropicKeySet;
