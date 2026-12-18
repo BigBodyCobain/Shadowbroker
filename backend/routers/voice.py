@@ -448,7 +448,10 @@ else:
             return payload
 
         updates: dict[str, str] = {}
-        if body.mode is not None or provider not in {"openai", "gemini", "anthropic", "compat", "unsloth"}:
+        # Unsloth always takes its dedicated branch: the generic mode-aware
+        # path would never copy baseUrl into VOICE_UNSLOTH_BASE_URL and the
+        # save would report success while leaving the provider unconfigured.
+        if (body.mode is not None and provider != "unsloth") or provider not in {"openai", "gemini", "anthropic", "compat", "unsloth"}:
             profile = PROVIDERS[provider]
             mode = body.mode or "text"
             saved = _merged_operator_env()
@@ -541,7 +544,9 @@ else:
         elif provider == "unsloth":
             # Unsloth Studio is OpenAI-compatible but authenticated: destination
             # and key are both required, and it has its own rows (never shared
-            # with the compat gateway).
+            # with the compat gateway). Text-only: realtime has no Unsloth leg.
+            if body.mode == "realtime":
+                return JSONResponse(status_code=400, content={"ok": False, "error": "realtime_unsupported"})
             saved = _merged_operator_env()
             if not base_url:
                 return JSONResponse(
@@ -558,6 +563,16 @@ else:
             old_base = str(saved.get("VOICE_UNSLOTH_BASE_URL") or "").rstrip("/")
             if old_key and candidate != old_base and not api_key:
                 return JSONResponse(status_code=400, content={"ok": False, "error": "key_rebind_required", "detail": "Clear the previous Unsloth credential or explicitly provide a key for this new destination."})
+            # A real environment variable must stay authoritative: if it locks
+            # the key, a destination change must not silently keep sending the
+            # old env key to the new host.
+            if old_key and api_key and old_key != api_key:
+                from services.api_settings import OPERATOR_KEYS_ENV_PATH, _parse_env_file
+
+                rows = _parse_env_file(OPERATOR_KEYS_ENV_PATH)
+                env_key = str(os.environ.get("VOICE_UNSLOTH_API_KEY") or "").strip()
+                if env_key and env_key != str(rows.get("VOICE_UNSLOTH_API_KEY") or "").strip():
+                    return JSONResponse(status_code=400, content={"ok": False, "error": "environment_key_locked", "detail": "Remove the environment-managed Unsloth key before changing its destination and credential."})
             if not api_key and not old_key:
                 return JSONResponse(status_code=400, content={"ok": False, "error": "missing_field", "field": "apiKey"})
             if api_key:
