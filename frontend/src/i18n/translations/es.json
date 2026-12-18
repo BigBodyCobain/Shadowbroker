@@ -464,9 +464,9 @@
       "done": "La voz está activada — mantenga Ctrl y hable."
     },
     "freshness": {
-      "fresh": "en vivo",
+      "live": "en vivo",
+      "aging": "envejeciendo",
       "stale": "desactualizado",
-      "offline": "desactualizado",
       "unknown": "desconocido"
     },
     "turn": {

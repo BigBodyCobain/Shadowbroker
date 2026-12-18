@@ -457,7 +457,7 @@
       "currentProvider": "Active:",
       "done": "Voice is on — hold Ctrl and talk."
     },
-    "freshness": { "fresh": "live", "stale": "aging", "offline": "stale", "unknown": "unknown" },
+    "freshness": { "live": "live", "aging": "aging", "stale": "stale", "unknown": "unknown" },
     "turn": { "you": "OP", "sys": "SYS", "toolOk": "OK", "toolFail": "FAILED", "faultLeadIn": "Voice hit a problem:" },
     "states": {
       "optInRequired": "VOICE OFF",
