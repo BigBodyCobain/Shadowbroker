@@ -42,6 +42,11 @@ def test_normalize_translate_target_maps_ui_locales():
     assert telegram_translate.normalize_translate_target("zh-CN") == "zh-CN"
     assert telegram_translate.normalize_translate_target("fr") == "fr"
     assert telegram_translate.normalize_translate_target("fa") == "fa"
+    assert telegram_translate.normalize_translate_target("es") == "es"
+
+
+def test_source_lang_label_includes_spanish():
+    assert telegram_translate.source_lang_label("es") == "Spanish"
 
 
 def test_source_lang_label_avoids_uk_country_confusion():
