@@ -64,6 +64,81 @@ function viewerStyle(style: MapStyle): MapStyle {
   return VIEWER_STYLES.includes(style) ? style : 'DEFAULT';
 }
 
+const DEEP_LINK_LAYERS: Record<string, (keyof ActiveLayers)[]> = {
+  flights: ['flights', 'tracked', 'military'],
+  commercial: ['flights'],
+  private: ['private'],
+  jets: ['jets'],
+  military: ['military', 'tracked'],
+  tracked: ['tracked', 'military'],
+  satellites: ['satellites'],
+  ships: ['ships_military', 'ships_cargo', 'ships_civilian', 'ships_passenger', 'ships_tracked_yachts'],
+  cctv: ['cctv'],
+  cameras: ['cctv'],
+  earthquakes: ['earthquakes'],
+  quakes: ['earthquakes'],
+  fires: ['firms'],
+  firms: ['firms'],
+  gdelt: ['global_incidents'],
+  incidents: ['global_incidents'],
+  kiwisdr: ['kiwisdr'],
+  trains: ['trains'],
+  outages: ['internet_outages'],
+  volcanoes: ['volcanoes'],
+  fishing: ['fishing_activity'],
+};
+
+interface MapDeepLink {
+  lat?: number;
+  lng?: number;
+  zoom: number;
+  layers: (keyof ActiveLayers)[];
+  style?: MapStyle;
+}
+
+function parseMapDeepLink(search: string): MapDeepLink | null {
+  if (!search) return null;
+  const params = new URLSearchParams(search);
+  let lat: number | undefined;
+  let lng: number | undefined;
+  if (params.has('lat') && params.has('lng')) {
+    const rawLat = Number(params.get('lat'));
+    const rawLng = Number(params.get('lng'));
+    if (
+      Number.isFinite(rawLat) &&
+      Number.isFinite(rawLng) &&
+      rawLat >= -90 &&
+      rawLat <= 90 &&
+      rawLng >= -180 &&
+      rawLng <= 180
+    ) {
+      lat = rawLat;
+      lng = rawLng;
+    }
+  }
+  const rawZ = Number(params.get('z'));
+  const zoom = params.has('z') && Number.isFinite(rawZ) ? Math.max(2, Math.min(18, rawZ)) : 11;
+
+  const layers: (keyof ActiveLayers)[] = [];
+  const rawLayers = (params.get('layer') || '').trim();
+  if (rawLayers) {
+    for (const token of rawLayers.toLowerCase().split(',')) {
+      const mapped = DEEP_LINK_LAYERS[token.trim()];
+      if (mapped) {
+        for (const k of mapped) {
+          if (!layers.includes(k)) layers.push(k);
+        }
+      }
+    }
+  }
+
+  const rawStyle = (params.get('style') || '').trim().toUpperCase() as MapStyle;
+  const style = VIEWER_STYLES.includes(rawStyle) ? rawStyle : undefined;
+
+  if (lat === undefined && layers.length === 0 && !style) return null;
+  return { lat, lng, zoom, layers, style };
+}
+
 const noop = () => {};
 
 /** Open a third-party page in a new tab. The visitor's browser goes there by itself. */
@@ -112,6 +187,8 @@ export default function ViewerDashboard() {
   const [measureMode, setMeasureMode] = useState(false);
   const [measurePoints, setMeasurePoints] = useState<{ lat: number; lng: number }[]>([]);
   const [leftDataMinimized, setLeftDataMinimized] = useState(false);
+  const deepLinkRef = useRef<MapDeepLink | null>(null);
+  const deepLinkFlownRef = useRef(false);
 
   useEffect(() => {
     if (window.matchMedia(PHONE_QUERY).matches) {
@@ -123,9 +200,17 @@ export default function ViewerDashboard() {
       if (l !== null) setLeftOpen(l === 'true');
       if (r !== null) setRightOpen(r === 'true');
     }
+    // Parse optional deep link (?lat=...&lng=...&z=...&layer=...) for direct fly-to from Discord/links.
+    const deepLink = parseMapDeepLink(window.location.search);
+    deepLinkRef.current = deepLink;
     // A link ending in #skill opens the agent skill screen directly.
     if (window.location.hash === '#skill') {
       setSkillOpen(true);
+      return;
+    }
+    // Deep links skip the first-visit explainer so the map flies straight to the requested target.
+    if (deepLink) {
+      localStorage.setItem('sb_viewer_about_seen', '1');
       return;
     }
     // First visit: say what this page is.
@@ -191,8 +276,13 @@ export default function ViewerDashboard() {
   }, []);
 
   useEffect(() => {
-    setActiveLayersRaw(layersOnLoad(getDefaultActiveLayers(), loadActiveLayers(), VIEWER_HIDDEN_LAYERS, readLayerRev()));
-    setActiveStyle(viewerStyle(loadMapStyle()));
+    const loaded = layersOnLoad(getDefaultActiveLayers(), loadActiveLayers(), VIEWER_HIDDEN_LAYERS, readLayerRev());
+    const deepLink = deepLinkRef.current ?? parseMapDeepLink(window.location.search);
+    if (deepLink && deepLink.layers.length > 0) {
+      for (const k of deepLink.layers) loaded[k] = true;
+    }
+    setActiveLayersRaw(viewerLayers(loaded));
+    setActiveStyle(deepLink?.style ? viewerStyle(deepLink.style) : viewerStyle(loadMapStyle()));
     setMapProjection(loadMapProjection());
     setActiveFilters(loadActiveFilters());
     setPrefsHydrated(true);
@@ -348,6 +438,15 @@ export default function ViewerDashboard() {
     (lat: number, lng: number) => setFlyToLocation({ lat, lng, ts: Date.now() }),
     [],
   );
+
+  // Execute URL deep-link fly-to once MapLibre and initial public layers have mounted.
+  useEffect(() => {
+    if (!secondaryBootReady || deepLinkFlownRef.current) return;
+    const dl = deepLinkRef.current;
+    if (!dl || dl.lat === undefined || dl.lng === undefined) return;
+    deepLinkFlownRef.current = true;
+    setFlyToLocation({ lat: dl.lat, lng: dl.lng, zoom: dl.zoom, ts: Date.now() });
+  }, [secondaryBootReady]);
 
   const handleArticleClick = useCallback((_idx: number, lat?: number, lng?: number, title?: string) => {
     if (lat !== undefined && lng !== undefined) {
