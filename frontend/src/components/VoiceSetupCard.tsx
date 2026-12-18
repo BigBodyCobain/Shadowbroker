@@ -21,10 +21,11 @@ import { useTranslation } from '@/i18n';
 
 type SetupStep = 'idle' | 'pending' | 'done';
 /** UI presets map to backend provider profiles. */
-type ProviderPreset = 'openai' | 'gemini' | 'openrouter' | 'local' | 'anthropic' | 'xai' | 'meta' | 'lmstudio' | 'custom';
-type WireProvider = 'openai' | 'gemini' | 'compat' | 'anthropic' | 'xai' | 'openrouter' | 'meta' | 'ollama' | 'lmstudio';
+type ProviderPreset = 'openai' | 'gemini' | 'openrouter' | 'local' | 'anthropic' | 'xai' | 'meta' | 'lmstudio' | 'unsloth' | 'custom';
+type WireProvider = 'openai' | 'gemini' | 'compat' | 'anthropic' | 'xai' | 'openrouter' | 'meta' | 'ollama' | 'lmstudio' | 'unsloth';
 
 const LOCAL_BASE_PLACEHOLDER = 'http://127.0.0.1:11434/v1';
+const UNSLOTH_BASE_PLACEHOLDER = 'http://127.0.0.1:8888/v1';
 const CUSTOM_BASE_PLACEHOLDER = 'https://your-gateway.example/v1';
 const MODELS_FETCH_DEBOUNCE_MS = 300;
 
@@ -36,6 +37,7 @@ const PROVIDER_PRESETS: Array<{ id: ProviderPreset; labelKey: string }> = [
   { id: 'openrouter', labelKey: 'voice.setup.providerOpenrouter' },
   { id: 'meta', labelKey: 'voice.setup.providerMeta' },
   { id: 'lmstudio', labelKey: 'voice.setup.providerLmstudio' },
+  { id: 'unsloth', labelKey: 'voice.setup.providerUnsloth' },
   { id: 'local', labelKey: 'voice.setup.providerCompat' },
   { id: 'custom', labelKey: 'voice.setup.providerCustom' },
 ];
@@ -84,7 +86,7 @@ function readProviderFlags(status: unknown): ProviderFlags | null {
 function isProviderConfigured(wire: WireProvider, flags: ProviderFlags | null): boolean {
   if (!flags) return false;
   if (flags.keysSet[wire]) return true;
-  if (wire === 'xai' || wire === 'openrouter' || wire === 'meta') return false;
+  if (wire === 'xai' || wire === 'openrouter' || wire === 'meta' || wire === 'unsloth') return false;
   if (wire === 'openai') return flags.openaiKeySet;
   if (wire === 'gemini') return flags.geminiKeySet;
   if (wire === 'anthropic') return flags.anthropicKeySet;
@@ -121,7 +123,7 @@ export default function VoiceSetupCard() {
   const [clearing, setClearing] = useState(false);
 
   const wireProvider = wireProviderFor(preset);
-  const needsBaseUrl = wireProvider === 'compat' || wireProvider === 'ollama' || wireProvider === 'lmstudio';
+  const needsBaseUrl = wireProvider === 'compat' || wireProvider === 'ollama' || wireProvider === 'lmstudio' || wireProvider === 'unsloth';
   const needsModel = true;
   const supportsRealtime = preset === 'openai' || preset === 'gemini' || preset === 'custom';
 
@@ -147,7 +149,7 @@ export default function VoiceSetupCard() {
     setChatModel('');
     setMode('text');
     setApiStyle(next === 'openai' || next === 'xai' ? 'responses' : 'chat');
-    setBaseUrl(next === 'local' ? LOCAL_BASE_PLACEHOLDER : next === 'lmstudio' ? 'http://127.0.0.1:1234/v1' : '');
+    setBaseUrl(next === 'local' ? LOCAL_BASE_PLACEHOLDER : next === 'lmstudio' ? 'http://127.0.0.1:1234/v1' : next === 'unsloth' ? UNSLOTH_BASE_PLACEHOLDER : '');
   };
 
   // Discover from the saved provider connection; free-text IDs remain usable.

@@ -428,6 +428,7 @@
       "providerXai": "xAI / Grok",
       "providerMeta": "Meta / Llama",
       "providerLmstudio": "LM Studio",
+      "providerUnsloth": "Unsloth",
       "interactionMode": "روش تعامل",
       "textCommands": "مدل متنی با دیکته اختیاری",
       "realtimeAudio": "صدای زنده بومی",

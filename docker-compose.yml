@@ -13,6 +13,9 @@ services:
     ports:
       - "${BIND:-127.0.0.1}:${BACKEND_PORT:-8000}:8000"
     environment:
+      - TZ=Europe/Madrid
+      - LANG=es_ES.UTF-8
+      - LC_ALL=es_ES.UTF-8
       - AIS_API_KEY=${AIS_API_KEY:-}
       - OPENSKY_CLIENT_ID=${OPENSKY_CLIENT_ID:-}
       - OPENSKY_CLIENT_SECRET=${OPENSKY_CLIENT_SECRET:-}
@@ -136,6 +139,7 @@ services:
       - OPENCLAW_HMAC_SECRET=${OPENCLAW_HMAC_SECRET:-}
     volumes:
       - backend_data:/app/data
+      - /etc/localtime:/etc/localtime:ro
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/api/health"]
@@ -155,6 +159,9 @@ services:
     ports:
       - "${BIND:-127.0.0.1}:${FRONTEND_PORT:-3000}:3000"
     environment:
+      - TZ=Europe/Madrid
+      - LANG=es_ES.UTF-8
+      - LC_ALL=es_ES.UTF-8
       # Points the Next.js server-side proxy at the backend container via Docker networking.
       # Change this if your backend runs on a different host or port.
       - BACKEND_URL=http://backend:8000

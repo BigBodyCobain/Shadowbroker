@@ -27,6 +27,7 @@ def test_model_discovery_uses_only_its_provider_key(monkeypatch, provider):
     settings = SimpleNamespace(VOICE_API_PROVIDER=provider, VOICE_API_STYLE="")
     env = {row["key"]: "synthetic-" + row["key"] for row in PROVIDERS.values()}
     env["VOICE_COMPAT_BASE_URL"] = "http://127.0.0.1:11434/v1"
+    env["VOICE_UNSLOTH_BASE_URL"] = "http://127.0.0.1:11434/v1"
     connection = connection_for(provider, settings, env)
     seen = []
 
