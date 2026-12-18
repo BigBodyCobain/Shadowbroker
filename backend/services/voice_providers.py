@@ -54,6 +54,12 @@ PROVIDERS = {
         "base": "http://127.0.0.1:1234/v1",
         "style": "chat",
     },
+    "unsloth": {
+        "label": "Unsloth",
+        "key": "VOICE_UNSLOTH_API_KEY",
+        "base": "",
+        "style": "chat",
+    },
     "compat": {
         "label": "Custom API",
         "key": "VOICE_COMPAT_API_KEY",
@@ -99,6 +105,8 @@ def connection_for(provider: str, settings, env: dict) -> dict:
     base = profile["base"]
     if provider in LOCAL_PROVIDERS:
         base = str(env.get("VOICE_COMPAT_BASE_URL") or "")
+    elif provider == "unsloth":
+        base = str(env.get("VOICE_UNSLOTH_BASE_URL") or "")
     elif provider == "openai":
         base = str(getattr(settings, "VOICE_OPENAI_BASE_URL", "") or base)
     elif provider == "anthropic":

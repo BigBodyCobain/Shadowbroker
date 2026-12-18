@@ -274,6 +274,15 @@ API_REGISTRY = [
         "required": False,
     },
     {
+        "id": "voice_unsloth_api_key",
+        "env_key": "VOICE_UNSLOTH_API_KEY",
+        "name": "AI Console — Unsloth API Key",
+        "description": "Server-side key for the Unsloth OpenAI-compatible API (Unsloth Studio or api.unsloth.ai) used by the AI console and missions. Required: the Unsloth endpoint authenticates every call.",
+        "category": "Voice",
+        "url": None,
+        "required": False,
+    },
+    {
         "id": "voice_xai_api_key",
         "env_key": "VOICE_XAI_API_KEY",
         "name": "AI Console — xAI API Key",
@@ -334,6 +343,7 @@ VOICE_PERSISTED_SETTING_ENV_KEYS = frozenset({
     "VOICE_MODEL_STANDARD",
     "VOICE_LOCAL_TTS_ENABLE",
     "VOICE_COMPAT_BASE_URL",
+    "VOICE_UNSLOTH_BASE_URL",
 })
 
 ALLOWED_ENV_KEYS = {
