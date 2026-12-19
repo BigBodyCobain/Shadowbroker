@@ -50,6 +50,8 @@ DEFAULT_FEEDS = [
     {"name": "PBS NewsHour", "url": "https://www.pbs.org/newshour/feeds/rss/world", "weight": 4},
     {"name": "France 24", "url": "https://www.france24.com/en/rss", "weight": 4},
     {"name": "DW", "url": "https://rss.dw.com/xml/rss-en-world", "weight": 4},
+    {"name": "BBCMundo", "url": "https://feeds.bbci.co.uk/mundo/rss.xml", "weight": 3},
+    {"name": "France24ES", "url": "https://www.france24.com/es/rss", "weight": 3},
 ]
 
 
