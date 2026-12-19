@@ -96,8 +96,10 @@ describe('MaplibreViewer behavior — Telegram visibility fallback', () => {
       viewer.indexOf('<Source id="telegram-osint-source"'),
       viewer.indexOf('</Source>', viewer.indexOf('<Source id="telegram-osint-source"')) + '</Source>'.length,
     );
-    expect(telegramSection).toContain('minzoom={2}');
-    expect(telegramSection).toContain("'circle-opacity': 0.65");
+    // Flat map: fallback from zoom 2 at 0.65. Globe: the layer is the pin itself.
+    expect(telegramSection).toContain('minzoom={isGlobe ? 0 : 2}');
+    expect(telegramSection).toContain("'circle-opacity': isGlobe ? 0.85 : 0.65");
+    expect(telegramSection).toContain("'circle-pitch-alignment': isGlobe ? 'map' : 'viewport'");
   });
 });
 

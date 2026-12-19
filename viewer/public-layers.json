@@ -209,7 +209,7 @@
     "cctv": {
       "tier": "fast",
       "public": true,
-      "why": "Only cameras a browser can load straight from the camera's own public address. Nothing is relayed.",
+      "why": "Only cameras a browser can load straight from the camera's own public address. Nothing is relayed. Streams only from hls_hosts, servers that let any site read them; they play in the sandboxed player frame.",
       "direct_media": {
         "url_field": "media_url",
         "type_field": "media_type",
@@ -219,6 +219,30 @@
         "drop_url_contains": [
           ".m3u8",
           "its.txdot.gov"
+        ],
+        "hls_hosts": [
+          "6ae15a015eed4.streamlock.net",
+          "6ae605e8ad364.streamlock.net",
+          "6af22169071b1.streamlock.net",
+          "6af82f7536985.streamlock.net",
+          "6aff3e934733d.streamlock.net",
+          "6b0f0009ce3a0.streamlock.net",
+          "6b0f00545f2b1.streamlock.net",
+          "6b0f02fe7c5be.streamlock.net",
+          "6b0f035796885.streamlock.net",
+          "6b0f0398b91a8.streamlock.net",
+          "stream.oktraffic.org",
+          "cctvkanjeng.gresikkab.go.id",
+          "its-stream1.busan.go.kr",
+          "its-stream2.busan.go.kr",
+          "its-stream3.busan.go.kr",
+          "its-stream4.busan.go.kr",
+          "its-stream5.busan.go.kr",
+          "its-stream6.busan.go.kr",
+          "its-stream7.busan.go.kr",
+          "its-stream8.busan.go.kr",
+          "its-stream9.busan.go.kr",
+          "webcctv.its.ulsan.kr"
         ]
       },
       "drop_fields": [

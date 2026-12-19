@@ -76,6 +76,8 @@ export interface LiveDataSlowResponse {
   firms_fires: FireHotspot[];
   datacenters: DataCenter[];
   scanners: Scanner[];
+  live_tv?: import('./dashboard').LiveTvCountry[];
+  radio_stations?: import('./dashboard').RadioStation[];
   freshness: FreshnessMap;
 }
 
