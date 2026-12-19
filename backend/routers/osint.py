@@ -126,6 +126,15 @@ async def osint_leaks(request: Request, email: str = Query(..., min_length=5, ma
         raise _bad_request(exc) from exc
 
 
+@router.get("/api/osint/darkeye")
+@limiter.limit("10/minute")
+async def osint_darkeye(request: Request, domain: str = Query(..., min_length=4, max_length=253)) -> dict:
+    try:
+        return lookups.lookup_darkeye(domain)
+    except ValueError as exc:
+        raise _bad_request(exc) from exc
+
+
 @router.get("/api/osint/sweep")
 @limiter.limit("5/minute")
 async def osint_sweep_init(
