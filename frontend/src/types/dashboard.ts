@@ -7,7 +7,7 @@ import type * as GeoJSON from 'geojson';
 
 export interface FlightBase {
   callsign: string;
-  country: string;
+  country?: string;
   lat: number;
   lng: number;
   alt: number;
@@ -50,6 +50,7 @@ export interface PrivateJet extends FlightBase {
 
 export interface MilitaryFlight extends FlightBase {
   type: 'military_flight';
+  country: string;
   military_type?: 'heli' | 'fighter' | 'bomber' | 'tanker' | 'cargo' | 'recon' | 'default';
   force?: string;
 }
@@ -74,6 +75,7 @@ export interface TrackedFlight extends FlightBase {
 
 export interface UAV extends FlightBase {
   type: 'uav';
+  country: string;
   uav_type?: string;
   aircraft_model?: string;
   wiki?: string;
