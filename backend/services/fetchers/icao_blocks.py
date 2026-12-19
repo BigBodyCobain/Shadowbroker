@@ -37,6 +37,7 @@ _HTTP_TIMEOUT_S = 60
 _lock = threading.RLock()
 _blocks: list[tuple[int, int, str]] = []
 _country_names: dict[str, str] = {}
+_lookup_cache: dict[int, str] = {}
 _loaded_at = 0.0
 _attempted_at = 0.0
 _in_progress = False
@@ -108,6 +109,7 @@ def _load() -> None:
             if blocks:
                 _blocks = blocks
                 _country_names = names
+                _lookup_cache.clear()
                 _loaded_at = time.time()
         logger.info("icao blocks loaded: %d blocks, %d countries", len(blocks), len(names))
     except ValueError as exc:
@@ -139,10 +141,18 @@ def lookup_country(icao24: str) -> str:
         return ""
     _ensure_loaded()
     with _lock:
+        cached = _lookup_cache.get(address)
+        if cached is not None:
+            return cached
+        if not _blocks:
+            return ""
+        country = ""
         for start, finish, iso2 in _blocks:
             if start <= address <= finish:
-                return _country_names.get(iso2, iso2)
-    return ""
+                country = _country_names.get(iso2, iso2)
+                break
+        _lookup_cache[address] = country
+        return country
 
 
 def icao_blocks_status() -> dict[str, object]:

@@ -20,6 +20,7 @@ def _loaded(monkeypatch):
     monkeypatch.setattr(icao_blocks, "_blocks", icao_blocks._build_blocks(BLOCK_ROWS))
     monkeypatch.setattr(icao_blocks, "_country_names", icao_blocks._build_country_names(COUNTRY_ROWS))
     monkeypatch.setattr(icao_blocks, "_loaded_at", __import__("time").time())
+    monkeypatch.setattr(icao_blocks, "_lookup_cache", {})
 
 
 def test_build_blocks_skips_unknown_and_malformed_rows():
@@ -31,6 +32,41 @@ def test_smallest_block_wins(monkeypatch):
     _loaded(monkeypatch)
     assert icao_blocks.lookup_country("3C4001") == "FR"
     assert icao_blocks.lookup_country("3C0001") == "Germany"
+
+
+def test_repeat_lookup_does_not_rescan_blocks(monkeypatch):
+    _loaded(monkeypatch)
+    real = icao_blocks._blocks
+
+    class CountingBlocks(list):
+        scans = 0
+
+        def __iter__(self):
+            CountingBlocks.scans += 1
+            return super().__iter__()
+
+    monkeypatch.setattr(icao_blocks, "_blocks", CountingBlocks(real))
+    assert icao_blocks.lookup_country("ad7701") == "United States"
+    assert icao_blocks.lookup_country("ad7701") == "United States"
+    assert icao_blocks.lookup_country("500000") == ""
+    assert icao_blocks.lookup_country("500000") == ""
+    assert CountingBlocks.scans == 2
+
+
+def test_lookup_before_tables_load_is_not_cached(monkeypatch):
+    monkeypatch.setattr(icao_blocks, "_blocks", [])
+    monkeypatch.setattr(icao_blocks, "_lookup_cache", {})
+    monkeypatch.setattr(icao_blocks, "_ensure_loaded", lambda: None)
+    assert icao_blocks.lookup_country("ad7701") == ""
+    assert icao_blocks._lookup_cache == {}
+
+
+def test_reload_clears_lookup_cache(monkeypatch):
+    _loaded(monkeypatch)
+    assert icao_blocks.lookup_country("3C4001") == "FR"
+    monkeypatch.setattr(icao_blocks, "_fetch_rows", lambda urls: BLOCK_ROWS if urls is icao_blocks._BLOCKS_URLS else COUNTRY_ROWS)
+    icao_blocks._load()
+    assert icao_blocks._lookup_cache == {}
 
 
 def test_name_falls_back_to_iso_code(monkeypatch):
