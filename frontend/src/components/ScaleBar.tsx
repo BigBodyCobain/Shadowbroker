@@ -3,6 +3,7 @@
 import React, { useState, useMemo, useCallback, useRef } from 'react';
 import { Ruler, Trash2 } from 'lucide-react';
 import { useTranslation } from '@/i18n';
+import { useDistanceUnit } from '@/lib/distanceUnit';
 
 /**
  * Dynamic Scale Bar with:
@@ -51,7 +52,7 @@ function ScaleBar({
   onClearMeasure,
 }: ScaleBarProps) {
   const { t } = useTranslation();
-  const [unit, setUnit] = useState<'mi' | 'km'>('mi');
+  const [unit, toggleUnit] = useDistanceUnit();
   const [barWidth, setBarWidth] = useState(120); // current bar width in px
   const dragging = useRef(false);
   const startX = useRef(0);
@@ -149,7 +150,7 @@ function ScaleBar({
 
       {/* Unit toggle */}
       <button
-        onClick={() => setUnit((u) => (u === 'mi' ? 'km' : 'mi'))}
+        onClick={toggleUnit}
         className="text-[11px] font-mono tracking-widest px-1.5 py-0.5 rounded border border-[var(--border-primary)] hover:border-cyan-500/50 text-[var(--text-muted)] hover:text-cyan-400 transition-all hover:bg-cyan-950/20 uppercase"
         title={`Switch to ${unit === 'mi' ? 'Metric (km)' : 'Imperial (mi)'}`}
       >
