@@ -457,7 +457,7 @@
       "currentProvider": "فعال:",
       "done": "صدا روشن است — Ctrl را نگه دارید و صحبت کنید."
     },
-    "freshness": { "fresh": "زنده", "stale": "کهنه", "offline": "منقضی", "unknown": "نامعلوم" },
+    "freshness": { "live": "زنده", "aging": "کهنه", "stale": "منقضی", "unknown": "نامعلوم" },
     "turn": { "you": "اپراتور", "sys": "سیستم", "toolOk": "موفق", "toolFail": "ناموفق", "faultLeadIn": "صدا با مشکل روبه‌رو شد:" },
     "states": {
       "optInRequired": "صدا خاموش است",

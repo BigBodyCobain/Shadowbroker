@@ -457,7 +457,7 @@
       "currentProvider": "当前使用：",
       "done": "语音已开启——按住 Ctrl 说话。"
     },
-    "freshness": { "fresh": "实时", "stale": "老化", "offline": "过期", "unknown": "未知" },
+    "freshness": { "live": "实时", "aging": "老化", "stale": "过期", "unknown": "未知" },
     "turn": { "you": "操作员", "sys": "系统", "toolOk": "成功", "toolFail": "失败", "faultLeadIn": "语音遇到问题：" },
     "states": {
       "optInRequired": "语音未开启",
