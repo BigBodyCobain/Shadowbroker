@@ -54,6 +54,7 @@ import { findNewsArticle } from '@/lib/newsArticles';
 import { useDataPolling, LAYER_TOGGLE_EVENT } from '@/hooks/useDataPolling';
 import { useBackendStatus, useDataKey, useDataKeys } from '@/hooks/useDataStore';
 import { useReverseGeocode } from '@/hooks/useReverseGeocode';
+import { useOperatorSession } from '@/hooks/useOperatorSession';
 import { useRegionDossier } from '@/hooks/useRegionDossier';
 import { useGtDossier } from '@/hooks/useGtDossier';
 import { useAgentActions } from '@/hooks/useAgentActions';
@@ -622,9 +623,10 @@ export default function Dashboard() {
   // Agent fly_to handler (sar_focus_aoi etc.) — wired here now that
   // setFlyToLocation is in scope.  show_image is routed through
   // useAgentActions at the top of Dashboard.
+  const operatorSession = useOperatorSession();
   useAgentActions(handleMapRightClick, ({ lat, lng, zoom }) => {
     setFlyToLocation({ lat, lng, zoom, ts: Date.now() });
-  }, secondaryBootReady, (reference) => {
+  }, secondaryBootReady && operatorSession, (reference) => {
     const article = findNewsArticle(reference);
     if (article) setSelectedEntity({ id: article.id, type: 'news', name: article.title });
   });
