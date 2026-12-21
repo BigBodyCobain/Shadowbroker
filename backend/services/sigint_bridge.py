@@ -30,6 +30,7 @@ from services.meshtastic_mqtt_settings import (
     mqtt_psk_hex,
     mqtt_subscription_settings,
 )
+from services.mesh_message_log import create_message_log
 from services.mesh.meshtastic_topics import all_available_roots, build_subscription_topics, known_roots, parse_topic_metadata
 
 logger = logging.getLogger("services.sigint")
@@ -500,7 +501,7 @@ class MeshtasticBridge:
 
     def __init__(self):
         self.signals: deque[dict] = deque(maxlen=_MAX_SIGNALS)
-        self.messages: deque[dict] = deque(maxlen=500)
+        self.messages: deque[dict] = create_message_log()
         self._message_dedupe: dict[str, float] = {}
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
