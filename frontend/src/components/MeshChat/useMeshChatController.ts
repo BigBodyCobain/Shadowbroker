@@ -177,6 +177,7 @@ import {
   gateDecryptCacheKey,
   dmTransportDisplay,
   randomHex,
+  selectsTextWithin,
   jitterDelay,
   sleep,
   randomBase64,
@@ -4309,6 +4310,8 @@ export function useMeshChatController({
         target.closest('button')
       )
         return;
+      // A drag that selects text ends in a click; focusing the input would clear it.
+      if (selectsTextWithin(window.getSelection(), e.currentTarget)) return;
       if (!inputDisabled) {
         setTimeout(() => inputRef.current?.focus(), 0);
       }
