@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('react-map-gl/maplibre', () => ({
   Popup: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  useMap: () => ({ current: undefined }),
 }));
 vi.mock('@/i18n', () => ({
   useTranslation: () => ({ t: (key: string) => key, locale: 'en' }),
