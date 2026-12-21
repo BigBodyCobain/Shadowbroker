@@ -147,5 +147,11 @@ export function randomBase64(bytes: number = 64): string {
   return btoa(String.fromCharCode(...buf));
 }
 
+/** True when the user has highlighted text inside `root`. */
+export function selectsTextWithin(selection: Selection | null, root: Node): boolean {
+  if (!selection || selection.isCollapsed || !selection.toString()) return false;
+  return root.contains(selection.anchorNode) || root.contains(selection.focusNode);
+}
+
 // ─── Gate access header cache (module singleton) ─────────────────────────────
 
