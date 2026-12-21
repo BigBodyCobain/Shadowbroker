@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Popup } from 'react-map-gl/maplibre';
+import { HudAwarePopup as Popup } from '@/components/map/HudAwarePopup';
 import { Radio } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { TELEGRAM_MARKER_OFFSET } from '@/components/map/geoJSONBuilders';
@@ -92,6 +92,7 @@ function sourceLangLabel(post: TelegramOsintPost): string {
     fr: 'French',
     de: 'German',
     pl: 'Polish',
+    es: 'Spanish',
   };
   return labels[code] || code.toUpperCase();
 }

@@ -59,6 +59,7 @@ import DisplayMenu, { SENSOR_CODE } from '@/components/DisplayMenu';
 import type { MapProjection, MapStyle } from '@/lib/layerPreferences';
 import { useTranslation } from '@/i18n';
 import SarModeChooserModal from './SarModeChooserModal';
+import { fetchSarModeBActive, storeSarChoice } from './sarModeStatus';
 import KiwiSdrConsentDialog from './ui/KiwiSdrConsentDialog';
 import { extractGtAlerts } from '@/lib/gtAlerts';
 import { malwareSourceLabel } from '@/lib/malwareFeedLabel';
@@ -873,33 +874,14 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
   useEffect(() => {
     let cancelled = false;
     const check = async () => {
-      try {
-        const res = await fetch(`${API_BASE}/api/sar/status`, {
-          credentials: 'include',
-        });
-        if (!res.ok || cancelled) return;
-        const body = await res.json();
-        const modeBOn = Boolean(
-          body?.products?.fully_configured ?? body?.products?.enabled,
-        );
-        if (cancelled) return;
-        if (modeBOn && sarChoice !== 'b_active') {
-          try {
-            localStorage.setItem('shadowbroker_sar_mode_choice', 'b_active');
-          } catch {
-            // ignore
-          }
-          setSarChoice('b_active');
-        } else if (!modeBOn && sarChoice === 'b_active') {
-          try {
-            localStorage.removeItem('shadowbroker_sar_mode_choice');
-          } catch {
-            // ignore
-          }
-          setSarChoice(null);
-        }
-      } catch {
-        // network error — keep the current choice
+      const modeBOn = await fetchSarModeBActive(API_BASE);
+      if (modeBOn === null || cancelled) return;
+      if (modeBOn && sarChoice !== 'b_active') {
+        storeSarChoice('b_active');
+        setSarChoice('b_active');
+      } else if (!modeBOn && sarChoice === 'b_active') {
+        storeSarChoice(null);
+        setSarChoice(null);
       }
     };
     check();
@@ -2001,8 +1983,19 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
                                       !active &&
                                       sarChoice === null
                                     ) {
-                                      setSarPendingEnable(true);
-                                      setSarModalOpen(true);
+                                      void fetchSarModeBActive(API_BASE).then((modeBOn) => {
+                                        if (modeBOn) {
+                                          storeSarChoice('b_active');
+                                          setSarChoice('b_active');
+                                          setActiveLayers((prev: ActiveLayers) => ({
+                                            ...prev,
+                                            sar: true,
+                                          }));
+                                          return;
+                                        }
+                                        setSarPendingEnable(true);
+                                        setSarModalOpen(true);
+                                      });
                                       return;
                                     }
                                     withGlobalIncidentsConsent(layer.id, !active, () => {

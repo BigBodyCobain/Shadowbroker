@@ -16,6 +16,7 @@
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { API_BASE } from '@/lib/api';
+import { useOperatorSession } from '@/hooks/useOperatorSession';
 import { voiceController } from '@/lib/voiceController';
 import { useTranslation } from '@/i18n';
 
@@ -187,8 +188,9 @@ export default function VoiceSetupCard() {
 
   // Key-management affordances need the current keySet flags — poll status
   // once when the provider step is visible (and again after any save/clear).
+  const operatorSession = useOperatorSession();
   useEffect(() => {
-    if (optIn !== 'done') return;
+    if (optIn !== 'done' || !operatorSession) return;
     let cancelled = false;
     (async () => {
       try {
@@ -203,7 +205,7 @@ export default function VoiceSetupCard() {
     return () => {
       cancelled = true;
     };
-  }, [optIn, provSave]);
+  }, [optIn, provSave, operatorSession]);
 
   /** POST the documented clear variant — removes this provider's persisted
    *  key (+ its model row) server-side; a fresh status poll updates flags. */

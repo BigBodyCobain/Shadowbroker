@@ -147,5 +147,25 @@ export function randomBase64(bytes: number = 64): string {
   return btoa(String.fromCharCode(...buf));
 }
 
+/** True when the user has highlighted text inside `root`. */
+export function selectsTextWithin(selection: Selection | null, root: Node): boolean {
+  if (!selection || selection.isCollapsed || !selection.toString()) return false;
+  return root.contains(selection.anchorNode) || root.contains(selection.focusNode);
+}
+
 // ─── Gate access header cache (module singleton) ─────────────────────────────
 
+
+export function normalizeMeshDirectAddress(value: string): string {
+  const compact = String(value || '').trim().replace(/^!/, '').toLowerCase();
+  return /^[0-9a-f]{8}$/.test(compact) ? `!${compact}` : '';
+}
+
+export function resolveMeshDestination(
+  directTarget: string,
+): { ok: true; destination: string } | { ok: false } {
+  const trimmed = String(directTarget || '').trim();
+  if (!trimmed) return { ok: true, destination: 'broadcast' };
+  const normalized = normalizeMeshDirectAddress(trimmed);
+  return normalized ? { ok: true, destination: normalized } : { ok: false };
+}
