@@ -16,7 +16,6 @@ import type { DesktopControlAuditReport } from '@/lib/desktopControlContract';
 import { fetchPrivacyProfileSnapshot, setInfonetNodeEnabled } from '@/mesh/controlPlaneStatusClient';
 import {
   getNodeIdentity,
-  getStoredNodeDescriptor,
   getWormholeIdentityDescriptor,
   hasSovereignty,
   getDHAlgo,
@@ -31,7 +30,6 @@ import {
   getDMNotify,
   nextSequence,
   verifyEventSignature,
-  verifyRawSignature,
   purgeBrowserContactGraph,
   purgeBrowserSigningMaterial,
   setSecureModeCached,
@@ -86,7 +84,6 @@ import {
   fetchWormholeIdentity,
   fetchWormholeStatus,
   hasGateCompatFallbackApproval,
-  isWormholeReady,
   isWormholeSecureRequired,
   issueWormholePairwiseAlias,
   rotateWormholePairwiseAlias,
@@ -116,7 +113,6 @@ import {
   sharedMailboxToken,
 } from '@/mesh/meshDmClient';
 import {
-  allDmPeerIds,
   buildAliasRotateMessage,
   buildContactAcceptMessage,
   buildContactDenyMessage,
@@ -133,15 +129,11 @@ import {
   buildDmTrustHint,
   buildPrivateLaneHint,
   dmTrustPrimaryActionLabel,
-  isFirstContactTrustOnly,
-  requiresVerifiedFirstContact,
-  shortTrustFingerprint,
   shouldAutoRevealSasForTrust,
 } from '@/mesh/meshPrivacyHints';
 import {
   getSenderRecoveryState,
   requiresSenderRecovery,
-  shouldAllowRequestActions,
   shouldKeepUnresolvedRequestVisible,
   shouldPromoteRecoveredSenderForBootstrap,
   shouldPromoteRecoveredSenderForKnownContact,
@@ -185,9 +177,12 @@ import {
   gateDecryptCacheKey,
   dmTransportDisplay,
   randomHex,
+  selectsTextWithin,
   jitterDelay,
   sleep,
   randomBase64,
+  normalizeMeshDirectAddress,
+  resolveMeshDestination,
 } from './utils';
 import {
   getAccessRequests,
@@ -411,11 +406,14 @@ export function useMeshChatController({
   const [clientHydrated, setClientHydrated] = useState(false);
   const [identityRefreshToken, setIdentityRefreshToken] = useState(0);
   const expanded = expandedProp !== undefined ? expandedProp : internalExpanded;
-  const setExpanded = (val: boolean | ((prev: boolean) => boolean)) => {
-    const newVal = typeof val === 'function' ? val(expanded) : val;
-    setInternalExpanded(newVal);
-    onExpandedChange?.(newVal);
-  };
+  const setExpanded = useCallback(
+    (val: boolean | ((prev: boolean) => boolean)) => {
+      const newVal = typeof val === 'function' ? val(expanded) : val;
+      setInternalExpanded(newVal);
+      onExpandedChange?.(newVal);
+    },
+    [expanded, onExpandedChange],
+  );
   const [activeTab, setActiveTab] = useState<Tab>('dms');
   const openTerminal = useCallback(() => {
     if (onTerminalToggle) {
@@ -608,6 +606,17 @@ export function useMeshChatController({
     },
     [],
   );
+
+  const [meshMessages, setMeshMessages] = useState<MeshtasticMessage[]>([]);
+  const [contacts, setContacts] = useState<Record<string, Contact>>({});
+  const [anonymousModeEnabled, setAnonymousModeEnabled] = useState(false);
+  const [anonymousModeReady, setAnonymousModeReady] = useState(false);
+  const [inputCursorIndex, setInputCursorIndex] = useState(0);
+  const [inputFocused, setInputFocused] = useState(false);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const cursorMirrorRef = useRef<HTMLDivElement>(null);
+  const cursorMarkerRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
     setClientHydrated(true);
@@ -1233,17 +1242,13 @@ export function useMeshChatController({
   const [meshChannel, setMeshChannel] = useState('LongFast');
   const [meshChannels, setMeshChannels] = useState<string[]>(['LongFast']);
   const [activeChannels, setActiveChannels] = useState<Set<string>>(new Set());
-  const [meshMessages, setMeshMessages] = useState<MeshtasticMessage[]>([]);
 
   // ─── DM / Dead Drop State ────────────────────────────────────────────────
-  const [contacts, setContacts] = useState<Record<string, Contact>>({});
   const [selectedContact, setSelectedContact] = useState<string>('');
   const [dmView, setDmView] = useState<DMView>('contacts');
   const [dmMessages, setDmMessages] = useState<DMMessage[]>([]);
   const [dmMaintenanceBusy, setDmMaintenanceBusy] = useState(false);
   const [lastDmTransport, setLastDmTransport] = useState<'reticulum' | 'relay' | ''>('');
-  const [anonymousModeEnabled, setAnonymousModeEnabled] = useState(false);
-  const [anonymousModeReady, setAnonymousModeReady] = useState(false);
   const anonymousPublicBlocked = anonymousModeEnabled && !anonymousModeReady;
   const anonymousDmBlocked = anonymousModeEnabled && !anonymousModeReady;
   const secureDmBlocked = (wormholeEnabled && !wormholeReadyState) || anonymousDmBlocked;
@@ -1257,14 +1262,14 @@ export function useMeshChatController({
   const [pendingSent, setPendingSentState] = useState<string[]>([]);
   const [addContactId, setAddContactId] = useState('');
   const [showAddContact, setShowAddContact] = useState(false);
-  const [inputCursorIndex, setInputCursorIndex] = useState(0);
-  const [inputFocused, setInputFocused] = useState(false);
   const dmConsentScopeId = identity?.nodeId || '';
+  const accessRequestsRef = useRef(accessRequests);
+  const pendingSentRef = useRef(pendingSent);
+  useEffect(() => {
+    accessRequestsRef.current = accessRequests;
+    pendingSentRef.current = pendingSent;
+  }, [accessRequests, pendingSent]);
 
-  const messagesEndRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
-  const cursorMirrorRef = useRef<HTMLDivElement>(null);
-  const cursorMarkerRef = useRef<HTMLSpanElement>(null);
   const publicMeshPrivacyEnforcedRef = useRef(false);
 
   useEffect(() => {
@@ -1333,8 +1338,11 @@ export function useMeshChatController({
     };
   }, [expanded, activeTab, dmConsentScopeId]);
 
+  const handledLaunchNonceRef = useRef<unknown>(null);
   useEffect(() => {
     if (!launchRequest) return;
+    if (handledLaunchNonceRef.current === launchRequest.nonce) return;
+    handledLaunchNonceRef.current = launchRequest.nonce;
     setExpanded(true);
     setActiveTab(launchRequest.tab);
     if (launchRequest.tab === 'infonet' && launchRequest.gate) {
@@ -1354,7 +1362,7 @@ export function useMeshChatController({
     if (launchRequest.tab === 'meshtastic') {
       setMeshView('channel');
     }
-  }, [launchRequest?.nonce]);
+  }, [launchRequest, setExpanded]);
 
   useEffect(() => {
     if (activeTab !== 'infonet' || privateInfonetReady) {
@@ -2288,7 +2296,7 @@ export function useMeshChatController({
             ) {
               // Unknown sender = access request
               const senderContact = currentContacts[m.sender_id];
-              const existing = accessRequests;
+              const existing = accessRequestsRef.current;
               let consent = parsedFromSeal;
               try {
                 if (!consent && m.ciphertext.startsWith('x3dh1:') && (await canUseWormholeBootstrap())) {
@@ -2333,13 +2341,13 @@ export function useMeshChatController({
                     sharedAliasGraceUntil: undefined,
                     sharedAliasRotatedAt: Date.now(),
                   });
-                  const remainingPending = pendingSent.filter((id) => id !== m.sender_id);
+                  const remainingPending = pendingSentRef.current.filter((id) => id !== m.sender_id);
                   setPendingSent(remainingPending, dmConsentScopeId);
                   setPendingSentState(remainingPending);
                   setContacts(getContacts());
                 }
                 } else if (consent?.kind === 'contact_deny') {
-                  const remainingPending = pendingSent.filter((id) => id !== m.sender_id);
+                  const remainingPending = pendingSentRef.current.filter((id) => id !== m.sender_id);
                   setPendingSent(remainingPending, dmConsentScopeId);
                   setPendingSentState(remainingPending);
                 } else {
@@ -2385,7 +2393,7 @@ export function useMeshChatController({
 
           // Save new access requests
           if (newRequests.length > 0) {
-            const all = [...accessRequests, ...newRequests];
+            const all = [...accessRequestsRef.current, ...newRequests];
             setAccessRequests(all, dmConsentScopeId);
             setAccessRequestsState(all);
           }
@@ -2506,9 +2514,16 @@ export function useMeshChatController({
     wormholeReadyState,
     anonymousDmBlocked,
     privacyProfile,
+    dmConsentScopeId,
   ]);
 
-  // SAS phrase for active DM contact
+  const sasContactInfo = selectedContact ? contacts[selectedContact] : undefined;
+  const sasDhPubKey = sasContactInfo?.dhPubKey || '';
+  const sasPreferredPeerId = sasContactInfo
+    ? preferredDmPeerId(selectedContact, sasContactInfo)
+    : '';
+  const sasAutoReveal = sasContactInfo ? shouldAutoRevealSasForTrust(sasContactInfo) : false;
+
   useEffect(() => {
     let cancelled = false;
     setShowSas(false);
@@ -2516,15 +2531,9 @@ export function useMeshChatController({
     setSasConfirmInput('');
     const run = async () => {
       if (!selectedContact) return;
-      const contactInfo = contacts[selectedContact];
-      if (!contactInfo?.dhPubKey) return;
+      if (!sasDhPubKey) return;
       try {
-        const phrase = await deriveSasPhrase(
-          selectedContact,
-          contactInfo.dhPubKey,
-          8,
-          preferredDmPeerId(selectedContact, contactInfo),
-        );
+        const phrase = await deriveSasPhrase(selectedContact, sasDhPubKey, 8, sasPreferredPeerId);
         if (!cancelled) setSasPhrase(phrase);
       } catch {
         if (!cancelled) setSasPhrase('');
@@ -2534,24 +2543,14 @@ export function useMeshChatController({
     return () => {
       cancelled = true;
     };
-  }, [selectedContact, contacts[selectedContact]?.dhPubKey]);
+  }, [selectedContact, sasDhPubKey, sasPreferredPeerId]);
 
   useEffect(() => {
     if (!selectedContact) return;
-    const contactInfo = contacts[selectedContact];
-    if (shouldAutoRevealSasForTrust(contactInfo)) {
+    if (sasAutoReveal) {
       setShowSas(true);
     }
-  }, [
-    selectedContact,
-    contacts[selectedContact]?.remotePrekeyMismatch,
-    contacts[selectedContact]?.verify_mismatch,
-    contacts[selectedContact]?.remotePrekeyFingerprint,
-    contacts[selectedContact]?.remotePrekeyPinnedAt,
-    contacts[selectedContact]?.verify_registry,
-    contacts[selectedContact]?.verify_inband,
-    contacts[selectedContact]?.verified,
-  ]);
+  }, [selectedContact, sasAutoReveal]);
 
   // Refresh witness/vouch counts when opening a chat
   useEffect(() => {
@@ -2596,6 +2595,108 @@ export function useMeshChatController({
   }, [selectedContact]);
 
   // ─── Send Handlers ───────────────────────────────────────────────────────
+
+  const selectedGateKey = selectedGate.trim().toLowerCase();
+  const selectedGatePersonaList = useMemo(
+    () => (selectedGateKey ? gatePersonas[selectedGateKey] || [] : []),
+    [gatePersonas, selectedGateKey],
+  );
+  const selectedGateActivePersonaId = selectedGateKey ? activeGatePersonaId[selectedGateKey] || '' : '';
+  const selectedGateActivePersona = useMemo(
+    () =>
+      selectedGateActivePersonaId
+        ? selectedGatePersonaList.find(
+            (persona) => String(persona.persona_id || '') === selectedGateActivePersonaId,
+          ) || null
+        : null,
+    [selectedGateActivePersonaId, selectedGatePersonaList],
+  );
+  const selectedGateMeta = useMemo(
+    () => gates.find((gate) => gate.gate_id === selectedGateKey) || null,
+    [gates, selectedGateKey],
+  );
+  const selectedGateCompatActive = useMemo(
+    () => Boolean(selectedGateKey && gateCompatActive[selectedGateKey]),
+    [gateCompatActive, selectedGateKey],
+  );
+  const selectedGateKeyStatus = useMemo(
+    () => (selectedGateKey ? gateKeyStatus[selectedGateKey] || null : null),
+    [gateKeyStatus, selectedGateKey],
+  );
+  const selectedGateAccessReady = Boolean(selectedGateKeyStatus?.has_local_access);
+
+  const maybeRotateSharedAlias = async (
+    contactId: string,
+    contact: Contact,
+    options?: { force?: boolean },
+  ): Promise<Contact> => {
+    const promotion = promotePendingAlias(contactId, contact);
+    if (promotion) updateContact(contactId, promotion.delta.updates);
+    const refreshed = promotion?.promoted || contact;
+    const currentAlias = String(refreshed.sharedAlias || '').trim();
+    if (!currentAlias || !refreshed.dhPubKey) {
+      return refreshed;
+    }
+    if (String(refreshed.pendingSharedAlias || '').trim()) {
+      return refreshed;
+    }
+    const lastRotatedAt = Number(refreshed.sharedAliasRotatedAt || 0);
+    if (!options?.force && lastRotatedAt > 0 && Date.now() - lastRotatedAt < SHARED_ALIAS_ROTATE_MS) {
+      return refreshed;
+    }
+    let nextAlias = '';
+    try {
+      const rotated = await rotateWormholePairwiseAlias(
+        contactId,
+        refreshed.dhPubKey,
+        SHARED_ALIAS_GRACE_MS,
+      );
+      nextAlias = String(rotated.pending_alias || '').trim();
+    } catch {
+      nextAlias = '';
+    }
+    if (!nextAlias) {
+      nextAlias = generateSharedAlias();
+    }
+    const controlPlaintext = buildAliasRotateMessage(nextAlias);
+    const controlSealed = await ratchetEncryptDMEnvelope(contactId, refreshed.dhPubKey, controlPlaintext);
+    const recipientToken = await sharedMailboxToken(currentAlias, refreshed.dhPubKey);
+    const msgId = `dm_${Date.now()}_${identity!.nodeId.slice(-4)}`;
+    const timestamp = Math.floor(Date.now() / 1000);
+    await enqueueDmSend(async () => {
+      const sent = await sendDmMessage({
+        apiBase: API_BASE,
+        identity: identity!,
+        recipientId: currentAlias,
+        recipientDhPub: refreshed.dhPubKey,
+        ciphertext: controlSealed.ciphertext,
+        format: controlSealed.format,
+        sessionWelcome: controlSealed.sessionWelcome,
+        msgId,
+        timestamp,
+        deliveryClass: 'shared',
+        recipientToken,
+        useSealedSender: true,
+      });
+      if (!sent.ok) {
+        throw new Error(sent.detail || 'alias_rotate_send_failed');
+      }
+      if (sent.transport === 'reticulum' || sent.transport === 'relay') {
+        setLastDmTransport(sent.transport);
+      }
+    });
+    updateContact(contactId, {
+      pendingSharedAlias: nextAlias,
+      sharedAliasGraceUntil: Date.now() + SHARED_ALIAS_GRACE_MS,
+      sharedAliasRotatedAt: Date.now(),
+      previousSharedAliases: mergeAliasHistory([
+        refreshed.sharedAlias,
+        ...(refreshed.previousSharedAliases || []),
+      ]),
+    });
+    setContacts(getContacts());
+    return getContacts()[contactId] || refreshed;
+  };
 
   const handleSend = async () => {
     const msg = inputValue.trim();
@@ -2699,7 +2800,6 @@ export function useMeshChatController({
                 : 'Quick fix: create a public mesh identity below, then retry your send.',
             });
             setTimeout(() => setSendError(''), 4000);
-            setBusy(false);
             return;
           }
           if (!meshSessionActive) {
@@ -2716,13 +2816,20 @@ export function useMeshChatController({
             });
             setMeshView('settings');
             setTimeout(() => setSendError(''), 4000);
-            setBusy(false);
             return;
           }
-          const meshDestination = meshDirectTarget.trim() || 'broadcast';
+          const meshRoute = resolveMeshDestination(meshDirectTarget);
+          if (!meshRoute.ok) {
+            setInputValue(msg);
+            setLastSendTime(0);
+            setSendError('direct target is not a valid node address');
+            setTimeout(() => setSendError(''), 4000);
+            return;
+          }
+          const meshDestination = meshRoute.destination;
           const payload = {
             message: msg,
-            destination: meshDestination,
+            destination: meshRoute.destination,
             channel: meshChannel,
             priority: 'normal',
             ephemeral: false,
@@ -2734,7 +2841,6 @@ export function useMeshChatController({
             setLastSendTime(0);
             setSendError(`invalid payload: ${v.reason}`);
             setTimeout(() => setSendError(''), 4000);
-            setBusy(false);
             return;
           }
           const sendRes = await fetch(`${API_BASE}/api/mesh/meshtastic/send`, {
@@ -2800,7 +2906,6 @@ export function useMeshChatController({
             setLastSendTime(0);
             setSendError('hidden transport required for anonymous dm');
             setTimeout(() => setSendError(''), 4000);
-            setBusy(false);
             return;
           }
           const contactInfo = contacts[selectedContact];
@@ -2810,7 +2915,6 @@ export function useMeshChatController({
             setShowSas(true);
             setSendError('remote prekey changed — verify before sending');
             setTimeout(() => setSendError(''), 5000);
-            setBusy(false);
             return;
           }
           if (contactInfo?.verify_mismatch) {
@@ -2819,7 +2923,6 @@ export function useMeshChatController({
             setShowSas(true);
             setSendError('contact key mismatch — verify before sending');
             setTimeout(() => setSendError(''), 5000);
-            setBusy(false);
             return;
           }
           if (contactInfo?.dhPubKey) {
@@ -2871,7 +2974,6 @@ export function useMeshChatController({
               }
               setSendError(detail || 'secure dm send failed');
               setTimeout(() => setSendError(''), 4000);
-              setBusy(false);
               return;
             }
           }
@@ -2897,9 +2999,15 @@ export function useMeshChatController({
         setSendError(nativeDetail || detail || 'send failed');
       }
       setTimeout(() => setSendError(''), 4000);
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
   };
+
+  const handleSendRef = useRef(handleSend);
+  useEffect(() => {
+    handleSendRef.current = handleSend;
+  });
 
   const sendDecoy = useCallback(async () => {
     if (!hasId || !identity) return;
@@ -3175,6 +3283,10 @@ export function useMeshChatController({
       setGatePersonaBusy(false);
     }
   };
+  const handleCreateGatePersonaRef = useRef(handleCreateGatePersona);
+  useEffect(() => {
+    handleCreateGatePersonaRef.current = handleCreateGatePersona;
+  });
 
   const handleSelectGatePersona = async (personaId: string): Promise<boolean> => {
     const gateId = selectedGate.trim().toLowerCase();
@@ -3210,6 +3322,10 @@ export function useMeshChatController({
       setGatePersonaBusy(false);
     }
   };
+  const handleSelectGatePersonaRef = useRef(handleSelectGatePersona);
+  useEffect(() => {
+    handleSelectGatePersonaRef.current = handleSelectGatePersona;
+  });
 
   const handleRetireGatePersona = async () => {
     const gateId = selectedGate.trim().toLowerCase();
@@ -3265,79 +3381,6 @@ export function useMeshChatController({
   const handleUnlockEncryptedGate = useCallback(() => {
     openGatePersonaPrompt();
   }, [openGatePersonaPrompt]);
-
-  const maybeRotateSharedAlias = async (
-    contactId: string,
-    contact: Contact,
-    options?: { force?: boolean },
-  ): Promise<Contact> => {
-    const promotion = promotePendingAlias(contactId, contact);
-    if (promotion) updateContact(contactId, promotion.delta.updates);
-    const refreshed = promotion?.promoted || contact;
-    const currentAlias = String(refreshed.sharedAlias || '').trim();
-    if (!currentAlias || !refreshed.dhPubKey) {
-      return refreshed;
-    }
-    if (String(refreshed.pendingSharedAlias || '').trim()) {
-      return refreshed;
-    }
-    const lastRotatedAt = Number(refreshed.sharedAliasRotatedAt || 0);
-    if (!options?.force && lastRotatedAt > 0 && Date.now() - lastRotatedAt < SHARED_ALIAS_ROTATE_MS) {
-      return refreshed;
-    }
-    let nextAlias = '';
-    try {
-      const rotated = await rotateWormholePairwiseAlias(
-        contactId,
-        refreshed.dhPubKey,
-        SHARED_ALIAS_GRACE_MS,
-      );
-      nextAlias = String(rotated.pending_alias || '').trim();
-    } catch {
-      nextAlias = '';
-    }
-    if (!nextAlias) {
-      nextAlias = generateSharedAlias();
-    }
-    const controlPlaintext = buildAliasRotateMessage(nextAlias);
-    const controlSealed = await ratchetEncryptDMEnvelope(contactId, refreshed.dhPubKey, controlPlaintext);
-    const recipientToken = await sharedMailboxToken(currentAlias, refreshed.dhPubKey);
-    const msgId = `dm_${Date.now()}_${identity!.nodeId.slice(-4)}`;
-    const timestamp = Math.floor(Date.now() / 1000);
-    await enqueueDmSend(async () => {
-      const sent = await sendDmMessage({
-        apiBase: API_BASE,
-        identity: identity!,
-        recipientId: currentAlias,
-        recipientDhPub: refreshed.dhPubKey,
-        ciphertext: controlSealed.ciphertext,
-        format: controlSealed.format,
-        sessionWelcome: controlSealed.sessionWelcome,
-        msgId,
-        timestamp,
-        deliveryClass: 'shared',
-        recipientToken,
-        useSealedSender: true,
-      });
-      if (!sent.ok) {
-        throw new Error(sent.detail || 'alias_rotate_send_failed');
-      }
-      if (sent.transport === 'reticulum' || sent.transport === 'relay') {
-        setLastDmTransport(sent.transport);
-      }
-    });
-    updateContact(contactId, {
-      pendingSharedAlias: nextAlias,
-      sharedAliasGraceUntil: Date.now() + SHARED_ALIAS_GRACE_MS,
-      sharedAliasRotatedAt: Date.now(),
-      previousSharedAliases: mergeAliasHistory([
-        refreshed.sharedAlias,
-        ...(refreshed.previousSharedAliases || []),
-      ]),
-    });
-    setContacts(getContacts());
-    return getContacts()[contactId] || refreshed;
-  };
 
   const refreshDmContactState = async (
     contactId: string,
@@ -3525,8 +3568,8 @@ export function useMeshChatController({
       await refreshInfonetMessages({ gateId: approvedGateId, force: true });
       return;
     }
-    await handleSend();
-  }, [gateCompatConsentPrompt, handleSend, refreshInfonetMessages]);
+    await handleSendRef.current();
+  }, [gateCompatConsentPrompt, refreshInfonetMessages]);
 
   const handleConfirmSelectedContactSas = async (): Promise<void> => {
     if (!selectedContact || dmMaintenanceBusy) return;
@@ -4165,31 +4208,6 @@ export function useMeshChatController({
   const dashboardRestrictedTab = false;
   const dashboardRestrictedTitle = '';
   const dashboardRestrictedDetail = '';
-  const selectedGateKey = selectedGate.trim().toLowerCase();
-  const selectedGatePersonaList = selectedGateKey ? gatePersonas[selectedGateKey] || [] : [];
-  const selectedGateActivePersonaId = selectedGateKey ? activeGatePersonaId[selectedGateKey] || '' : '';
-  const selectedGateActivePersona = useMemo(
-    () =>
-      selectedGateActivePersonaId
-        ? selectedGatePersonaList.find(
-            (persona) => String(persona.persona_id || '') === selectedGateActivePersonaId,
-          ) || null
-        : null,
-    [selectedGateActivePersonaId, selectedGatePersonaList],
-  );
-  const selectedGateMeta = useMemo(
-    () => gates.find((gate) => gate.gate_id === selectedGateKey) || null,
-    [gates, selectedGateKey],
-  );
-  const selectedGateCompatActive = useMemo(
-    () => Boolean(selectedGateKey && gateCompatActive[selectedGateKey]),
-    [gateCompatActive, selectedGateKey],
-  );
-  const selectedGateKeyStatus = useMemo(
-    () => (selectedGateKey ? gateKeyStatus[selectedGateKey] || null : null),
-    [gateKeyStatus, selectedGateKey],
-  );
-  const selectedGateAccessReady = Boolean(selectedGateKeyStatus?.has_local_access);
   const gatePersonaPromptPersonaList =
     gatePersonaPromptGateId ? gatePersonas[gatePersonaPromptGateId] || [] : [];
   const gatePersonaPromptGateMeta = useMemo(
@@ -4202,19 +4220,19 @@ export function useMeshChatController({
   const gatePersonaPromptTitle =
     gatePersonaPromptGateMeta?.display_name || gatePersonaPromptGateId || selectedGate;
   const submitGatePersonaPrompt = useCallback(async () => {
-    const ok = await handleCreateGatePersona(gatePersonaDraftLabel);
+    const ok = await handleCreateGatePersonaRef.current(gatePersonaDraftLabel);
     if (ok) {
       closeGatePersonaPrompt();
     }
-  }, [closeGatePersonaPrompt, gatePersonaDraftLabel, handleCreateGatePersona]);
+  }, [closeGatePersonaPrompt, gatePersonaDraftLabel]);
   const selectSavedGatePersona = useCallback(
     async (personaId: string) => {
-      const ok = await handleSelectGatePersona(personaId);
+      const ok = await handleSelectGatePersonaRef.current(personaId);
       if (ok) {
         closeGatePersonaPrompt();
       }
     },
-    [closeGatePersonaPrompt, handleSelectGatePersona],
+    [closeGatePersonaPrompt],
   );
   const remainAnonymousInGate = useCallback(() => {
     closeGatePersonaPrompt();
@@ -4292,6 +4310,8 @@ export function useMeshChatController({
         target.closest('button')
       )
         return;
+      // A drag that selects text ends in a click; focusing the input would clear it.
+      if (selectsTextWithin(window.getSelection(), e.currentTarget)) return;
       if (!inputDisabled) {
         setTimeout(() => inputRef.current?.focus(), 0);
       }
@@ -4438,8 +4458,13 @@ export function useMeshChatController({
   }, [disableWormholeForPublicMesh, enableMeshMqttBridge]);
 
   const handleReplyToMeshAddress = useCallback((address: string) => {
-    const target = String(address || '').trim();
-    if (!target) return;
+    const target = normalizeMeshDirectAddress(address);
+    if (!target) {
+      setSendError('cannot reply directly: sender has no valid node address');
+      setTimeout(() => setSendError(''), 4000);
+      setSenderPopup(null);
+      return;
+    }
     setMeshDirectTarget(target);
     setMeshAddressDraft(target);
     setMeshView('channel');

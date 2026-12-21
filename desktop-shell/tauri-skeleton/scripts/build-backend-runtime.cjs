@@ -406,7 +406,7 @@ function verifyRelocatableWindowsRuntime() {
         '-c',
         [
           'import sys',
-          'import fastapi, uvicorn, cryptography, numpy, orjson, pydantic',
+          'import fastapi, uvicorn, cryptography, numpy, pydantic',
           'assert sys.prefix == sys.base_prefix',
           'print(sys.executable)',
         ].join('; '),

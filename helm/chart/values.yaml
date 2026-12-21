@@ -17,19 +17,10 @@ shadowbroker:
             # GitLab fallback: registry.gitlab.com/bigbodycobain/shadowbroker/backend (requires auth + currently no CI builds it).
             repository: ghcr.io/bigbodycobain/shadowbroker-backend
             tag: latest
-          env:
-            AIS_API_KEY:
-              secretKeyRef:
+          envFrom:
+            - secretRef:
                 name: shadowbroker-env
-                key: AIS_API_KEY
-            OPENSKY_CLIENT_ID:
-              secretKeyRef:
-                name: shadowbroker-env
-                key: OPENSKY_CLIENT_ID
-            OPENSKY_CLIENT_SECRET:
-              secretKeyRef:
-                name: shadowbroker-env
-                key: OPENSKY_CLIENT_SECRET
+                optional: true
 
     frontend:
       type: deployment

@@ -129,7 +129,12 @@ def fetch_airports():
             if response.status_code == 200:
                 f = io.StringIO(response.text)
                 reader = csv.DictReader(f)
+                elevations = []
                 for row in reader:
+                    if row.get("type") in ("large_airport", "medium_airport") and row.get("elevation_ft"):
+                        elevations.append(
+                            (row.get("latitude_deg"), row.get("longitude_deg"), row.get("elevation_ft"))
+                        )
                     if row["type"] == "large_airport" and row["iata_code"]:
                         cached_airports.append(
                             {
@@ -142,6 +147,9 @@ def fetch_airports():
                             }
                         )
                 logger.info(f"Loaded {len(cached_airports)} large airports into cache.")
+                from services.fetchers.ground_elevation import load_airport_elevations
+
+                logger.info(f"Indexed {load_airport_elevations(elevations)} airports' elevations.")
         except (ConnectionError, TimeoutError, OSError, ValueError, KeyError, TypeError) as e:
             logger.error(f"Error fetching airports: {e}")
 

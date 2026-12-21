@@ -111,6 +111,7 @@ class TestClassifyAndPublishSource:
                     # No nac_p — OpenSky doesn't carry it.
                     "is_opensky": True,
                     "source": "OpenSky",
+                    "pos_ts": 1797289000,
                 }
             ]
         )
@@ -119,6 +120,8 @@ class TestClassifyAndPublishSource:
             published = list(latest_data.get("flights", []))
         assert len(published) == 1
         assert published[0]["source"] == "OpenSky"
+        # When the position was taken travels with it (clients dead-reckon from it).
+        assert published[0]["pos_ts"] == 1797289000
 
     def test_supplemental_source_propagates(self, monkeypatch):
         """Supplemental records (airplanes.live, adsb.fi) have their
@@ -340,7 +343,7 @@ class TestMilitarySourceTagging:
         # Stubs for downstream enrichments that try to hit external state.
         monkeypatch.setattr(mil_module, "enrich_with_plane_alert", lambda mf: None)
         monkeypatch.setattr(mil_module, "_enrich_country", lambda hex_, flag: ("US", "USAF"))
-        monkeypatch.setattr(mil_module, "_classify_military_type", lambda t: "transport")
+        monkeypatch.setattr(mil_module, "_classify_military_type", lambda t, c="": "transport")
         monkeypatch.setattr(mil_module, "_classify_uav", lambda m, c: (False, "", ""))
         monkeypatch.setattr(mil_module, "get_emissions_info", lambda model: None)
         monkeypatch.setattr(mil_module, "_mark_fresh", lambda *keys: None)

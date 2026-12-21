@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from limiter import limiter
 from auth import require_admin, require_local_operator
 from services.data_fetcher import update_all_data
-import orjson
+from services import json_bytes
 import json as json_mod
 
 logger = logging.getLogger(__name__)
@@ -143,6 +143,7 @@ _SLOW_BBOX_HEAVY_KEYS: tuple[str, ...] = (
     "kiwisdr",
     "scanners",
     "psk_reporter",
+    "radio_stations",
 )
 
 
@@ -188,16 +189,12 @@ def _sanitize_payload(value):
 
 
 def _live_data_json_bytes(payload: dict) -> bytes:
-    """Serialize dashboard payloads with the same defensive orjson options everywhere."""
-    return orjson.dumps(
-        _sanitize_payload(payload),
-        default=str,
-        option=orjson.OPT_NON_STR_KEYS,
-    )
+    """Serialize dashboard payloads with the same defensive options everywhere."""
+    return json_bytes.dumps(_sanitize_payload(payload), default=str)
 
 
 def _cached_live_data_bytes(etag: str, build_payload_fn: Callable[[], dict]) -> bytes:
-    """Return orjson bytes for etag, building+serializing only on cache miss.
+    """Return JSON bytes for etag, building+serializing only on cache miss.
 
     Cache key is the full ETag string (includes version/bbox/prefix), so a
     store version bump naturally misses without explicit invalidation.
@@ -1027,7 +1024,7 @@ async def live_data_slow(
             "earthquakes", "frontlines", "gdelt", "airports", "kiwisdr", "satnogs_stations",
             "satnogs_observations", "tinygs_satellites", "space_weather", "internet_outages",
             "firms_fires", "datacenters", "military_bases", "power_plants", "viirs_change_nodes",
-            "scanners", "weather_alerts", "ukraine_alerts", "air_quality", "volcanoes",
+            "scanners", "live_tv", "radio_stations", "weather_alerts", "ukraine_alerts", "air_quality", "volcanoes",
             "fishing_activity", "psk_reporter", "correlations", "uap_sightings", "wastewater",
             "crowdthreat", "threat_level", "trending_markets", "road_corridor_trends", "traffic_incidents",
             "malware_threats", "cyber_threats", "scm_suppliers", "telegram_osint", "gt_risk",
@@ -1063,6 +1060,8 @@ async def live_data_slow(
             "power_plants": (d.get("power_plants") or []) if active_layers.get("power_plants", True) else [],
             "viirs_change_nodes": (d.get("viirs_change_nodes") or []) if active_layers.get("viirs_nightlights", True) else [],
             "scanners": (d.get("scanners") or []) if active_layers.get("scanners", True) else [],
+            "live_tv": (d.get("live_tv") or []) if active_layers.get("live_tv", False) else [],
+            "radio_stations": (d.get("radio_stations") or []) if active_layers.get("radio_stations", False) else [],
             "weather_alerts": d.get("weather_alerts", []) if active_layers.get("weather_alerts", True) else [],
             "ukraine_alerts": d.get("ukraine_alerts", []) if active_layers.get("ukraine_alerts", True) else [],
             "air_quality": (d.get("air_quality") or []) if active_layers.get("air_quality", True) else [],

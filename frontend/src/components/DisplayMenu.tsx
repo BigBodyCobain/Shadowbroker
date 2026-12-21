@@ -3,7 +3,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTheme, type SensorMode } from '@/lib/ThemeContext';
-import type { MapStyle } from '@/lib/layerPreferences';
+import type { MapProjection, MapStyle } from '@/lib/layerPreferences';
 
 /** Short code shown as the big mode label in the header (EO = normal electro-optical view). */
 export const SENSOR_CODE: Record<SensorMode, string> = { off: 'EO', flir: 'FLIR', nvg: 'NVG', crt: 'CRT' };
@@ -56,11 +56,15 @@ export default function DisplayMenu({
   onClose,
   mapStyle,
   onMapStyleChange,
+  mapProjection,
+  onMapProjectionChange,
 }: {
   open: boolean;
   onClose: () => void;
   mapStyle?: MapStyle;
   onMapStyleChange?: (style: MapStyle) => void;
+  mapProjection?: MapProjection;
+  onMapProjectionChange?: (projection: MapProjection) => void;
 }) {
   const { theme, setTheme, hudColor, setHudColor, sensor, setSensor } = useTheme();
   const ref = useRef<HTMLDivElement>(null);
@@ -159,6 +163,17 @@ export default function DisplayMenu({
             { id: 'OSM' as MapStyle, label: 'OSM' },
           ]}
           onChange={onMapStyleChange}
+        />
+      )}
+      {onMapProjectionChange && mapProjection && (
+        <Segmented
+          label="VIEW"
+          value={mapProjection}
+          options={[
+            { id: 'FLAT' as MapProjection, label: 'FLAT' },
+            { id: 'GLOBE' as MapProjection, label: 'GLOBE' },
+          ]}
+          onChange={onMapProjectionChange}
         />
       )}
       <Segmented

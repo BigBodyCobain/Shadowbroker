@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Popup } from 'react-map-gl/maplibre';
+import { HudAwarePopup as Popup } from '@/components/map/HudAwarePopup';
 import { Radio } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { TELEGRAM_MARKER_OFFSET } from '@/components/map/geoJSONBuilders';
@@ -13,6 +13,8 @@ export interface TelegramOsintPopupProps {
   lat: number;
   lng: number;
   onClose: () => void;
+  /** Globe: let the popup open on whichever side has room, close to the ground marker. */
+  fitToScreen?: boolean;
 }
 
 function formatTime(pubDate?: string) {
@@ -89,6 +91,7 @@ function sourceLangLabel(post: TelegramOsintPost): string {
     fr: 'French',
     de: 'German',
     pl: 'Polish',
+    es: 'Spanish',
   };
   return labels[code] || code.toUpperCase();
 }
@@ -238,7 +241,7 @@ function TelegramPostCard({ post }: { post: TelegramOsintPost }) {
   );
 }
 
-export function TelegramOsintPopup({ posts, lat, lng, onClose }: TelegramOsintPopupProps) {
+export function TelegramOsintPopup({ posts, lat, lng, onClose, fitToScreen }: TelegramOsintPopupProps) {
   const { t, locale } = useTranslation();
   const [localizedPosts, setLocalizedPosts] = useState(posts);
 
@@ -294,8 +297,8 @@ export function TelegramOsintPopup({ posts, lat, lng, onClose }: TelegramOsintPo
       closeButton={false}
       closeOnClick={false}
       onClose={onClose}
-      anchor="bottom"
-      offset={TELEGRAM_MARKER_OFFSET}
+      anchor={fitToScreen ? undefined : 'bottom'}
+      offset={fitToScreen ? 12 : TELEGRAM_MARKER_OFFSET}
       className="threat-popup"
       maxWidth="560px"
     >
