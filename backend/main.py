@@ -2953,22 +2953,50 @@ _REDOC_JS_SRI = "sha384-4vOjrBu7SuDWXcAw1qFznVLA/sKL+0l4nn+J1HY8w7cpa6twQEYuh4b0
 _SWAGGER_INIT_JS = """window.onload=()=>{window.ui=SwaggerUIBundle({url:'/openapi.json',dom_id:'#swagger-ui',presets:[SwaggerUIBundle.presets.apis,SwaggerUIBundle.SwaggerUIStandalonePreset],layout:'BaseLayout'});};"""
 _SWAGGER_INIT_JS_HASH = "sha256-" + base64.b64encode(_hashlib_mod.sha256(_SWAGGER_INIT_JS.encode()).digest()).decode()
 
-_DOCS_CSP = (
-    "default-src 'self'; "
-    f"script-src 'self' https://cdn.jsdelivr.net '{_SWAGGER_INIT_JS_HASH}'; "
-    "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
-    "img-src 'self' data: blob: https://cdn.jsdelivr.net https://fastapi.tiangolo.com; "
-    "connect-src 'self'; "
-    "font-src 'self' data: https://cdn.jsdelivr.net; "
-    "worker-src 'self' blob:; "
-    "object-src 'none'; "
-    "frame-ancestors 'none'; "
-    "base-uri 'self'"
-)
+# Pinned package origins. Each page is scoped to its own package so it cannot pull
+# scripts or styles from the other package, or from the rest of jsdelivr.
+_SWAGGER_PKG = "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.36.0/"
+_REDOC_PKG = "https://cdn.jsdelivr.net/npm/redoc@2.5.0/"
+# ReDoc draws its footer logo from here; it is the only asset outside 'self'.
+_REDOC_LOGO_ORIGIN = "https://cdn.redoc.ly"
 
 
-def _docs_html_response(html: str) -> HTMLResponse:
-    return HTMLResponse(html, headers={"Content-Security-Policy": _DOCS_CSP})
+def _docs_csp(package: str = "", *, script_hash: str = "", img_extra: str = "") -> str:
+    """Build the CSP for a doc page, scoped to one pinned package.
+
+    Both bundles reach their `new Function` fallback only when `globalThis` is
+    absent, which never happens in a modern browser, so 'unsafe-eval' is not needed.
+    """
+    script_src = "script-src 'self'"
+    style_src = "style-src 'self' 'unsafe-inline'"
+    font_src = "font-src 'self' data:"
+    if package:
+        script_src += f" {package}"
+        style_src += f" {package}"
+        font_src += f" {package}"
+    if script_hash:
+        script_src += f" '{script_hash}'"
+    return (
+        "default-src 'self'; "
+        f"{script_src}; "
+        f"{style_src}; "
+        f"img-src 'self' data: blob:{img_extra}; "
+        "connect-src 'self'; "
+        f"{font_src}; "
+        "worker-src 'self' blob:; "
+        "object-src 'none'; "
+        "frame-ancestors 'none'; "
+        "base-uri 'self'"
+    )
+
+
+_DOCS_CSP = _docs_csp(_SWAGGER_PKG, script_hash=_SWAGGER_INIT_JS_HASH)
+_REDOC_CSP = _docs_csp(_REDOC_PKG, img_extra=f" {_REDOC_LOGO_ORIGIN}")
+_HELP_CSP = _docs_csp()
+
+
+def _docs_html_response(html: str, csp: str = _DOCS_CSP) -> HTMLResponse:
+    return HTMLResponse(html, headers={"Content-Security-Policy": csp})
 
 
 @app.get("/docs", include_in_schema=False)
@@ -3007,7 +3035,7 @@ async def redoc_html():
     <script src="{_REDOC_JS}" integrity="{_REDOC_JS_SRI}" crossorigin="anonymous"></script>
   </body>
 </html>"""
-    return _docs_html_response(html)
+    return _docs_html_response(html, _REDOC_CSP)
 
 
 @app.get("/help", include_in_schema=False)
@@ -3059,7 +3087,6 @@ async def api_help(request: Request):
         <section class="card links">
           <h2>Access</h2>
           <ul>
-            <li><a href="/">Web UI</a> <span class="muted">— dashboard (if served on this host)</span></li>
             <li><a href="{base_url}">Backend API</a> <span class="muted">— this API service (<code>{base_url}</code>)</span></li>
           </ul>
         </section>
@@ -3086,7 +3113,7 @@ async def api_help(request: Request):
     </main>
   </body>
 </html>"""
-    return _docs_html_response(html)
+    return _docs_html_response(html, _HELP_CSP)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 

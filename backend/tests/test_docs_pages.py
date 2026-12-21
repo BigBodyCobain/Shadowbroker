@@ -3,9 +3,9 @@
 Covers the review on PR #752:
 - /docs serves Swagger UI with a CSP that allows the inline bootstrap script.
 - /redoc serves ReDoc using a classic (non-module) standalone bundle.
-- /help escapes host-derived content.
-- All three pages send the doc-specific CSP header, and that header stays
-  strict (no 'unsafe-inline'/'unsafe-eval' in script-src).
+- /help escapes host-derived content and links only to real endpoints.
+- Every page sends its own CSP, scoped to one pinned package, with no
+  'unsafe-inline'/'unsafe-eval' in script-src.
 """
 
 import asyncio
@@ -20,27 +20,32 @@ import main
 
 client = TestClient(main.app, raise_server_exceptions=False)
 
+_SWAGGER_PKG = "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.36.0/"
+_REDOC_PKG = "https://cdn.jsdelivr.net/npm/redoc@2.5.0/"
+
 
 def _csp_parts(response):
     csp = response.headers.get("content-security-policy", "")
     return [part.strip() for part in csp.split(";") if part.strip()]
 
 
-def _script_src(response):
+def _directive(response, name):
     for part in _csp_parts(response):
-        if part.startswith("script-src "):
+        if part.startswith(name + " "):
             return part
     return ""
+
+
+def _script_src(response):
+    return _directive(response, "script-src")
 
 
 def test_docs_page_returns_csp_and_swagger_assets():
     r = client.get("/docs")
     assert r.status_code == 200
     assert "text/html" in r.headers.get("content-type", "")
-    csp = r.headers.get("content-security-policy", "")
-    assert "script-src 'self' https://cdn.jsdelivr.net" in csp
-    assert "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net" in csp
-    assert "object-src 'none'" in csp
+    assert "style-src 'self' 'unsafe-inline'" in _directive(r, "style-src")
+    assert "object-src 'none'" in _csp_parts(r)
     assert "swagger-ui-bundle.js" in r.text
     assert 'integrity="sha384-' in r.text
 
@@ -63,8 +68,6 @@ def test_redoc_page_uses_classic_bundle_and_csp():
     r = client.get("/redoc")
     assert r.status_code == 200
     assert "text/html" in r.headers.get("content-type", "")
-    csp = r.headers.get("content-security-policy", "")
-    assert "script-src 'self' https://cdn.jsdelivr.net" in csp
     # Must use the 2.x classic standalone bundle (3.2.0 fails as a classic script with import.meta).
     assert "redoc@2.5.0/bundles/redoc.standalone.js" in r.text
     assert "redoc@3.2.0/" not in r.text
@@ -72,10 +75,45 @@ def test_redoc_page_uses_classic_bundle_and_csp():
     assert '<redoc spec-url="/openapi.json"></redoc>' in r.text
 
 
+def test_doc_csp_is_scoped_to_one_pinned_package():
+    """Each page may load scripts/styles from its own pinned package only — not the
+    other package, and not all of jsdelivr."""
+    cases = {
+        "/docs": (_SWAGGER_PKG, _REDOC_PKG),
+        "/redoc": (_REDOC_PKG, _SWAGGER_PKG),
+    }
+    for path, (allowed, forbidden) in cases.items():
+        r = client.get(path)
+        script_src = _script_src(r)
+        style_src = _directive(r, "style-src")
+        assert allowed in script_src, f"{path} script-src missing its package: {script_src!r}"
+        assert allowed in style_src, f"{path} style-src missing its package: {style_src!r}"
+        for directive, value in (("script-src", script_src), ("style-src", style_src)):
+            assert forbidden not in value, f"{path} {directive} allows the other package: {value!r}"
+            # A bare host means the whole CDN, not just the pinned package path.
+            assert value.rstrip() != f"{directive} 'self' https://cdn.jsdelivr.net", f"{path} {directive} is unpinned"
+            assert "https://cdn.jsdelivr.net " not in value, f"{path} {directive} allows all of jsdelivr: {value!r}"
+
+
+def test_doc_csp_drops_unused_origins():
+    """fastapi.tiangolo.com was never fetched by these pages; img-src must not offer it."""
+    for path in ("/docs", "/redoc", "/help"):
+        r = client.get(path)
+        img_src = _directive(r, "img-src")
+        assert img_src, f"{path} missing img-src"
+        assert "fastapi.tiangolo.com" not in img_src, f"{path} img-src still allows fastapi.tiangolo.com"
+        # ReDoc's footer logo is the only off-origin image on any of these pages.
+        if path == "/redoc":
+            assert "https://cdn.redoc.ly" in img_src
+        else:
+            assert "cdn.redoc.ly" not in img_src
+
+
 def test_all_doc_pages_serve_strict_script_src():
     """The doc pages exist precisely because the app's default CSP would block CDN
     scripts. Their own CSP must stay strict: no 'unsafe-inline'/'unsafe-eval' in
-    script-src, and an explicit origin allowlist."""
+    script-src, because both bundles only reach their `new Function` fallback when
+    `globalThis` is missing (never in a modern browser)."""
     for path in ("/docs", "/redoc", "/help"):
         r = client.get(path)
         assert r.status_code == 200, path
@@ -84,8 +122,9 @@ def test_all_doc_pages_serve_strict_script_src():
         assert script_src, f"{path} missing script-src directive"
         assert "'unsafe-inline'" not in script_src, f"{path} script-src allows unsafe-inline"
         assert "'unsafe-eval'" not in script_src, f"{path} script-src allows unsafe-eval"
-        assert "https://cdn.jsdelivr.net" in script_src, f"{path} blocks pinned CDN scripts"
         assert "default-src 'self'" in _csp_parts(r), f"{path} missing default-src 'self'"
+    # /help loads no third-party script at all, so it needs no CDN origin.
+    assert _script_src(client.get("/help")) == "script-src 'self'"
 
 
 def test_help_page_escapes_host_header_and_has_csp():
@@ -97,6 +136,9 @@ def test_help_page_escapes_host_header_and_has_csp():
     assert "Swagger UI" in r.text
     assert "ReDoc" in r.text
     assert "/openapi.json" in r.text
+    # The backend has no root route, so a "/" link would 404 on most setups.
+    assert "Web UI" not in r.text
+    assert 'href="/"' not in r.text
 
     # 2. request.base_url is host-derived; verify it is HTML-escaped before interpolation.
     class _FakeBaseUrl:
