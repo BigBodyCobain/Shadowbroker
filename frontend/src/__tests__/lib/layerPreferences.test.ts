@@ -8,11 +8,13 @@ import {
   loadActiveFilters,
   loadActiveLayers,
   loadLayerSectionExpanded,
+  loadMapProjection,
   loadMapStyle,
   mergeLayerSectionExpanded,
   saveActiveFilters,
   saveActiveLayers,
   saveLayerSectionExpanded,
+  saveMapProjection,
   saveMapStyle,
 } from '@/lib/layerPreferences';
 
@@ -75,5 +77,24 @@ describe('layerPreferences', () => {
     clearActiveLayersPreference();
     expect(loadActiveLayers()).toEqual(getDefaultActiveLayers());
     expect(loadMapStyle()).toBe('SATELLITE');
+  });
+
+  it('defaults the map view to FLAT and remembers GLOBE beside the basemap', () => {
+    expect(loadMapProjection()).toBe('FLAT');
+    saveMapStyle('SATELLITE');
+    saveMapProjection('GLOBE');
+    expect(loadMapProjection()).toBe('GLOBE');
+    expect(loadMapStyle()).toBe('SATELLITE');
+  });
+
+  it('ignores an unknown saved map view', () => {
+    saveMapProjection('GLOBE');
+    saveMapProjection('CUBE');
+    expect(loadMapProjection()).toBe('GLOBE');
+    localStorage.setItem(
+      DASHBOARD_PREFS_STORAGE_KEY,
+      JSON.stringify({ version: 1, mapProjection: 'CUBE' }),
+    );
+    expect(loadMapProjection()).toBe('FLAT');
   });
 });

@@ -2,6 +2,7 @@ import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+vi.mock('@/hooks/useOperatorSession', () => ({ useOperatorSession: () => true }));
 import AIIntelPanel from '@/components/AIIntelPanel';
 import { PIN_FOCUS_ZOOM } from '@/lib/mapZoom';
 

@@ -9,6 +9,7 @@ import React from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+vi.mock('@/hooks/useOperatorSession', () => ({ useOperatorSession: () => true }));
 import VoiceHudPanel from '@/components/VoiceHudPanel';
 import { voiceController } from '@/lib/voiceController';
 import type { VoiceStatusResponse } from '@/lib/voiceTypes';

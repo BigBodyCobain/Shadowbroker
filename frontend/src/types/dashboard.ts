@@ -7,7 +7,7 @@ import type * as GeoJSON from 'geojson';
 
 export interface FlightBase {
   callsign: string;
-  country: string;
+  country?: string;
   lat: number;
   lng: number;
   alt: number;
@@ -21,6 +21,10 @@ export interface FlightBase {
   aircraft_category?: string;
   nac_p?: number;
   _seen_at?: number;
+  /** When the position was taken, epoch seconds (OpenSky time_position). */
+  pos_ts?: number | null;
+  /** Ground elevation (m) under a low aircraft near a high airport; heights are above sea level. */
+  gnd?: number;
   origin_loc?: [number, number] | null;
   dest_loc?: [number, number] | null;
   origin_name?: string;
@@ -47,6 +51,7 @@ export interface PrivateJet extends FlightBase {
 
 export interface MilitaryFlight extends FlightBase {
   type: 'military_flight';
+  country: string;
   military_type?: 'heli' | 'fighter' | 'bomber' | 'tanker' | 'cargo' | 'recon' | 'default';
   force?: string;
 }
@@ -71,6 +76,7 @@ export interface TrackedFlight extends FlightBase {
 
 export interface UAV extends FlightBase {
   type: 'uav';
+  country: string;
   uav_type?: string;
   aircraft_model?: string;
   wiki?: string;
@@ -173,6 +179,8 @@ export interface Satellite {
   alt_km: number;
   speed_knots: number;
   heading: number;
+  /** When the position was computed, epoch seconds. */
+  pos_ts?: number;
 }
 
 export interface SatManeuverAlert {
@@ -347,6 +355,13 @@ export interface TinyGSSatellite {
   frequency?: string;
   sgp4_propagated?: boolean;
   tinygs_confirmed?: boolean;
+  /** NORAD catalogue number. */
+  norad_id?: string;
+  /** Two-line orbit; when present the map computes the position itself. */
+  tle1?: string;
+  tle2?: string;
+  /** When lat/lng were computed (epoch seconds). */
+  pos_ts?: number;
 }
 
 // ─── POLICE SCANNERS (OpenMHZ) ──────────────────────────────────────────────
@@ -360,6 +375,53 @@ export interface Scanner {
   state: string;
   clientCount: number;
   description: string;
+}
+
+// ─── Live TV (iptv-org news channels) and broadcast radio (Radio Browser) ───
+
+export interface LiveTvStream {
+  url: string;
+  quality?: string | null;
+  geo_blocked?: boolean;
+  not_24_7?: boolean;
+}
+
+export interface LiveTvChannel {
+  id: string;
+  name: string;
+  network?: string | null;
+  website?: string | null;
+  /** false: it did not answer when the list was made (off air, or limited to its country). */
+  works?: boolean;
+  streams: LiveTvStream[];
+}
+
+export interface LiveTvCountry {
+  id: string;
+  country: string;
+  name: string;
+  lat: number;
+  lng: number;
+  channel_count: number;
+  channels: LiveTvChannel[];
+}
+
+export interface RadioStation {
+  id: string;
+  name: string;
+  url: string;
+  /** null for stations listed in the picker without coordinates */
+  lat: number | null;
+  lng: number | null;
+  country?: string;
+  state?: string | null;
+  codec?: string | null;
+  bitrate?: number | null;
+  hls?: boolean;
+  tags?: string[];
+  language?: string | null;
+  favicon?: string | null;
+  homepage?: string | null;
 }
 
 // ─── SIGINT (APRS / Meshtastic / JS8Call) ───────────────────────────────────
@@ -632,6 +694,9 @@ export interface NewsArticle {
   oracle_score?: number;
   sentiment?: number;
   breaking?: boolean;
+  alertKey?: string;
+  published?: string;
+  articles?: NewsArticle[];
   prediction_odds?: {
     title: string;
     polymarket_pct: number | null;
@@ -894,6 +959,8 @@ export interface DashboardData {
   satnogs_observations?: SatNOGSObservation[];
   tinygs_satellites?: TinyGSSatellite[];
   scanners?: Scanner[];
+  live_tv?: LiveTvCountry[];
+  radio_stations?: RadioStation[];
   space_weather?: SpaceWeather | null;
   internet_outages?: InternetOutage[];
   firms_fires?: FireHotspot[];
@@ -1280,6 +1347,8 @@ export interface ActiveLayers {
   satnogs: boolean;
   tinygs: boolean;
   scanners: boolean;
+  live_tv: boolean;
+  radio_stations: boolean;
   firms: boolean;
   internet_outages: boolean;
   datacenters: boolean;
@@ -1336,6 +1405,8 @@ export interface MaplibreViewerProps {
   data: DashboardData;
   activeLayers: ActiveLayers;
   activeStyle?: string;
+  /** FLAT (Web Mercator, the default) or GLOBE (3D Earth). */
+  projection?: 'FLAT' | 'GLOBE';
   activeFilters?: Record<string, string[]>;
   effects?: MapEffects;
   onEntityClick: (entity: SelectedEntity | null) => void;

@@ -168,7 +168,7 @@ if errorlevel 1 (
 echo [*] Installing Python dependencies via UV (fast)...
 cd /d "%ROOT%"
 set "UV_PROJECT_ENVIRONMENT=%ROOT%\backend\%VENV_DIR%"
-uv sync --locked --no-dev
+uv sync --locked --no-dev --package backend
 if errorlevel 1 goto :dep_fail
 set "UV_PROJECT_ENVIRONMENT="
 cd /d "%ROOT%\backend"
