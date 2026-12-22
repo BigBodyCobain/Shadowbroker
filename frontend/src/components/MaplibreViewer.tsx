@@ -186,6 +186,7 @@ import { makeSatSvg, makeISSSvg, makeTrainSvg } from '@/components/map/icons/Sat
 import { makeUfoSvg, makeUfoClusterSvg, makeWaterDropSvg, makeWaterDropClusterSvg } from '@/components/map/icons/OverlayIcons';
 import { EMPTY_FC } from '@/components/map/mapConstants';
 import { useImperativeSource } from '@/components/map/hooks/useImperativeSource';
+import { selectionOpacity } from '@/components/map/selectionDim';
 import { useDynamicMapLayersWorker } from '@/components/map/hooks/useDynamicMapLayersWorker';
 import { useStaticMapLayersWorker } from '@/components/map/hooks/useStaticMapLayersWorker';
 import { applyDynamicLayerInterp } from '@/components/map/applyDynamicLayerInterp';
@@ -2839,19 +2840,7 @@ const MaplibreViewer = ({
     [onMouseCoords, isGlobe],
   );
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const opacityFilter: any = selectedEntity
-    ? [
-      'case',
-      [
-        'all',
-        ['==', ['get', 'type'], selectedEntity.type],
-        ['==', ['get', 'id'], selectedEntity.id],
-      ],
-      1.0,
-      0.0,
-    ]
-    : 1.0;
+  const opacityFilter = selectionOpacity(selectedEntity);
 
   return (
     <div
@@ -5799,7 +5788,7 @@ const MaplibreViewer = ({
               'circle-color': 'transparent',
               'circle-stroke-width': 2,
               'circle-stroke-color': '#ffdd00',
-              'circle-stroke-opacity': 0.8,
+              'circle-stroke-opacity': opacityFilter,
               'circle-opacity': 0,
             }}
           />
@@ -5813,6 +5802,7 @@ const MaplibreViewer = ({
               'icon-size': ['interpolate', ['linear'], ['zoom'], 0, 0.4, 3, 0.5, 6, 0.7, 10, 1.0],
               'icon-allow-overlap': true,
             }}
+            paint={{ 'icon-opacity': opacityFilter }}
           />
         </Source>
 
@@ -5826,6 +5816,7 @@ const MaplibreViewer = ({
               'icon-size': ['interpolate', ['linear'], ['zoom'], 0, 0.3, 4, 0.5, 8, 0.8, 12, 1.0],
               'icon-allow-overlap': true,
             }}
+            paint={{ 'icon-opacity': opacityFilter }}
           />
         </Source>
 
