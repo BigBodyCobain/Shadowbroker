@@ -1002,6 +1002,7 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
             const flightForEmissions = withSelectedTrail(flight);
             const callsign = flight.callsign || "UNKNOWN";
             let airline = "UNKNOWN";
+            let airlineHasArticle = false;
             const isPrivateFlight = selectedEntity.type === 'private_flight' || selectedEntity.type === 'private_jet';
             const aircraftWikiTitle = resolveAircraftWikiTitle(flight.model);
             const aircraftModelWikiUrl = aircraftWikiTitle
@@ -1022,6 +1023,7 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
                 airline = "PRIVATE / GA";
             } else if ('airline_name' in flight && flight.airline_name) {
                 airline = flight.airline_name;
+                airlineHasArticle = flight.airline_name !== flight.airline_code;
             } else if (callsign !== "UNKNOWN") {
                 airline = "COMMERCIAL FLIGHT";
             }
@@ -1043,8 +1045,29 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
                     <div className="p-4 flex flex-col gap-3">
                         <div className="flex justify-between items-center border-b border-[var(--border-primary)] pb-2">
                             <span className="text-[var(--text-muted)] text-[10px]">OPERATOR</span>
-                            <span className="text-[var(--text-primary)] text-xs font-bold">{airline}</span>
+                            {airlineHasArticle ? (
+                                <a
+                                    href={`https://en.wikipedia.org/wiki/${encodeURIComponent(airline.replace(/ /g, '_'))}`}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="text-xs font-bold text-cyan-400 hover:text-cyan-300 underline"
+                                >
+                                    {airline}
+                                </a>
+                            ) : (
+                                <span className="text-[var(--text-primary)] text-xs font-bold">{airline}</span>
+                            )}
                         </div>
+                        {airlineHasArticle && (
+                            <div className="border-b border-[var(--border-primary)] pb-2">
+                                <WikiImage
+                                    wikiUrl={`https://en.wikipedia.org/wiki/${encodeURIComponent(airline.replace(/ /g, '_'))}`}
+                                    label={airline}
+                                    maxH="max-h-32"
+                                    accent="hover:border-cyan-500/50"
+                                />
+                            </div>
+                        )}
                         <div className="flex justify-between items-center border-b border-[var(--border-primary)] pb-2">
                             <span className="text-[var(--text-muted)] text-[10px]">REGISTRATION</span>
                             <span className="text-[var(--text-primary)] text-xs font-bold">{flight.registration || "N/A"}</span>

@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 _ROUTES_URL = "https://vrs-standing-data.adsb.lol/routes.csv.gz"
 _AIRPORTS_URL = "https://vrs-standing-data.adsb.lol/airports.csv.gz"
-_AIRLINES_URL = "https://vrs-standing-data.adsb.lol/airlines.csv.gz"
+_AIRLINES_URL = "https://raw.githubusercontent.com/vradarserver/standing-data/main/airlines/schema-01/airlines.csv"
 _REFRESH_INTERVAL_S = 5 * 24 * 3600
 _HTTP_TIMEOUT_S = 60
 
@@ -48,6 +48,16 @@ def _fetch_csv_gz(url: str) -> list[dict[str, str]]:
     response.raise_for_status()
     text = gzip.decompress(response.content).decode("utf-8-sig")
     return list(csv.DictReader(io.StringIO(text)))
+
+
+def _fetch_csv(url: str) -> list[dict[str, str]]:
+    response = requests.get(
+        url,
+        timeout=_HTTP_TIMEOUT_S,
+        headers={"User-Agent": _route_db_user_agent()},
+    )
+    response.raise_for_status()
+    return list(csv.DictReader(io.StringIO(response.content.decode("utf-8-sig"))))
 
 
 def _build_route_index(rows: list[dict[str, str]]) -> dict[str, dict[str, Any]]:
@@ -125,7 +135,7 @@ def refresh_route_database(force: bool = False) -> bool:
         airports = _build_airport_index(airport_rows)
         routes = _build_route_index(route_rows)
         try:
-            airline_names = _build_airline_index(_fetch_csv_gz(_AIRLINES_URL))
+            airline_names = _build_airline_index(_fetch_csv(_AIRLINES_URL))
         except (requests.RequestException, OSError, ValueError) as exc:
             logger.warning("airline names refresh failed: %s", exc)
             airline_names = None
@@ -180,12 +190,12 @@ def lookup_route(callsign: str) -> dict[str, Any] | None:
 
 
 def lookup_airline_name(code: str) -> str:
-    """Resolve an airline code to its name from the standing data, or ''."""
+    """Resolve an airline code to its name from the standing data, else the code itself."""
     key = (code or "").strip().upper()
     if not key:
         return ""
     with _lock:
-        return _airline_names.get(key, "")
+        return _airline_names.get(key, key)
 
 
 def route_database_status() -> dict[str, Any]:
