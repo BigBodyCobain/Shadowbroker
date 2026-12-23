@@ -54,7 +54,7 @@ shadowbroker:
                 timeoutSeconds: 5
                 failureThreshold: 3
             liveness:
-              enabled: true
+              enabled: false
               custom: true
               spec:
                 httpGet:
@@ -68,7 +68,7 @@ shadowbroker:
               cpu: 250m
               memory: 1Gi
             limits:
-              memory: 4Gi
+              memory: 6Gi
 
     frontend:
       type: deployment
@@ -82,7 +82,7 @@ shadowbroker:
             runAsGroup: 1001
             runAsNonRoot: true
             allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
+            readOnlyRootFilesystem: false
             capabilities:
               drop:
                 - ALL
@@ -114,7 +114,7 @@ shadowbroker:
                 timeoutSeconds: 5
                 failureThreshold: 3
             liveness:
-              enabled: true
+              enabled: false
               custom: true
               spec:
                 httpGet:

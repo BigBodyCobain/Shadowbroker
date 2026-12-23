@@ -42,27 +42,53 @@ helm install shadowbroker bjw-s-labs/app-template \
 
 The chart ships with settings taken from what the containers need:
 
-| Setting               | Backend                                                                                         | Frontend                                                       |
-| --------------------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| Probes                | startup, readiness and liveness on `GET /api/health`, port 8000                                 | startup, readiness and liveness on `GET /`, port 3000          |
-| Startup allowance     | 180 s (the compose file allows 60 s plus retries)                                               | 60 s                                                           |
-| Resources             | requests 250m CPU and 1Gi, memory limit 4Gi                                                     | requests 50m CPU and 128Mi, memory limit 512Mi                 |
-| Root filesystem       | writable (the app writes under `/app`, and Tor and Chromium need scratch space)                 | read-only, with `/tmp` and `/app/.next/cache` on an `emptyDir` |
-| Privilege             | non-root user 1001, no privilege escalation, all capabilities dropped, `RuntimeDefault` seccomp | same                                                           |
-| Service account token | not mounted                                                                                     | not mounted                                                    |
+| Setting               | Backend                                                                                         | Frontend                                                                |
+| --------------------- | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Probes                | startup and readiness on `GET /api/health`, port 8000                                           | startup and readiness on `GET /`, port 3000                             |
+| Startup allowance     | 180 s (the compose file allows 60 s plus retries)                                               | 60 s                                                                    |
+| Resources             | requests 250m CPU and 1Gi, memory limit 6Gi                                                     | requests 50m CPU and 128Mi, memory limit 512Mi                          |
+| Root filesystem       | writable (the app writes under `/app`, and Tor and Chromium need scratch space)                 | writable, with `/tmp` and `/app/.next/cache` mounted from an `emptyDir` |
+| Privilege             | non-root user 1001, no privilege escalation, all capabilities dropped, `RuntimeDefault` seccomp | same                                                                    |
+| Service account token | not mounted                                                                                     | not mounted                                                             |
 
-The memory limits match `docker-compose.yml`. No CPU limit is set, so pods are never throttled.
+No CPU limit is set, so pods are never throttled. The backend memory limit is 6Gi because a backend with every feed enabled has been seen above 4Gi (the compose default); lower it if your node is small.
+
+Two protections are off by default because they have not been proven on every setup. Turn them on once you have checked them with the trial install below:
+
+- Liveness probes: `shadowbroker.controllers.<backend|frontend>.containers.main.probes.liveness.enabled: true`. The backend liveness probe restarts a pod that fails `/api/health` for two minutes.
+- Frontend read-only root filesystem: `shadowbroker.controllers.frontend.containers.main.securityContext.readOnlyRootFilesystem: true`. The `/tmp` and `.next/cache` mounts it needs are already in place.
 
 ### Upgrading from earlier chart versions
 
 These defaults change behaviour for an existing release:
 
-- Memory limits did not exist before. A backend that used more than 4Gi now restarts with `OOMKilled`. Raise `shadowbroker.controllers.backend.containers.main.resources.limits.memory` if your node needs more.
-- Probes did not exist before. A pod now receives traffic only after `/api/health` answers, and a backend that stops answering for two minutes is restarted.
-- The frontend root filesystem is read-only. A custom image that writes elsewhere needs another `shadowbroker.persistence` mount.
+- Memory limits did not exist before. A backend that uses more than 6Gi now restarts with `OOMKilled`. Raise `shadowbroker.controllers.backend.containers.main.resources.limits.memory` if needed.
+- Readiness and startup probes did not exist before. A pod now receives traffic only after it answers.
 - Pods no longer get a service account token. Neither service calls the Kubernetes API.
+- Pods run with `RuntimeDefault` seccomp and no capabilities, and the pod `fsGroup` is 1001.
 
-To keep the old behaviour for one setting, override it in your values file, for example `resources: {}` or `probes.liveness.enabled: false`.
+To keep the old behaviour for one setting, override it in your values file, for example `resources: {}` or `probes.readiness.enabled: false`.
+
+### Trial install
+
+Try the defaults in a throwaway namespace before upgrading a real release. This runs the same images on your cluster and does not touch your existing release.
+
+```bash
+helm dependency build helm/chart
+helm install sb-trial helm/chart --namespace sb-trial --create-namespace \
+  --set shadowbroker.controllers.frontend.containers.main.env.BACKEND_URL=http://sb-trial-backend.sb-trial.svc.cluster.local:8000
+kubectl -n sb-trial get pods -w
+```
+
+Check:
+
+1. Both pods reach `1/1 Running` with zero restarts. Time from creation to ready for the backend: `kubectl -n sb-trial get pod -l app.kubernetes.io/controller=backend -o jsonpath='{.items[0].status.conditions[?(@.type=="Ready")].lastTransitionTime}'` against `.metadata.creationTimestamp`. Startup must stay under 180 s.
+2. `kubectl -n sb-trial describe pod` shows no probe failures beyond the first startup attempts.
+3. `kubectl -n sb-trial port-forward svc/sb-trial-frontend 3000:3000` loads the map at `http://127.0.0.1:3000`.
+4. `kubectl -n sb-trial top pod --containers` stays under the limits after an hour.
+5. To test the optional protections, add `--set shadowbroker.controllers.frontend.containers.main.securityContext.readOnlyRootFilesystem=true` and `--set shadowbroker.controllers.backend.containers.main.probes.liveness.enabled=true` with `helm upgrade`, then repeat checks 1 to 3. `kubectl -n sb-trial logs deploy/sb-trial-frontend` showing `EROFS` means a path still needs a mount.
+
+Remove it: `helm uninstall sb-trial -n sb-trial && kubectl delete namespace sb-trial`.
 
 ## Argo CD
 
