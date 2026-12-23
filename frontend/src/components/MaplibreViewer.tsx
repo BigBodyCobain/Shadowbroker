@@ -28,6 +28,7 @@ function formatDossierTime(raw: unknown): string {
 }
 import { computeNightPolygon, subsolarPoint } from '@/utils/solarTerminator';
 import { GLOBE_NIGHT_LAYER_ID, GlobeNightLayer } from '@/components/map/globeNightLayer';
+import { mapCanvasAttributes } from '@/components/map/canvasAttributes';
 import {
   buildBasemapStyle,
   applyBasemapPalette,
@@ -2865,7 +2866,7 @@ const MaplibreViewer = ({
       <Map
         ref={mapRef}
         reuseMaps
-        canvasContextAttributes={{ antialias: true }}
+        canvasContextAttributes={mapCanvasAttributes(isGlobe)}
         maxTileCacheSize={200}
         fadeDuration={0}
         style={{ width: '100%', height: '100%' }}
