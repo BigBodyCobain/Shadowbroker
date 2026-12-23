@@ -109,26 +109,6 @@
       "name": "DW",
       "url": "https://rss.dw.com/xml/rss-en-world",
       "weight": 4
-    },
-    {
-      "name": "El Nacional",
-      "url": "https://www.elnacional.com/feed/",
-      "weight": 5
-    },
-    {
-      "name": "El Universal",
-      "url": "http://cdn.eluniversal.com/rss/avances.xml",
-      "weight": 4
-    },
-    {
-      "name": "La Nación",
-      "url": "https://lanaciondeportes.com/feed",
-      "weight": 3
-    },
-    {
-      "name": "ABC",
-      "url": "https://www.abc.es/rss/2.0/portada/",
-      "weight": 4
     }
   ]
 }

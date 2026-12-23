@@ -45,9 +45,6 @@ RUN sh /uv-installer.sh && rm /uv-installer.sh
 ENV PATH="/root/.local/bin:$PATH"
 # Install into system Python (no venv needed inside container)
 ENV UV_PROJECT_ENVIRONMENT=/usr/local
-# Keep Playwright's browser binary in a path that remains available after
-# switching from the image build user to the unprivileged runtime user.
-ENV PLAYWRIGHT_BROWSERS_PATH=/app/.cache/ms-playwright
 
 # Playwright installs browsers under the current user's cache by default. The
 # dependency install below runs as root while the backend runs as backenduser,
