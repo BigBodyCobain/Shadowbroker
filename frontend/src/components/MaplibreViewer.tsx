@@ -486,13 +486,7 @@ const MaplibreViewer = ({
   activeStyle,
   projection = 'FLAT',
   activeFilters,
-<<<<<<< ours
-  onEntityClick,
-=======
-  filterFitRevision = 0,
-  filterHighlightEnabled,
   onEntityClick: onEntityClickProp,
->>>>>>> theirs
   flyToLocation,
   selectedEntity,
   onMouseCoords,
