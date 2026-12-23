@@ -428,6 +428,7 @@
       "providerXai": "xAI / Grok",
       "providerMeta": "Meta / Llama",
       "providerLmstudio": "LM Studio",
+      "providerUnsloth": "Unsloth",
       "interactionMode": "Interaction",
       "textCommands": "Modèle texte et dictée facultative",
       "realtimeAudio": "Audio natif en temps réel",
