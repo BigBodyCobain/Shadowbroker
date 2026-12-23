@@ -2167,6 +2167,14 @@ const MaplibreViewer = ({
       map?.off('moveend', onMoveEnd);
     };
   }, [mapReady, isGlobe, dayNightOn]);
+  const previousProjectionRef = useRef(isGlobe);
+  useEffect(() => {
+    if (previousProjectionRef.current === isGlobe) return;
+    previousProjectionRef.current = isGlobe;
+    altitudeLayerRef.current = null;
+    nightLayerRef.current = null;
+    setMapReady(false);
+  }, [isGlobe]);
   const ensureAltitudeLayer = useCallback(
     (map: maplibregl.Map | undefined) => {
       if (!map) return;
@@ -2864,13 +2872,13 @@ const MaplibreViewer = ({
           buildBasemapStyle uses the keyless OpenFreeMap style instead. */}
       {basemapConfigLoaded && (
       <Map
+        key={isGlobe ? 'globe' : 'flat'}
         ref={mapRef}
-        reuseMaps
         canvasContextAttributes={mapCanvasAttributes(isGlobe)}
         maxTileCacheSize={200}
         fadeDuration={0}
         style={{ width: '100%', height: '100%' }}
-        initialViewState={initialViewState}
+        initialViewState={viewStateRef.current}
         projection={isGlobe ? 'globe' : 'mercator'}
         onMoveStart={() => {
           setIsMapInteracting((prev) => (prev ? prev : true));
