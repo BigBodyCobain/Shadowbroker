@@ -13,89 +13,28 @@ import {
 } from './meshChatFlyout';
 import { endInfonetTerminalSession } from '@/lib/infonetTerminalSession';
 import { requestInfonetLeave } from '@/lib/infonetLeaveNotice';
-import { motion, AnimatePresence } from '@/lib/motion';
 import {
   Antenna,
   Minus,
   Plus,
   Send,
-  ArrowUp,
-  ArrowDown,
   Radio,
   Shield,
   Terminal,
   SquareTerminal,
   UserPlus,
   Lock,
-  Check,
   X,
   Ban,
   MapPin,
   EyeOff,
   Eye,
 } from 'lucide-react';
-import {
-  isEncryptedGateEnvelope,
-  gateEnvelopeState,
-  gateEnvelopeDisplayText,
-} from '@/mesh/gateEnvelope';
-import {
-  getContactTrustSummary,
-  rootWitnessBadgeLabel,
-  rootWitnessContinuityLabel,
-} from '@/mesh/contactTrustSummary';
-import {
-  shortTrustFingerprint,
-} from '@/mesh/meshPrivacyHints';
-import {
-  shouldAllowRequestActions,
-} from '@/mesh/requestSenderRecovery';
 import { useMeshChatController } from './useMeshChatController';
-import { RepBadge } from './RepBadge';
-import { timeAgo } from './utils';
+import { MeshDirectTargetChip } from './MeshDirectTargetChip';
+import { normalizeMeshDirectAddress, timeAgo } from './utils';
 import { MSG_COLORS } from './types';
 import type { MeshChatProps, Tab } from './types';
-
-function describeGateCompatConsentPrompt(action: string): string {
-  switch (String(action || '')) {
-    case 'decrypt':
-      return 'Use compatibility mode for this room to read messages on this device.';
-    case 'compose':
-    case 'post':
-      return 'Use compatibility mode for this room to send messages on this device.';
-    default:
-      return 'Use compatibility mode for this room on this device.';
-  }
-}
-
-function describeGateCompatReason(reason: string, gateId: string): string {
-  const normalizedGate = String(gateId || '').trim().toLowerCase();
-  const detail = String(reason || '').trim().toLowerCase();
-  if (!detail || detail === 'browser_local_gate_crypto_unavailable') {
-    return 'Local gate crypto failed on this device.';
-  }
-  if (detail === 'browser_gate_worker_unavailable') {
-    return 'This runtime cannot use the local gate worker.';
-  }
-  if (detail.startsWith('browser_gate_state_resync_required:')) {
-    return normalizedGate
-      ? `Local ${normalizedGate} state needs a resync on this device.`
-      : 'Local gate state needs a resync on this device.';
-  }
-  if (
-    detail.startsWith('browser_gate_state_mapping_missing_group:') ||
-    detail === 'browser_gate_state_active_member_missing'
-  ) {
-    return 'Local gate state is incomplete on this device.';
-  }
-  if (detail === 'worker_gate_wrap_key_missing') {
-    return 'Secure local gate storage is unavailable in this browser.';
-  }
-  if (detail === 'gate_mls_decrypt_failed') {
-    return 'Local gate decrypt failed on this device.';
-  }
-  return 'Local gate crypto failed on this device.';
-}
 
 // ─── Presentational Shell ──────────────────────────────────────────────────
 // Calls the controller hook and renders the full MeshChat UI.
@@ -131,7 +70,6 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
     identityWizardStatus,
     setIdentityWizardStatus,
     meshQuickStatus,
-    meshSessionActive,
     publicMeshAddress,
     activePublicMeshAddress,
     meshView,
@@ -153,7 +91,6 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
     refreshMeshMqttSettings,
     // Identity
     identity,
-    publicIdentity,
     hasStoredPublicLaneIdentity,
     hasPublicLaneIdentity,
     canUsePublicMeshInput,
@@ -162,62 +99,20 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
     wormholeEnabled,
     wormholeReadyState,
     wormholeRnsReady,
-    wormholeRnsPeers,
-    wormholeRnsDirectReady,
-    privateInfonetReady,
     publicMeshBlockedByWormhole,
     anonymousModeEnabled,
     anonymousModeReady,
-    anonymousPublicBlocked,
-    anonymousDmBlocked,
-    unresolvedSenderSealCount,
     privacyProfile,
     // Frozen contract items
-    enqueueDmSend,
-    flushDmQueue,
-    secureDmBlocked,
-    selectedGateAccessReady,
-    selectedGateKeyStatus,
     // InfoNet
-    gates,
-    selectedGate,
-    setSelectedGate,
-    filteredInfoMessages,
-    infoVerification,
-    reps,
-    votedOn,
-    gateReplyContext,
-    setGateReplyContext,
-    showCreateGate,
-    setShowCreateGate,
-    newGateId,
-    setNewGateId,
-    newGateName,
-    setNewGateName,
-    newGateMinRep,
-    setNewGateMinRep,
-    gateError,
-    setGateError,
-    gateCompatConsentPrompt,
-    gateResyncTarget,
     gatePersonaBusy,
-    gateKeyBusy,
-    gateResyncBusy,
     gatePersonaPromptOpen,
-    selectedGatePersonaList,
-    selectedGateActivePersona,
-    selectedGateActivePersonaId,
-    selectedGateCompatActive,
-    selectedGateMeta,
-    nativeAuditReport,
-    nativeAuditSummary,
     gatePersonaPromptTitle,
     gatePersonaPromptPersonaList,
     gatePersonaDraftLabel,
     setGatePersonaDraftLabel,
     gatePersonaPromptError,
     setGatePersonaPromptError,
-    gatePersonaPromptGateId,
     // Meshtastic
     meshRegion,
     setMeshRegion,
@@ -229,39 +124,9 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
     filteredMeshMessages,
     meshInboxMessages,
     // Dead Drop / DM
-    contacts,
-    contactList,
-    selectedContact,
-    setSelectedContact,
-    selectedContactInfo,
-    dmView,
-    setDmView,
-    dmMessages,
-    setDmMessages,
-    dmMaintenanceBusy,
-    lastDmTransport,
-    sasPhrase,
-    showSas,
-    setShowSas,
-    sasConfirmInput,
-    setSasConfirmInput,
-    geoHintEnabled,
-    decoyEnabled,
-    dmUnread,
-    accessRequests,
-    pendingSent,
-    addContactId,
-    setAddContactId,
-    showAddContact,
-    setShowAddContact,
     totalDmNotify,
-    dmTransportMode,
-    dmTransportStatus,
-    dmTrustHint,
-    dmTrustPrimaryAction,
     // Mute
     mutedUsers,
-    mutedArray,
     senderPopup,
     setSenderPopup,
     muteConfirm,
@@ -269,26 +134,13 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
     senderPopupContact,
     // Handlers
     handleSend,
-    handleVote,
-    handleCreateGate,
-    handleCreateGatePersona,
-    handleSelectGatePersona,
-    handleRetireGatePersona,
-    handleRotateGateKey,
-    handleResyncGateState,
-    handleApproveGateCompatFallback,
-    handleUnlockEncryptedGate,
-    handleReplyToGateMessage,
     handleReplyToMeshAddress,
     handleSenderClick,
     handleMute,
     handleUnmute,
     handleLocateUser,
     handleRequestAccess,
-    handleAcceptRequest,
-    handleDenyRequest,
     handleBlockDM,
-    handleVouch,
     openChat,
     handleCreatePublicIdentity,
     handleQuickCreatePublicIdentity,
@@ -299,30 +151,17 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
     enterInfonetWormholeLane,
     infonetLaunchGate,
     clearInfonetLaunchGate,
-    handleRefreshSelectedContact,
-    handleResetSelectedContact,
-    handleTrustSelectedRemotePrekey,
-    handleConfirmSelectedContactSas,
-    handleRecoverSelectedContactRootContinuity,
     openIdentityWizard,
-    openGatePersonaPrompt,
     closeGatePersonaPrompt,
     submitGatePersonaPrompt,
     selectSavedGatePersona,
     remainAnonymousInGate,
     displayPublicMeshSender,
-    voteScopeKey,
     openTerminal,
-    focusInputComposer,
-    refreshNativeAuditReport,
     // Derived display
     inputDisabled,
     privateLaneHint,
     privateInfonetBlockedDetail,
-    privateInfonetTransportReady,
-    dashboardRestrictedTab,
-    dashboardRestrictedTitle,
-    dashboardRestrictedDetail,
     wormholeDescriptor,
     // Refs
     messagesEndRef,
@@ -336,8 +175,6 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
     setInputFocused,
     handlePanelClick,
     syncCursorPosition,
-    recentPrivateFallback,
-    recentPrivateFallbackReason,
     onSettingsClick,
   } = ctrl;
 
@@ -346,25 +183,6 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
       setShellExpanded(false);
     }
   }, [activeTab]);
-  const selectedContactTrustSummary = selectedContactInfo
-    ? getContactTrustSummary(selectedContactInfo)
-    : null;
-  const dmTrustPrimaryActionRequiresInviteImport =
-    selectedContactTrustSummary?.recommendedAction === 'import_invite';
-  const dmTrustPrimaryButtonLabel =
-    dmTrustPrimaryActionRequiresInviteImport || !showSas ? dmTrustPrimaryAction : 'HIDE SAS';
-  const handleDmTrustPrimaryAction = () => {
-    if (dmTrustPrimaryActionRequiresInviteImport) {
-      openTerminal();
-      return;
-    }
-    setShowSas((prev) => !prev);
-  };
-  const handleRequestComposerAction = () => {
-    const pasted = addContactId.trim();
-    if (!pasted) return;
-    void handleRequestAccess(pasted);
-  };
   const meshActivationText =
     publicMeshBlockedByWormhole
       ? hasStoredPublicLaneIdentity
@@ -383,10 +201,6 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
       return;
     }
     void handleQuickCreatePublicIdentity();
-  };
-  const normalizeMeshDirectAddress = (value: string) => {
-    const compact = value.trim().replace(/^!/, '').toLowerCase();
-    return /^[0-9a-f]{8}$/.test(compact) ? `!${compact}` : '';
   };
   const handleMeshDirectTargetSubmit = () => {
     const target = normalizeMeshDirectAddress(meshAddressDraft);
@@ -1134,7 +948,7 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
                   {meshQuickStatus?.text || meshActivationText}
                 </div>
               )}
-              <div className="flex items-center gap-2 px-3 pb-2 pt-1">
+              <div className="flex flex-wrap items-center gap-2 px-3 pb-2 pt-1">
                 {activeTab === 'meshtastic' && !canUsePublicMeshInput ? (
                   <button
                     onClick={handleMeshActivationAction}
@@ -1149,26 +963,21 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
                       {meshActivationSideLabel}
                     </span>
                   </button>
-                ) : activeTab === 'meshtastic' && meshDirectTarget ? (
-                  <button
-                    onClick={() => {
-                      setMeshDirectTarget('');
-                      setMeshAddressDraft('');
-                    }}
-                    className="w-full flex items-center justify-between gap-2 px-3 py-2 border border-amber-700/40 bg-amber-950/10 text-amber-200 hover:bg-amber-950/20 hover:border-amber-500/50 transition-colors"
-                  >
-                    <span className="inline-flex items-center gap-2 text-sm font-mono tracking-[0.2em]">
-                      <Send size={11} />
-                      DIRECT TO {meshDirectTarget.toUpperCase()}
-                    </span>
-                    <span className="text-[12px] font-mono text-amber-200/70">RETURN TO CHANNEL</span>
-                  </button>
                 ) : (
                   <>
+                    {activeTab === 'meshtastic' && meshDirectTarget && (
+                      <MeshDirectTargetChip
+                        target={meshDirectTarget}
+                        onClear={() => {
+                          setMeshDirectTarget('');
+                          setMeshAddressDraft('');
+                        }}
+                      />
+                    )}
                     <span className="text-[11px] text-cyan-400 select-none shrink-0 font-mono" style={{ textShadow: '0 0 6px rgba(34,211,238,0.4)' }}>
                       &gt;
                     </span>
-                    <div className="relative flex-1">
+                    <div className="relative flex-1 min-w-[12rem]">
                       <div
                         ref={cursorMirrorRef}
                         aria-hidden="true"

@@ -1,6 +1,26 @@
 import { API_BASE } from '@/lib/api';
+import { isNativeProtectedSettingsReady } from '@/lib/nativeProtectedSettings';
 
 let hasPrimedSessionHint = false;
+let sessionState: boolean | null = null;
+const sessionListeners = new Set<() => void>();
+
+function publishSessionState(next: boolean): void {
+  if (sessionState === next) return;
+  sessionState = next;
+  sessionListeners.forEach((listener) => listener());
+}
+
+export function getAdminSessionState(): boolean | null {
+  return sessionState;
+}
+
+export function subscribeAdminSession(listener: () => void): () => void {
+  sessionListeners.add(listener);
+  return () => {
+    sessionListeners.delete(listener);
+  };
+}
 
 function takeLegacyAdminKey(): string {
   if (typeof window === 'undefined') return '';
@@ -20,10 +40,18 @@ export async function hasAdminSession(): Promise<boolean> {
   try {
     const existing = await fetch(`${API_BASE}/api/admin/session`, { cache: 'no-store' });
     const existingData = await existing.json().catch(() => ({}));
-    return Boolean(existing.ok && existingData?.hasSession);
+    const present = Boolean(existing.ok && existingData?.hasSession);
+    publishSessionState(present);
+    return present;
   } catch {
     return false;
   }
+}
+
+export async function operatorSessionActive(): Promise<boolean> {
+  if (isNativeProtectedSettingsReady()) return true;
+  if (sessionState !== null) return sessionState;
+  return hasAdminSession();
 }
 
 export async function primeAdminSession(adminKey?: string): Promise<void> {
@@ -44,10 +72,12 @@ export async function primeAdminSession(adminKey?: string): Promise<void> {
     throw new Error(data?.detail || data?.message || 'admin_session_failed');
   }
   hasPrimedSessionHint = true;
+  publishSessionState(true);
 }
 
 export async function clearAdminSession(): Promise<void> {
   hasPrimedSessionHint = false;
+  publishSessionState(false);
   if (typeof window !== 'undefined') {
     try {
       sessionStorage.removeItem('sb_admin_key');

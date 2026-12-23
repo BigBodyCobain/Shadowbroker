@@ -11,12 +11,12 @@ import Map, {
   Layer,
   MapRef,
   ViewState,
-  Popup,
   Marker,
   MapLayerMouseEvent,
   AttributionControl,
 } from 'react-map-gl/maplibre';
 import 'maplibre-gl/dist/maplibre-gl.css';
+import { HudAwarePopup as Popup } from '@/components/map/HudAwarePopup';
 import { createPortal } from 'react-dom';
 
 /** One consistent, local-time format for feed timestamps (sources mix GMT / +0000 / ISO). */
@@ -49,13 +49,14 @@ import {
 import { tinygsObjects } from '@/components/map/tinygsAltitude';
 import { attachTinygsGlobeNames } from '@/components/map/tinygsGlobeNames';
 import { useBasemapConfig } from '@/hooks/useBasemapConfig';
+import { useOperatorSession } from '@/hooks/useOperatorSession';
 import * as maplibregl from 'maplibre-gl';
 maplibregl.setWorkerUrl('/maplibre-gl-worker.mjs');
 import { AlertTriangle, Radio, Activity, Play, Satellite, ExternalLink, Info } from 'lucide-react';
 import WikiImage from '@/components/WikiImage';
 import FishingDestinationRoute from '@/components/map/FishingDestinationRoute';
 import { useTheme } from '@/lib/ThemeContext';
-import { PIN_CATEGORY_LABELS, PIN_CATEGORY_COLORS, type PinCategory } from '@/types/aiIntel';
+import { PIN_CATEGORY_LABELS, PIN_CATEGORY_COLORS, type AIIntelGeoJSON, type PinCategory } from '@/types/aiIntel';
 import { getAllPinIcons } from '@/components/map/pinIcons';
 import { AIIntelPinDetail } from '@/components/map/AIIntelPinDetail';
 import { PinLayerSelect } from '@/components/map/PinLayerSelect';
@@ -329,12 +330,6 @@ function parseTrailPoints(raw: unknown, kind: TrailKind): TrailPoint[] {
 function hasKnownRouteName(value?: string | null): boolean {
   const normalized = String(value || '').trim().toUpperCase();
   return Boolean(normalized && normalized !== 'UNKNOWN');
-}
-
-function flightHasKnownRoute(entity: ReturnType<typeof findSelectedEntity>, dynamicRoute: DynamicRoute | null): boolean {
-  if (!entity) return false;
-  if (dynamicRoute?.orig_loc && dynamicRoute?.dest_loc) return true;
-  return flightPayloadHasKnownRoute(entity);
 }
 
 function flightPayloadHasKnownRoute(entity: ReturnType<typeof findSelectedEntity>): boolean {
@@ -1027,15 +1022,16 @@ const MaplibreViewer = ({
   );
 
   // AI Intel layer — pins from connected AI agents and the AI co-pilot
+  const operatorSession = useOperatorSession();
   useEffect(() => {
-    if (!activeLayers.ai_intel) return;
+    if (!activeLayers.ai_intel || !operatorSession) return;
     let cancelled = false;
     const poll = async () => {
       try {
         const resp = await fetch(`${API_BASE}/api/ai/pins/geojson`);
         if (!resp.ok || cancelled) return;
-        const gj = await resp.json();
-        const pins = (gj.features || []).map((f: any) => ({
+        const gj: AIIntelGeoJSON = await resp.json();
+        const pins = (gj.features || []).map((f) => ({
           ...f.properties,
           lat: f.geometry?.coordinates?.[1],
           lng: f.geometry?.coordinates?.[0],
@@ -1046,7 +1042,7 @@ const MaplibreViewer = ({
     poll();
     const tid = setInterval(poll, 15_000); // poll every 15s
     return () => { cancelled = true; clearInterval(tid); };
-  }, [activeLayers.ai_intel, aiIntelRefreshTick]);
+  }, [activeLayers.ai_intel, aiIntelRefreshTick, operatorSession]);
   const aiIntelGeoJSON = useMemo(
     () => (activeLayers.ai_intel ? buildAIIntelGeoJSON(aiIntelPins, data) : null),
     [activeLayers.ai_intel, aiIntelPins, data],
@@ -1331,15 +1327,16 @@ const MaplibreViewer = ({
   }, [initializeMap, theme]);
 
   // Build a set of tracked icao24s to exclude from other flight layers
+  const trackedFlights = data?.tracked_flights;
   const trackedIcaoSet = useMemo(() => {
     const s = new Set<string>();
-    if (data?.tracked_flights) {
-      for (const t of data.tracked_flights) {
+    if (trackedFlights) {
+      for (const t of trackedFlights) {
         if (t.icao24) s.add(t.icao24.toLowerCase());
       }
     }
     return s;
-  }, [data?.tracked_flights]);
+  }, [trackedFlights]);
 
   // Satellite GeoJSON with interpolated positions
   const satellitesGeoJSON = useMemo(
@@ -1935,7 +1932,7 @@ const MaplibreViewer = ({
     }
 
     return { type: 'FeatureCollection' as const, features };
-  }, [selectedEntity, data, selectedTrailPoints, dynamicRoute, getSelectedEntityLiveCoords, interpTick]);
+  }, [selectedEntity, data, selectedTrailPoints, getSelectedEntityLiveCoords, interpTick]);
 
   // Predictive vector GeoJSON: dotted line projecting ~5 min ahead based on heading + speed
   // Skip when entity has a known route (origin+dest) — the route line already shows where it's going
@@ -1979,14 +1976,15 @@ const MaplibreViewer = ({
     return buildProximityRingsGeoJSON(currentLoc[1], currentLoc[0], [10, 50, 100]);
   }, [selectedEntity, data, getSelectedEntityLiveCoords, interpTick]);
 
+  const news = data?.news;
   const spreadAlerts = useMemo(() => {
-    if (!data?.news) return [];
+    if (!news) return [];
     // Limit visible alerts by zoom: at low zoom show only top threats,
     // at high zoom show more. Prevents map clutter with dozens of boxes.
     const maxAlerts = mapZoom < 4 ? 6 : mapZoom < 6 ? 10 : 16;
-    const sorted = [...data.news].sort((a, b) => (b.risk_score || 0) - (a.risk_score || 0));
+    const sorted = [...news].sort((a, b) => (b.risk_score || 0) - (a.risk_score || 0));
     return spreadAlertItems(sorted.slice(0, maxAlerts), mapZoom, dismissedAlerts);
-  }, [data?.news, mapZoom, dismissedAlerts]);
+  }, [news, mapZoom, dismissedAlerts]);
 
   // Globe: news stories sit on the ground as flat markers (a screen-space callout box would
   // hang off the planet into space); clicking one opens its callout.
@@ -6758,7 +6756,7 @@ const MaplibreViewer = ({
 
         {/* Power Plant click popup */}
         {selectedEntity?.type === 'power_plant' && (() => {
-            const pp = data?.power_plants?.find((_: any, i: number) => `pp-${i}` === selectedEntity.id);
+            const pp = data?.power_plants?.find((_, i) => `pp-${i}` === selectedEntity.id);
             if (!pp) return null;
             return (
                 <Popup
@@ -6805,7 +6803,7 @@ const MaplibreViewer = ({
         {/* VIIRS Change Node click popup */}
         {selectedEntity?.type === 'viirs_change_node' && (() => {
             const node = data?.viirs_change_nodes?.find(
-                (_: any, i: number) => `viirs-${i}` === selectedEntity.id
+                (_, i) => `viirs-${i}` === selectedEntity.id
             );
             if (!node) return null;
             const isLoss = node.mean_change_pct < 0;
@@ -7371,10 +7369,10 @@ const MaplibreViewer = ({
         {/* ── THREAT INTERCEPT — fullscreen intelligence dossier modal ── */}
         {(() => {
           if (selectedEntity?.type !== 'news' || !data?.news) return null;
-          const item = data.news.find((n: any) => {
-            const key = (n as any).alertKey || `${n.title}|${n.coords?.[0]},${n.coords?.[1]}`;
+          const item = data.news.find((n) => {
+            const key = n.alertKey || `${n.title}|${n.coords?.[0]},${n.coords?.[1]}`;
             return key === selectedEntity.id;
-          }) as any;
+          });
           if (!item) return null;
 
           const rs = item.risk_score ?? 0;
@@ -7388,8 +7386,8 @@ const MaplibreViewer = ({
             threatHex = '#22c55e'; threatColor = 'text-green-400'; borderColor = 'border-green-800'; bgHeaderColor = 'bg-green-950/50';
           }
 
-          const sent = item.sentiment as number | undefined;
-          const oScore = item.oracle_score as number | undefined;
+          const sent = item.sentiment;
+          const oScore = item.oracle_score;
           // Same tiers as the backend's machine assessment (oracle_service._build_assessment).
           const oTier = oScore != null ? (oScore >= 7 ? 'CRITICAL' : oScore >= 4 ? 'ELEVATED' : 'ROUTINE') : null;
           const oTierColor = oScore != null ? (oScore >= 7 ? 'text-red-400' : oScore >= 4 ? 'text-yellow-400' : 'text-cyan-300') : ''; // routine = neutral cyan, not an all-clear green
@@ -7398,10 +7396,10 @@ const MaplibreViewer = ({
           const sentBg = sent != null ? (sent < -0.1 ? 'bg-red-500/10 border-red-500/30' : sent > 0.1 ? 'bg-green-500/10 border-green-500/30' : 'bg-gray-500/10 border-gray-500/30') : '';
           const sentArrow = sent != null ? (sent < -0.1 ? '▼' : sent > 0.1 ? '▲' : '●') : '';
           const sentLabel = sent != null ? (sent < -0.1 ? 'NEGATIVE' : sent > 0.1 ? 'POSITIVE' : 'NEUTRAL') : '';
-          const pred = item.prediction_odds as any;
+          const pred = item.prediction_odds;
           // the cluster's article list includes the lead story itself; show only the others
-          const articles = ((item.articles as any[]) || []).filter(
-            (a: any) => !(a?.title === item.title && (a?.source || '') === (item.source || '')),
+          const articles = (item.articles || []).filter(
+            (a) => !(a?.title === item.title && (a?.source || '') === (item.source || '')),
           );
           const clusterCount = articles.length;
           const isBreaking = item.breaking === true;
@@ -7603,7 +7601,7 @@ const MaplibreViewer = ({
                         RELATED COVERAGE ({articles.length})
                       </div>
                       <div className="flex flex-col gap-1.5">
-                        {articles.map((sub: any, si: number) => {
+                        {articles.map((sub, si) => {
                           const subRs = sub.risk_score ?? 0;
                           const subColor = subRs >= 8 ? 'text-red-400' : subRs >= 6 ? 'text-orange-400' : subRs >= 4 ? 'text-yellow-400' : 'text-green-400';
                           return (

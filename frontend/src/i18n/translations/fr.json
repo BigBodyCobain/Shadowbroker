@@ -458,7 +458,7 @@
       "currentProvider": "Actif :",
       "done": "La voix est activée — maintenez Ctrl et parlez."
     },
-    "freshness": { "fresh": "direct", "stale": "vieillissant", "offline": "périmé", "unknown": "inconnu" },
+    "freshness": { "live": "direct", "aging": "vieillissant", "stale": "périmé", "unknown": "inconnu" },
     "turn": { "you": "OP", "sys": "SYS", "toolOk": "OK", "toolFail": "ÉCHEC", "faultLeadIn": "La voix a rencontré un problème :" },
     "states": {
       "optInRequired": "VOIX DÉSACTIVÉE",
