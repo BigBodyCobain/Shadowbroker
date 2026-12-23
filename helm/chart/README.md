@@ -38,23 +38,53 @@ helm install shadowbroker bjw-s-labs/app-template \
   -f values.yaml
 ```
 
+## Production defaults
+
+The chart ships with settings taken from what the containers need:
+
+| Setting               | Backend                                                                                         | Frontend                                                       |
+| --------------------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| Probes                | startup, readiness and liveness on `GET /api/health`, port 8000                                 | startup, readiness and liveness on `GET /`, port 3000          |
+| Startup allowance     | 180 s (the compose file allows 60 s plus retries)                                               | 60 s                                                           |
+| Resources             | requests 250m CPU and 1Gi, memory limit 4Gi                                                     | requests 50m CPU and 128Mi, memory limit 512Mi                 |
+| Root filesystem       | writable (the app writes under `/app`, and Tor and Chromium need scratch space)                 | read-only, with `/tmp` and `/app/.next/cache` on an `emptyDir` |
+| Privilege             | non-root user 1001, no privilege escalation, all capabilities dropped, `RuntimeDefault` seccomp | same                                                           |
+| Service account token | not mounted                                                                                     | not mounted                                                    |
+
+The memory limits match `docker-compose.yml`. No CPU limit is set, so pods are never throttled.
+
+### Upgrading from earlier chart versions
+
+These defaults change behaviour for an existing release:
+
+- Memory limits did not exist before. A backend that used more than 4Gi now restarts with `OOMKilled`. Raise `shadowbroker.controllers.backend.containers.main.resources.limits.memory` if your node needs more.
+- Probes did not exist before. A pod now receives traffic only after `/api/health` answers, and a backend that stops answering for two minutes is restarted.
+- The frontend root filesystem is read-only. A custom image that writes elsewhere needs another `shadowbroker.persistence` mount.
+- Pods no longer get a service account token. Neither service calls the Kubernetes API.
+
+To keep the old behaviour for one setting, override it in your values file, for example `resources: {}` or `probes.liveness.enabled: false`.
+
+## Argo CD
+
+`helm/examples/argocd-application.yaml` is an Argo CD `Application` that deploys this chart into the `shadowbroker` namespace with automated sync, pruning and self-heal. Apply it to the `argocd` namespace after creating the `shadowbroker-env` Secret described below, or leave the Secret out and the pods still start. Pin `targetRevision` to a tag or commit to stop following `main`. Put overrides under `spec.source.helm.valuesObject`.
+
 ## Configuration
 
 ### Backend Service
 
 The backend deployment runs with the following settings by default:
 
-| Parameter | Description | Default |
-|-----------|-------------|---------|
-| `controllers.backend.type` | Controller type | `deployment` |
-| `controllers.backend.strategy` | Update strategy | `RollingUpdate` |
-| `controllers.backend.rollingUpdate.unavailable` | Max unavailable during update | `1` |
-| `controllers.backend.containers.main.runAsUser` | Security context user | `1001` |
-| `controllers.backend.containers.main.runAsGroup` | Security context group | `1001` |
-| `controllers.backend.containers.main.image.repository` | Container image | `registry.gitlab.com/bigbodycobain/shadowbroker/backend` (or `ghcr.io/bigbodycobain/shadowbroker-backend`) |
-| `controllers.backend.containers.main.image.tag` | Container tag | `latest` |
-| `controllers.backend.service.type` | Service type | `ClusterIP` |
-| `controllers.backend.service.ports.http.port` | HTTP port | `8000` |
+| Parameter                                              | Description                   | Default                                                                                                    |
+| ------------------------------------------------------ | ----------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `controllers.backend.type`                             | Controller type               | `deployment`                                                                                               |
+| `controllers.backend.strategy`                         | Update strategy               | `RollingUpdate`                                                                                            |
+| `controllers.backend.rollingUpdate.unavailable`        | Max unavailable during update | `1`                                                                                                        |
+| `controllers.backend.containers.main.runAsUser`        | Security context user         | `1001`                                                                                                     |
+| `controllers.backend.containers.main.runAsGroup`       | Security context group        | `1001`                                                                                                     |
+| `controllers.backend.containers.main.image.repository` | Container image               | `registry.gitlab.com/bigbodycobain/shadowbroker/backend` (or `ghcr.io/bigbodycobain/shadowbroker-backend`) |
+| `controllers.backend.containers.main.image.tag`        | Container tag                 | `latest`                                                                                                   |
+| `controllers.backend.service.type`                     | Service type                  | `ClusterIP`                                                                                                |
+| `controllers.backend.service.ports.http.port`          | HTTP port                     | `8000`                                                                                                     |
 
 #### Backend Environment Variables
 
@@ -141,15 +171,15 @@ shadowbroker:
 
 The frontend deployment configuration:
 
-| Parameter | Description | Default |
-|-----------|-------------|---------|
-| `controllers.frontend.type` | Controller type | `deployment` |
-| `controllers.frontend.strategy` | Update strategy | `RollingUpdate` |
-| `controllers.frontend.rollingUpdate.unavailable` | Max unavailable during update | `1` |
-| `controllers.frontend.containers.main.runAsUser` | Security context user | `1001` |
-| `controllers.frontend.containers.main.runAsGroup` | Security context group | `1001` |
-| `controllers.frontend.containers.main.image.repository` | Container image | `registry.gitlab.com/bigbodycobain/shadowbroker/frontend` (or `ghcr.io/bigbodycobain/shadowbroker-frontend`) |
-| `controllers.frontend.containers.main.image.tag` | Container tag | `latest` |
+| Parameter                                               | Description                   | Default                                                                                                      |
+| ------------------------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `controllers.frontend.type`                             | Controller type               | `deployment`                                                                                                 |
+| `controllers.frontend.strategy`                         | Update strategy               | `RollingUpdate`                                                                                              |
+| `controllers.frontend.rollingUpdate.unavailable`        | Max unavailable during update | `1`                                                                                                          |
+| `controllers.frontend.containers.main.runAsUser`        | Security context user         | `1001`                                                                                                       |
+| `controllers.frontend.containers.main.runAsGroup`       | Security context group        | `1001`                                                                                                       |
+| `controllers.frontend.containers.main.image.repository` | Container image               | `registry.gitlab.com/bigbodycobain/shadowbroker/frontend` (or `ghcr.io/bigbodycobain/shadowbroker-frontend`) |
+| `controllers.frontend.containers.main.image.tag`        | Container tag                 | `latest`                                                                                                     |
 
 #### Frontend Environment Variables
 
@@ -157,12 +187,12 @@ The frontend deployment configuration:
 
 ### Service Configuration
 
-| Parameter | Description | Default |
-|-----------|-------------|---------|
-| `service.backend.type` | Service type | `ClusterIP` |
-| `service.backend.ports.http.port` | Backend HTTP port | `8000` |
-| `service.frontend.type` | Service type | `ClusterIP` |
-| `service.frontend.ports.http.port` | Frontend HTTP port | `3000` |
+| Parameter                          | Description        | Default     |
+| ---------------------------------- | ------------------ | ----------- |
+| `service.backend.type`             | Service type       | `ClusterIP` |
+| `service.backend.ports.http.port`  | Backend HTTP port  | `8000`      |
+| `service.frontend.type`            | Service type       | `ClusterIP` |
+| `service.frontend.ports.http.port` | Frontend HTTP port | `3000`      |
 
 ## Uninstall
 

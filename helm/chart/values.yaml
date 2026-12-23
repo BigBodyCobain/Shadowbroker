@@ -1,6 +1,13 @@
 shadowbroker:
-  controllers:
+  defaultPodOptions:
+    automountServiceAccountToken: false
+    securityContext:
+      fsGroup: 1001
+      fsGroupChangePolicy: OnRootMismatch
+      seccompProfile:
+        type: RuntimeDefault
 
+  controllers:
     backend:
       type: deployment
       strategy: RollingUpdate
@@ -11,16 +18,57 @@ shadowbroker:
           securityContext:
             runAsUser: 1001
             runAsGroup: 1001
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false
+            capabilities:
+              drop:
+                - ALL
           image:
             pullPolicy: Always
-            # GHCR (primary, public, auto-built on every push to main).
-            # GitLab fallback: registry.gitlab.com/bigbodycobain/shadowbroker/backend (requires auth + currently no CI builds it).
             repository: ghcr.io/bigbodycobain/shadowbroker-backend
             tag: latest
           envFrom:
             - secretRef:
                 name: shadowbroker-env
                 optional: true
+          probes:
+            startup:
+              enabled: true
+              custom: true
+              spec:
+                httpGet:
+                  path: /api/health
+                  port: 8000
+                periodSeconds: 5
+                timeoutSeconds: 5
+                failureThreshold: 36
+            readiness:
+              enabled: true
+              custom: true
+              spec:
+                httpGet:
+                  path: /api/health
+                  port: 8000
+                periodSeconds: 10
+                timeoutSeconds: 5
+                failureThreshold: 3
+            liveness:
+              enabled: true
+              custom: true
+              spec:
+                httpGet:
+                  path: /api/health
+                  port: 8000
+                periodSeconds: 20
+                timeoutSeconds: 10
+                failureThreshold: 6
+          resources:
+            requests:
+              cpu: 250m
+              memory: 1Gi
+            limits:
+              memory: 4Gi
 
     frontend:
       type: deployment
@@ -32,15 +80,65 @@ shadowbroker:
           securityContext:
             runAsUser: 1001
             runAsGroup: 1001
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
           image:
             pullPolicy: Always
-            # GHCR (primary, public, auto-built on every push to main).
-            # GitLab fallback: registry.gitlab.com/bigbodycobain/shadowbroker/frontend (requires auth + currently no CI builds it).
             repository: ghcr.io/bigbodycobain/shadowbroker-frontend
             tag: latest
-
           env:
-            BACKEND_URL: 'http://shadowbroker-backend.shadowbroker.svc.cluster.local:8000'
+            BACKEND_URL: "http://shadowbroker-backend.shadowbroker.svc.cluster.local:8000"
+          probes:
+            startup:
+              enabled: true
+              custom: true
+              spec:
+                httpGet:
+                  path: /
+                  port: 3000
+                periodSeconds: 5
+                timeoutSeconds: 5
+                failureThreshold: 12
+            readiness:
+              enabled: true
+              custom: true
+              spec:
+                httpGet:
+                  path: /
+                  port: 3000
+                periodSeconds: 10
+                timeoutSeconds: 5
+                failureThreshold: 3
+            liveness:
+              enabled: true
+              custom: true
+              spec:
+                httpGet:
+                  path: /
+                  port: 3000
+                periodSeconds: 20
+                timeoutSeconds: 5
+                failureThreshold: 6
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+
+  persistence:
+    frontend-tmp:
+      type: emptyDir
+      advancedMounts:
+        frontend:
+          main:
+            - path: /tmp
+            - path: /app/.next/cache
+              subPath: next-cache
 
   service:
     backend:
