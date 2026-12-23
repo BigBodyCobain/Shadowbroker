@@ -25,6 +25,8 @@ _SLOW_LAYER_KEYS: frozenset[str] = frozenset(
         "uap_sightings",
         "malware_c2",
         "cyber_threats",
+        "ransomware_live",
+        "threat_families",
         "scm_suppliers",
         "telegram_osint",
         "gt_risk",
@@ -115,6 +117,18 @@ def _slow_fetch(key: str) -> None:
 
         fetch_cyber_threats()
         logger.info("Cyber threats loaded (layer enabled)")
+        return
+    if key == "ransomware_live":
+        from services.fetchers.ransomware_live import fetch_ransomware_victims
+
+        fetch_ransomware_victims()
+        logger.info("Ransomware victims loaded (layer enabled)")
+        return
+    if key == "threat_families":
+        from services.fetchers.threatfox import fetch_threat_families
+
+        fetch_threat_families()
+        logger.info("Threat families loaded (layer enabled)")
         return
     if key == "scm_suppliers":
         from services.scm.suppliers import fetch_scm_suppliers

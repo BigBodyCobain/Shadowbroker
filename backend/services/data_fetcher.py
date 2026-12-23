@@ -105,6 +105,8 @@ from services.fetchers.traffic_incidents import fetch_traffic_incidents  # noqa:
 from services.fetchers.sar_catalog import fetch_sar_catalog  # noqa: F401
 from services.fetchers.sar_products import fetch_sar_products  # noqa: F401
 from services.fetchers.malware import fetch_malware_threats  # noqa: F401
+from services.fetchers.ransomware_live import fetch_ransomware_victims  # noqa: F401
+from services.fetchers.threatfox import fetch_threat_families  # noqa: F401
 from services.fetchers.telegram_osint import fetch_telegram_osint  # noqa: F401
 from services.fetchers.cyber_status import fetch_cyber_threats  # noqa: F401
 from services.scm.suppliers import fetch_scm_suppliers  # noqa: F401
@@ -490,6 +492,8 @@ def update_slow_data():
         fetch_fishing_activity,
         fetch_power_plants,
         fetch_malware_threats,
+        fetch_ransomware_victims,
+        fetch_threat_families,
         fetch_cyber_threats,
         fetch_scm_suppliers,
     ]
