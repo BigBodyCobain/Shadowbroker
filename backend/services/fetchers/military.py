@@ -81,6 +81,31 @@ def _enrich_country(icao_hex: str, flag: str) -> tuple[str, str]:
     return flag or "Military Asset", ""
 
 
+def _type_pattern(*codes: str) -> "re.Pattern[str]":
+    alternation = "|".join(re.escape(c) for c in codes)
+    return re.compile(rf"(?<![A-Z0-9])(?:{alternation})(?!\d)")
+
+
+_TANKER_TYPES = _type_pattern("K35", "K46", "A33", "A332", "A330MRTT", "YY20")
+_FIGHTER_TYPES = _type_pattern(
+    "F16", "F35", "F22", "F15", "F18", "T38", "T6", "A10",
+    "J10", "J11", "J15", "J16", "J20", "JF17",
+    "SU27", "SU30", "SU35", "SU57", "MIG29", "MIG31",
+    "F15J", "F2", "IDF", "FA50", "KF21",
+)
+_BOMBER_TYPES = _type_pattern("TU95", "TU160", "TU22")
+_CARGO_TYPES = _type_pattern(
+    "C17", "C5", "C130", "C30", "A400", "V22",
+    "Y20", "Y9", "Y8", "C2",
+    "IL76", "AN124", "AN12",
+)
+_RECON_TYPES = _type_pattern(
+    "P8", "E3", "E8", "U2",
+    "KJ500", "KJ200", "GX11", "P1", "E767", "E2K", "E2C",
+    "A50", "TU214R", "IL20",
+)
+
+
 _ROTORCRAFT_EMITTER_CATEGORY = "A7"
 _MILITARY_HELI_DESIGNATOR = re.compile(r"^H(?!25)\d")
 
@@ -95,32 +120,15 @@ def _classify_military_type(raw_model: str, emitter_category: str = "") -> str:
     model = raw_model.upper().replace("-", "").replace(" ", "")
     if _is_helicopter(model, emitter_category):
         return "heli"
-    if any(k in model for k in [
-        "K35", "K46", "A33", "YY20",
-    ]):
+    if _TANKER_TYPES.search(model):
         return "tanker"
-    if any(k in model for k in [
-        "F16", "F35", "F22", "F15", "F18", "T38", "T6", "A10",
-        "J10", "J11", "J15", "J16", "J20", "JF17",
-        "SU27", "SU30", "SU35", "SU57", "MIG29", "MIG31",
-        "F15J", "F2", "IDF", "FA50", "KF21",
-    ]):
+    if _FIGHTER_TYPES.search(model):
         return "fighter"
-    if any(k in model for k in [
-        "TU95", "TU160", "TU22",
-    ]):
+    if _BOMBER_TYPES.search(model):
         return "bomber"
-    if any(k in model for k in [
-        "C17", "C5", "C130", "C30", "A400", "V22",
-        "Y20", "Y9", "Y8", "C2",
-        "IL76", "AN124", "AN12",
-    ]):
+    if _CARGO_TYPES.search(model):
         return "cargo"
-    if any(k in model for k in [
-        "P8", "E3", "E8", "U2",
-        "KJ500", "KJ200", "GX11", "P1", "E767", "E2K", "E2C",
-        "A50", "TU214R", "IL20",
-    ]):
+    if _RECON_TYPES.search(model):
         return "recon"
     return "default"
 
