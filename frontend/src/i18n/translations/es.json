@@ -486,5 +486,24 @@
     "shortcut": {
       "desc": "Mantenga presionado para hablar (consola de voz)"
     }
+  },
+  "santa": {
+    "title": "Rastreador de Papá Noel",
+    "waiting": "Preparándose en el taller",
+    "flying": "En camino",
+    "delivering": "Repartiendo regalos",
+    "returning": "De vuelta a casa",
+    "northPole": "Polo Norte",
+    "takeoffIn": "Papá Noel despega en",
+    "takeoff": "Despegue",
+    "now": "Ahora en",
+    "lastStop": "Última parada",
+    "nextStop": "Próxima parada",
+    "presents": "Regalos entregados",
+    "cities": "Ciudades visitadas",
+    "speed": "Velocidad",
+    "find": "Buscar a Papá Noel",
+    "hide": "Ocultar",
+    "close": "Cerrar"
   }
 }

@@ -221,6 +221,7 @@ import { MediaWindows, openLiveTvWindow, openRadioWindow } from '@/components/Me
 import { openMediaWindow } from '@/lib/mediaWindows';
 import { getLiveDataBounds } from '@/lib/liveDataViewport';
 import { MeasurementLayers } from '@/components/map/layers/MeasurementLayers';
+import { SantaSeason } from '@/components/map/santa/SantaSeason';
 import { sameEntityId } from '@/components/map/featureIds';
 import { buildCctvProxyUrl } from '@/lib/cctvProxy';
 import { sanitizeSubmarineCables } from '@/lib/submarineCables';
@@ -7935,6 +7936,7 @@ const MaplibreViewer = ({
         )}
 
         <MeasurementLayers measurePoints={measurePoints} />
+        <SantaSeason map={mapForHook?.getMap() ?? null} clicksPassThrough={Boolean(measureMode || sarAoiDropMode || pinPlacementMode)} />
       </Map>
       )}
     </div>

@@ -467,5 +467,24 @@
       "quotaCapped": "$ PLAFOND"
     },
     "shortcut": { "desc": "Maintenir pour parler (console vocale)" }
+  },
+  "santa": {
+    "title": "Suivi du Père Noël",
+    "waiting": "En préparation à l'atelier",
+    "flying": "En route",
+    "delivering": "Distribue les cadeaux",
+    "returning": "Sur le retour",
+    "northPole": "Pôle Nord",
+    "takeoffIn": "Le Père Noël décolle dans",
+    "takeoff": "Décollage",
+    "now": "Actuellement à",
+    "lastStop": "Dernier arrêt",
+    "nextStop": "Prochain arrêt",
+    "presents": "Cadeaux livrés",
+    "cities": "Villes visitées",
+    "speed": "Vitesse",
+    "find": "Trouver le Père Noël",
+    "hide": "Masquer",
+    "close": "Fermer"
   }
 }
