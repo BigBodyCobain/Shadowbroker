@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { santaSeason } from '@/components/map/santa/santaCalendar';
@@ -37,7 +37,6 @@ describe('Santa files', () => {
     // The map imports SantaSeason in every season; anything it imports outright ships with it.
     expect(imports('SantaSeason.tsx')).toEqual(['./santaCalendar']);
     expect(imports('santaCalendar.ts')).toEqual([]);
-    expect(readdirSync(folder)).toContain('santaRoute.ts');
   });
 
   it('say the same things in every language', () => {

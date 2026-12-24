@@ -152,6 +152,8 @@ function SantaAndSleigh() {
 
 /** Where the sleigh sits in the drawing: this point stays on his true position. */
 export const SLEIGH_AT = { x: 0.15, y: 0.74 };
+/** The drawing's height as a share of its width. */
+export const SHAPE = 140 / 484;
 /** How far the team reaches ahead of that point, as a share of the drawing's width. */
 export const TEAM_REACH = 0.8;
 
@@ -193,7 +195,7 @@ export const SANTA_CSS = `
 /* above ship and city labels, below popups and the news callouts (120 and up): he never hides an alert */
 .sb-santa-marker { z-index: 100; width: 0; height: 0; pointer-events: none; }
 :where(.maplibregl-popup) { z-index: 110; }
-.sb-santa-turn { position: absolute; width: var(--sb-santa-size, 320px); left: calc(var(--sb-santa-size, 320px) * -0.15); top: calc(var(--sb-santa-size, 320px) * -0.214); transform: var(--sb-santa-pose, none); transition: transform 0.9s cubic-bezier(0.4, 0, 0.2, 1); }
+.sb-santa-turn { position: absolute; width: var(--sb-santa-size, 320px); transform: var(--sb-santa-pose, none); transition: transform 0.9s cubic-bezier(0.4, 0, 0.2, 1); }
 .sb-santa-art { display: block; width: 100%; height: auto; overflow: visible; cursor: pointer; will-change: transform; animation: sb-santa-bob 3.4s ease-in-out infinite; }
 .sb-santa-art > g { pointer-events: visiblePainted; }
 .sb-santa-turn[data-through='true'] .sb-santa-art > g, .sb-santa-art > g[pointer-events='none'] { pointer-events: none; }

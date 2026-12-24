@@ -32,7 +32,7 @@ vi.mock('react-map-gl/maplibre', () => ({
 }));
 
 import { I18nProvider } from '@/i18n';
-import { santaPose } from '@/components/map/santa/SantaMarker';
+import { santaPose, santaSpot } from '@/components/map/santa/SantaMarker';
 import SantaLayer from '@/components/map/santa/SantaLayer';
 import { SANTA_CITIES } from '@/components/map/santa/santaRoute';
 
@@ -94,6 +94,7 @@ describe('Santa on the map', () => {
     act(() => void vi.setSystemTime(new Date('2026-12-24T23:20:00Z')));
     act(() => void vi.advanceTimersByTime(1000));
     fireEvent.click(screen.getByText('Santa tracker'));
+    act(() => void vi.advanceTimersByTime(20));
     expect(map.flyTo).toHaveBeenCalledTimes(1);
     expect(screen.getByText('Presents delivered')).toBeTruthy();
     expect(screen.getByText('Next stop')).toBeTruthy();
@@ -209,6 +210,28 @@ describe('Santa on the map', () => {
     for (let a = 0; a < 360; a += 5) {
       const { tilt } = santaPose(Math.cos((a * Math.PI) / 180), Math.sin((a * Math.PI) / 180), false);
       expect(Math.abs(tilt)).toBeLessThan(80);
+    }
+  });
+
+  it('is brought into view clear of the panels, whichever way he flies', () => {
+    const box = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom });
+    // Measured on the page: the open card, the dock and the side columns at each size.
+    const screens = [
+      { view: box(0, 0, 1280, 720), size: 400, panels: [box(465, 96, 815, 333), box(288, 573, 945, 688), box(32, 96, 312, 680), box(920, 96, 1238, 688)] },
+      { view: box(0, 0, 1600, 900), size: 490, panels: [box(625, 96, 975, 333), box(393, 753, 1127, 868), box(32, 96, 336, 860), box(1184, 96, 1558, 868)] },
+      { view: box(0, 0, 390, 844), size: 246, panels: [box(20, 492, 370, 766), box(0, 785, 390, 844)] },
+      { view: box(0, 0, 844, 390), size: 246, panels: [box(482, 144, 832, 378), box(0, 0, 60, 390)] },
+    ];
+    for (const { view, size, panels } of screens) {
+      for (let turn = 0; turn < 360; turn += 15) {
+        const { x, y } = santaSpot(view, panels, size, (turn * Math.PI) / 180);
+        const half = size * 0.22;
+        const name = `${view.right}x${view.bottom} heading ${turn}`;
+        expect(x - half >= view.left && x + half <= view.right && y - half >= view.top && y + half <= view.bottom, name).toBe(true);
+        for (const p of panels) {
+          expect(x - half < p.right && x + half > p.left && y - half < p.bottom && y + half > p.top, name).toBe(false);
+        }
+      }
     }
   });
 });

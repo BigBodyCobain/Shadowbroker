@@ -3,26 +3,21 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import * as maplibregl from 'maplibre-gl';
+import { hudRects } from '@/components/map/hudRects';
+import type { Rect } from '@/components/map/popupAvoidance';
 import { santaAt, type SantaTrip } from './santaRoute';
-import { SantaSleigh, SLEIGH_AT, TEAM_REACH } from './SantaSleigh';
+import { SantaSleigh, SHAPE, SLEIGH_AT, TEAM_REACH } from './SantaSleigh';
 
 const RAD = Math.PI / 180;
 /** The team is already drawn climbing by about this much. */
 const DRAWN_CLIMB = 7;
 const STEEPEST = 62;
 
-export type SantaLayout = 'wide' | 'phone' | 'sideways';
-
-/** The same sizes the styles in SantaSleigh.tsx switch at. */
-export function santaLayout(map: maplibregl.Map): SantaLayout {
-  const { clientWidth: w, clientHeight: h } = map.getContainer();
-  if (h <= 520 && w >= 560) return 'sideways';
-  return w <= 820 || h <= 520 ? 'phone' : 'wide';
-}
-
 /** Width of the drawing: bigger as you zoom in, smaller on a phone. */
 export function sleighSize(map: maplibregl.Map, zoom: number): number {
-  const [small, large] = santaLayout(map) === 'wide' ? [340, 540] : [210, 330];
+  const { clientWidth, clientHeight } = map.getContainer();
+  // The same sizes the styles in SantaSleigh.tsx switch at.
+  const [small, large] = clientWidth <= 820 || clientHeight <= 520 ? [210, 330] : [340, 540];
   return Math.round(small + (large - small) * Math.min(1, Math.max(0, (zoom - 2) / 4)));
 }
 
@@ -34,18 +29,51 @@ export function santaPose(dx: number, dy: number, wasFlipped: boolean): { flip: 
   return { flip, tilt: -Math.max(-STEEPEST, Math.min(STEEPEST, climb - DRAWN_CLIMB)) };
 }
 
-/** Fly to him, leaving room for the open card and for the team ahead of the sleigh. */
+/**
+ * Where on screen to bring the sleigh, as a point in `view`. The sleigh itself always lands clear
+ * of the panels; the team runs under as few of them as it can, and is otherwise kept centred.
+ */
+export function santaSpot(view: Rect, panels: Rect[], size: number, course: number): { x: number; y: number } {
+  const [dx, dy] = [Math.sin(course), -Math.cos(course)];
+  const reach = size * TEAM_REACH;
+  const ideal = {
+    x: (view.left + view.right - dx * reach) / 2,
+    y: (view.top + view.bottom - dy * reach) / 2,
+  };
+  const covered = (x: number, y: number, half: number) =>
+    x - half < view.left || x + half > view.right || y - half < view.top || y + half > view.bottom ||
+    panels.some((p) => x - half < p.right && x + half > p.left && y - half < p.bottom && y + half > p.top);
+
+  const sleigh = size * 0.22;
+  let best = ideal;
+  let bestCost = Infinity;
+  for (let x = view.left + sleigh; x <= view.right - sleigh; x += 12) {
+    for (let y = view.top + sleigh; y <= view.bottom - sleigh; y += 12) {
+      if (covered(x, y, sleigh)) continue;
+      let cost = Math.hypot(x - ideal.x, y - ideal.y);
+      for (const along of [0.4, 0.6, 0.8, 1]) {
+        if (covered(x + dx * reach * along, y + dy * reach * along, size * 0.06)) cost += 200;
+      }
+      if (cost < bestCost) [best, bestCost] = [{ x, y }, cost];
+    }
+  }
+  return best;
+}
+
+/** Fly to him, once the card this click may have opened is on screen to be measured. */
 export function flyToSanta(map: maplibregl.Map, trip: SantaTrip): void {
-  const santa = santaAt(trip, Date.now());
-  const zoom = Math.max(3.2, Math.min(map.getZoom(), 5));
-  const clear = { wide: [0, 100], phone: [0, -110], sideways: [-150, 0] }[santaLayout(map)];
-  const ahead = (sleighSize(map, zoom) * TEAM_REACH) / 2;
-  const course = (santa.heading - map.getBearing()) * RAD;
-  map.flyTo({
-    center: [santa.lng, santa.lat],
-    zoom,
-    offset: [clear[0] - Math.sin(course) * ahead, clear[1] + Math.cos(course) * ahead],
-    duration: 2600,
+  requestAnimationFrame(() => {
+    const santa = santaAt(trip, Date.now());
+    const zoom = Math.max(3.2, Math.min(map.getZoom(), 5));
+    const view = map.getContainer().getBoundingClientRect();
+    const notices = [...document.querySelectorAll('.sb-scalebar, .sb-offline-toast')].map((el) => el.getBoundingClientRect());
+    const spot = santaSpot(view, [...hudRects(), ...notices], sleighSize(map, zoom), (santa.heading - map.getBearing()) * RAD);
+    map.flyTo({
+      center: [santa.lng, santa.lat],
+      zoom,
+      offset: [spot.x - (view.left + view.right) / 2, spot.y - (view.top + view.bottom) / 2],
+      duration: 2600,
+    });
   });
 }
 
@@ -176,7 +204,11 @@ export function SantaMarker({
     <div
       className="sb-santa-turn"
       data-through={clicksPassThrough}
-      style={{ transformOrigin: `${SLEIGH_AT.x * 100}% ${SLEIGH_AT.y * 100}%` }}
+      style={{
+        left: `calc(var(--sb-santa-size, 320px) * ${-SLEIGH_AT.x})`,
+        top: `calc(var(--sb-santa-size, 320px) * ${-SLEIGH_AT.y * SHAPE})`,
+        transformOrigin: `${SLEIGH_AT.x * 100}% ${SLEIGH_AT.y * 100}%`,
+      }}
     >
       <SantaSleigh label={label} />
     </div>,
