@@ -238,7 +238,7 @@ export const SANTA_CSS = `
 .sb-santa-button[data-off='true'] { min-height: 28px; width: 28px; padding: 0; justify-content: center; border-color: rgba(148, 163, 184, 0.3); background: rgba(8, 16, 30, 0.7); color: #94a3b8; box-shadow: none; }
 .sb-santa-button[data-off='true']:hover { color: #fff; }
 .sb-santa-button:focus-visible, .sb-santa-action:focus-visible, .sb-santa-close:focus-visible { outline: 2px solid #ffd34d; outline-offset: 2px; }
-.sb-santa-card { display: flex; flex-direction: column; gap: 7px; width: 350px; max-width: calc(100vw - 24px); padding: 12px 14px; border-radius: 12px; border: 1px solid rgba(255, 211, 77, 0.4); background: rgba(8, 16, 30, 0.95); color: #fff; box-shadow: 0 16px 40px -14px rgba(0, 0, 0, 0.9); }
+.sb-santa-card { display: flex; flex-direction: column; gap: 7px; width: 350px; max-width: calc(100vw - 24px); padding: 12px 14px; border-radius: 12px; border: 1px solid rgba(255, 211, 77, 0.4); background: #08101e; color: #fff; box-shadow: 0 16px 40px -14px rgba(0, 0, 0, 0.9); }
 .sb-santa-close { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; color: #cbd5e1; cursor: pointer; }
 .sb-santa-close:hover { color: #fff; background: rgba(255, 255, 255, 0.1); }
 .sb-santa-action { flex: 1; min-height: 32px; border-radius: 8px; border: 1px solid rgba(255, 211, 77, 0.5); background: rgba(255, 211, 77, 0.14); color: #ffe08a; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; cursor: pointer; }
