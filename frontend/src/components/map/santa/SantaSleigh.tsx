@@ -221,7 +221,8 @@ export const SANTA_CSS = `
 .sb-santa-hat { transform-origin: 6px -48px; animation: sb-santa-hat 1.1s ease-in-out infinite; }
 .sb-santa-nose { transform-box: fill-box; transform-origin: center; animation: sb-santa-nose 1.6s ease-in-out infinite; }
 .sb-santa-spark { animation: sb-santa-spark 2.6s linear infinite; }
-.sb-santa-panel { position: absolute; top: 96px; left: 50%; z-index: 30; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
+/* above him and every callout on the map, under the pin form */
+.sb-santa-panel { position: absolute; top: 96px; left: 50%; z-index: 400; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
 .sb-santa-panel > * { pointer-events: auto; }
 .sb-santa-button { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 14px; border-radius: 999px; border: 1px solid rgba(255, 211, 77, 0.55); background: linear-gradient(180deg, #a3141b, #6e0c12); color: #fff; font-size: 11px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; white-space: nowrap; box-shadow: 0 6px 20px -8px rgba(0, 0, 0, 0.9); cursor: pointer; }
 .sb-santa-button:hover { border-color: #ffd34d; }

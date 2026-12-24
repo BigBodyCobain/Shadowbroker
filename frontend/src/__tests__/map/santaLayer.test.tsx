@@ -3,9 +3,12 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 
-const marker = vi.hoisted(() => ({ setLngLat: vi.fn(), addTo: vi.fn(), remove: vi.fn() }));
+const marker = vi.hoisted(() => ({ setLngLat: vi.fn(), addTo: vi.fn(), remove: vi.fn(), element: null as HTMLElement | null }));
 vi.mock('maplibre-gl', () => ({
   Marker: class {
+    constructor(options: { element: HTMLElement }) {
+      marker.element = options.element;
+    }
     setLngLat = (at: unknown) => (marker.setLngLat(at), this);
     addTo = (map: unknown) => (marker.addTo(map), this);
     remove = marker.remove;
@@ -16,6 +19,7 @@ vi.mock('react-map-gl/maplibre', () => ({
   Layer: () => null,
 }));
 
+import { I18nProvider } from '@/i18n';
 import SantaLayer from '@/components/map/santa/SantaLayer';
 import { SANTA_CITIES } from '@/components/map/santa/santaRoute';
 
@@ -84,5 +88,41 @@ describe('Santa on the map', () => {
     expect(marker.addTo).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText('Santa tracker'));
     expect(marker.addTo).toHaveBeenCalled();
+  });
+
+  it('opens his card when clicked, without clicking the map under him', () => {
+    vi.setSystemTime(new Date('2026-12-24T23:20:00Z'));
+    render(<SantaLayer map={map} clicksPassThrough={false} />);
+    const canvas = document.createElement('div');
+    const mapClick = vi.fn();
+    canvas.addEventListener('click', mapClick);
+    canvas.append(marker.element!);
+    host.append(canvas);
+    const sleigh = marker.element!.querySelector('svg')!;
+
+    fireEvent.pointerDown(sleigh, { clientX: 10, clientY: 10 });
+    fireEvent.click(sleigh, { clientX: 90, clientY: 10 });
+    expect(screen.queryByText('Next stop')).toBeNull(); // that was a drag
+
+    fireEvent.pointerDown(sleigh, { clientX: 10, clientY: 10 });
+    fireEvent.click(sleigh, { clientX: 11, clientY: 10 });
+    expect(screen.getByText('Next stop')).toBeTruthy();
+    expect(mapClick).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(screen.getByText('Find Santa'), { key: 'Escape' });
+    expect(screen.queryByText('Next stop')).toBeNull();
+  });
+
+  it('writes times, numbers and speeds the way each language does', () => {
+    localStorage.setItem('sb_locale', 'fa');
+    vi.setSystemTime(new Date('2026-12-24T23:20:00Z'));
+    render(
+      <I18nProvider>
+        <SantaLayer map={map} clicksPassThrough={false} />
+      </I18nProvider>,
+    );
+    fireEvent.click(host.querySelector('.sb-santa-button')!);
+    const visited = host.querySelector('.sb-santa-card bdi[dir="ltr"]')!;
+    expect(visited.textContent).toMatch(/^[۰-۹]+ \/ ۲۴۳$/);
   });
 });

@@ -49,6 +49,14 @@ function pose(map: maplibregl.Map, lng: number, lat: number, heading: number): {
 const clock = (ms: number, locale: string) =>
   new Date(ms).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' });
 
+/** A number with its unit the way each language writes it: "6h", "8,261 mph". */
+const amount = (value: number, unit: string, locale: string) =>
+  new Intl.NumberFormat(locale, {
+    style: 'unit',
+    unit,
+    unitDisplay: unit.includes('per') ? 'short' : 'narrow',
+  }).format(value);
+
 export default function SantaLayer({ map, clicksPassThrough }: { map: maplibregl.Map; clicksPassThrough: boolean }) {
   const [trip] = useState<SantaTrip | null>(() => {
     const season = santaSeason(Date.now());
@@ -73,6 +81,26 @@ function SantaFlight({ map, trip, clicksPassThrough }: { map: maplibregl.Map; tr
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
+
+  // Clicking him opens his card and nothing else. The map listens on an element around this
+  // one, so the click has to stop here or it would also pick whatever he is flying over.
+  // Presses still go through: a drag that starts on the sleigh moves the map as usual.
+  useEffect(() => {
+    let pressed = [0, 0];
+    const press = (e: PointerEvent) => {
+      pressed = [e.clientX, e.clientY];
+    };
+    const click = (e: MouseEvent) => {
+      e.stopPropagation();
+      if (Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) < 6) setOpen(true);
+    };
+    holder.addEventListener('pointerdown', press);
+    holder.addEventListener('click', click);
+    return () => {
+      holder.removeEventListener('pointerdown', press);
+      holder.removeEventListener('click', click);
+    };
+  }, [holder]);
 
   // The sleigh itself: placed about 30 times a second, straight on the map marker.
   useEffect(() => {
@@ -148,8 +176,10 @@ function SantaFlight({ map, trip, clicksPassThrough }: { map: maplibregl.Map; tr
 
   const until = (ms: number) => {
     const minutes = Math.max(0, Math.ceil((ms - now) / 60_000));
-    return minutes >= 60 ? `${Math.floor(minutes / 60)}h\u00a0${minutes % 60}m` : `${minutes}m`;
+    const inMinutes = amount(minutes % 60, 'minute', locale);
+    return minutes >= 60 ? `${amount(Math.floor(minutes / 60), 'hour', locale)}\u00a0${inMinutes}` : inMinutes;
   };
+  const total = trip.stops[trip.stops.length - 1].places;
   // Several stops in one country read as a single visit.
   const stillThere = santa.phase === 'delivering' || santa.next?.country === santa.last.country;
   const status = {
@@ -161,8 +191,8 @@ function SantaFlight({ map, trip, clicksPassThrough }: { map: maplibregl.Map; tr
 
   const speed =
     unit === 'mi'
-      ? `${Math.round(santa.speedKmh / 1.609344).toLocaleString(locale)} mph`
-      : `${santa.speedKmh.toLocaleString(locale)} km/h`;
+      ? amount(Math.round(santa.speedKmh / 1.609344), 'mile-per-hour', locale)
+      : amount(santa.speedKmh, 'kilometer-per-hour', locale);
 
   const onButton = () => {
     if (hidden) setOff(false);
@@ -207,21 +237,13 @@ function SantaFlight({ map, trip, clicksPassThrough }: { map: maplibregl.Map; tr
       )}
       {!hidden &&
         createPortal(
-          <div
-            className="sb-santa-turn"
-            data-through={clicksPassThrough}
-            onClick={(e) => {
-              if (!(e.target instanceof Element) || !e.target.closest('g')) return;
-              e.stopPropagation();
-              setOpen(true);
-            }}
-          >
+          <div className="sb-santa-turn" data-through={clicksPassThrough}>
             <SantaSleigh label={t('santa.title')} />
           </div>,
           holder,
         )}
       {createPortal(
-        <div className="sb-santa-panel hud-zone font-mono">
+        <div className="sb-santa-panel hud-zone font-mono" onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}>
           <button type="button" className="sb-santa-button" data-off={hidden} aria-expanded={open && !hidden} onClick={onButton}>
             <Gift size={14} aria-hidden="true" />
             <span>
@@ -239,9 +261,9 @@ function SantaFlight({ map, trip, clicksPassThrough }: { map: maplibregl.Map; tr
               {santa.phase === 'waiting'
                 ? row(t('santa.takeoff'), clock(trip.takeoff, locale))
                 : row(t(stillThere ? 'santa.now' : 'santa.lastStop'), place(santa.last))}
-              {santa.nextCountry && row(t('santa.nextStop'), `${place(santa.nextCountry)} · ${until(santa.nextCountry.arrive)}`)}
+              {santa.nextCountry && row(t('santa.nextStop'), <><bdi>{place(santa.nextCountry)}</bdi> · <bdi>{until(santa.nextCountry.arrive)}</bdi></>)}
               {row(t('santa.presents'), santa.delivered.toLocaleString(locale))}
-              {row(t('santa.places'), `${santa.done} / ${trip.stops[trip.stops.length - 1].places}`)}
+              {row(t('santa.places'), <bdi dir="ltr">{`${santa.done.toLocaleString(locale)} / ${total.toLocaleString(locale)}`}</bdi>)}
               {santa.speedKmh > 0 && row(t('santa.speed'), speed)}
               <div className="mt-1 flex gap-2">
                 <button type="button" className="sb-santa-action" onClick={find}>
