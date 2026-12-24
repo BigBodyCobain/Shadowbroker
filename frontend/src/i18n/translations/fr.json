@@ -474,10 +474,11 @@
     "flying": "En route",
     "delivering": "Distribue les cadeaux",
     "returning": "Sur le retour",
+    "home": "Rentré jusqu'à l'an prochain",
     "northPole": "Pôle Nord",
     "takeoffIn": "Le Père Noël décolle dans",
     "takeoff": "Décollage",
-    "now": "Actuellement à",
+    "now": "Pays actuel",
     "lastStop": "Dernier arrêt",
     "nextStop": "Prochain arrêt",
     "presents": "Cadeaux livrés",
@@ -485,6 +486,8 @@
     "speed": "Vitesse",
     "find": "Trouver le Père Noël",
     "hide": "Masquer",
+    "show": "Afficher le Père Noël",
+    "southKorea": "Corée du Sud",
     "close": "Fermer"
   }
 }

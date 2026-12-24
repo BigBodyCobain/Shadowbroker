@@ -1,9 +1,12 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { santaSeason } from '@/components/map/santa/santaCalendar';
 import {
   buildSantaTrip,
   christmasMidnight,
+  loadSantaTrip,
   santaAt,
-  santaSeason,
   santaTrail,
   SANTA_CITIES,
   TOTAL_PRESENTS,
@@ -25,7 +28,45 @@ describe('Santa season', () => {
   });
 });
 
+describe('Santa files', () => {
+  const folder = join(process.cwd(), 'src/components/map/santa');
+  const imports = (file: string) =>
+    [...readFileSync(join(folder, file), 'utf8').matchAll(/^import (?!type).*?from '(\.\/[^']+)'/gms)].map((m) => m[1]);
+
+  it('keep the city list out of what loads all year', () => {
+    // The map imports SantaSeason in every season; anything it imports outright ships with it.
+    expect(imports('SantaSeason.tsx')).toEqual(['./santaCalendar']);
+    expect(imports('santaCalendar.ts')).toEqual([]);
+    expect(readdirSync(folder)).toContain('santaRoute.ts');
+  });
+
+  it('say the same things in every language', () => {
+    const santa = (locale: string) =>
+      JSON.parse(readFileSync(join(process.cwd(), `src/i18n/translations/${locale}.json`), 'utf8')).santa as Record<string, string>;
+    const keys = Object.keys(santa('en')).sort();
+    for (const phase of ['waiting', 'flying', 'delivering', 'returning', 'home']) expect(keys).toContain(phase);
+    for (const locale of ['es', 'fr', 'zh-CN', 'fa']) {
+      expect(Object.keys(santa(locale)).sort(), locale).toEqual(keys);
+      for (const [key, text] of Object.entries(santa(locale))) expect(text.trim(), `${locale} ${key}`).not.toBe('');
+    }
+  });
+});
+
 describe('Santa trip', () => {
+  it('is the same trip when planned a few cities at a time', async () => {
+    const season = santaSeason(Date.UTC(2026, 11, 24, 12))!;
+    expect(await loadSantaTrip(season)).toEqual(buildSantaTrip(season));
+  });
+
+  it('ends at home, never still delivering', () => {
+    const t = trip(2026);
+    for (const late of [0, 59_000, 60 * MIN]) {
+      const s = santaAt(t, t.home + late);
+      expect(s.phase).toBe('home');
+      expect(s.delivered).toBe(TOTAL_PRESENTS);
+    }
+  });
+
   it('makes every stop once, in the hour after midnight there', () => {
     for (const year of YEARS) {
       const { stops, takeoff, home } = trip(year);

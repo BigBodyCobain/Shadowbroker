@@ -30,8 +30,8 @@ function Reindeer({ x, y, far, rudolph, beat }: { x: number; y: number; far?: bo
   return (
     <g transform={`translate(${x} ${y})`}>
       <g className="sb-santa-leap" style={{ animationDelay: `${d}s` }}>
-        <Leg x={-13} y={5} hind delay={d - 0.09} color={shade} />
-        <Leg x={12} y={5} delay={d - 0.09} color={shade} />
+        <Leg x={-13} y={5} hind delay={d - 0.08} color={shade} />
+        <Leg x={12} y={5} delay={d - 0.08} color={shade} />
         {/* tail, body, neck */}
         <path d="M-19 -5 q-7 -5 -5 2 q2 4 6 3z" fill="#f5e6d0" stroke={LINE} strokeWidth="1" />
         <path
@@ -150,6 +150,11 @@ function SantaAndSleigh() {
   );
 }
 
+/** Where the sleigh sits in the drawing: this point stays on his true position. */
+export const SLEIGH_AT = { x: 0.15, y: 0.74 };
+/** How far the team reaches ahead of that point, as a share of the drawing's width. */
+export const TEAM_REACH = 0.8;
+
 const TEAM = [
   { x: 188, y: 88 },
   { x: 250, y: 80 },
@@ -158,14 +163,14 @@ const TEAM = [
 ];
 const SPARKS = [
   [22, 96, 2.6, 0],
-  [8, 80, 1.8, 0.5],
-  [30, 118, 2.1, 0.9],
-  [14, 108, 1.5, 1.3],
-  [26, 70, 1.6, 1.7],
-  [6, 124, 2.3, 2.1],
+  [8, 80, 1.8, 0.48],
+  [30, 118, 2.1, 0.88],
+  [14, 108, 1.5, 1.28],
+  [26, 70, 1.6, 1.68],
+  [6, 124, 2.3, 2.08],
 ];
 
-export function SantaSleigh({ label }: { label: string }) {
+export const SantaSleigh = React.memo(function SantaSleigh({ label }: { label: string }) {
   return (
     <svg className="sb-santa-art" viewBox="0 0 484 140" role="img" aria-label={label}>
       <defs>
@@ -186,7 +191,7 @@ export function SantaSleigh({ label }: { label: string }) {
         ))}
       </g>
       {TEAM.map((p, i) => (
-        <Reindeer key={`far-${p.x}`} x={p.x + 10} y={p.y - 7} far beat={i * 0.11 + 0.2} />
+        <Reindeer key={`far-${p.x}`} x={p.x + 10} y={p.y - 7} far beat={i * 0.08 + 0.24} />
       ))}
       <SantaAndSleigh />
       {/* reins */}
@@ -195,38 +200,43 @@ export function SantaSleigh({ label }: { label: string }) {
         <path d="M111 81 C140 92 164 88 190 82 S250 78 314 66 S390 62 440 48" stroke="#e0b04a" strokeWidth="1.5" />
       </g>
       {TEAM.map((p, i) => (
-        <Reindeer key={`near-${p.x}`} x={p.x} y={p.y} beat={i * 0.11} />
+        <Reindeer key={`near-${p.x}`} x={p.x} y={p.y} beat={i * 0.08} />
       ))}
-      <Reindeer x={436} y={55} rudolph beat={0.5} />
+      <Reindeer x={436} y={55} rudolph beat={0.48} />
     </svg>
   );
-}
+});
 
 /** Kept beside the drawing so none of it ships in the page's own stylesheet. */
 export const SANTA_CSS = `
-/* over the news callouts (120 and up), under the pin form */
-.sb-santa-marker { z-index: 300; pointer-events: none; }
-.sb-santa-turn { width: var(--sb-santa-size, 320px); transform: var(--sb-santa-pose, none); transition: transform 0.9s cubic-bezier(0.4, 0, 0.2, 1); }
-.sb-santa-art { display: block; width: 100%; height: auto; overflow: visible; cursor: pointer; animation: sb-santa-bob 3.4s ease-in-out infinite; }
+/* above ship and city labels, below popups and the news callouts (120 and up): he never hides an alert */
+.sb-santa-marker { z-index: 100; width: 0; height: 0; pointer-events: none; }
+:where(.maplibregl-popup) { z-index: 110; }
+.sb-santa-turn { position: absolute; width: var(--sb-santa-size, 320px); left: calc(var(--sb-santa-size, 320px) * -0.15); top: calc(var(--sb-santa-size, 320px) * -0.214); transform: var(--sb-santa-pose, none); transition: transform 0.9s cubic-bezier(0.4, 0, 0.2, 1); }
+.sb-santa-art { display: block; width: 100%; height: auto; overflow: visible; cursor: pointer; will-change: transform; animation: sb-santa-bob 3.4s ease-in-out infinite; }
 .sb-santa-art > g { pointer-events: visiblePainted; }
 .sb-santa-turn[data-through='true'] .sb-santa-art > g, .sb-santa-art > g[pointer-events='none'] { pointer-events: none; }
-.sb-santa-thigh, .sb-santa-thigh-hind, .sb-santa-shin, .sb-santa-shin-hind, .sb-santa-leap { animation: 0.8s ease-in-out infinite; }
+/* Everything inside the drawing moves on one shared beat of 80 ms (steps x 80 ms = half a cycle),
+   like hand-drawn animation. The browser then redraws him 12 times a second, not 60. */
+.sb-santa-thigh, .sb-santa-thigh-hind, .sb-santa-shin, .sb-santa-shin-hind { animation: 0.8s steps(5) infinite; }
+.sb-santa-leap { animation: 0.8s steps(5) infinite; }
 .sb-santa-thigh { animation-name: sb-santa-thigh; }
 .sb-santa-thigh-hind { animation-name: sb-santa-thigh-hind; }
 .sb-santa-shin { animation-name: sb-santa-shin; }
 .sb-santa-shin-hind { animation-name: sb-santa-shin-hind; }
 .sb-santa-leap { animation-name: sb-santa-leap; }
-.sb-santa-rock { animation: sb-santa-rock 2.4s ease-in-out infinite; }
-.sb-santa-wave { transform-origin: -6px -23px; animation: sb-santa-wave 1.5s ease-in-out infinite; }
-.sb-santa-hat { transform-origin: 6px -48px; animation: sb-santa-hat 1.1s ease-in-out infinite; }
-.sb-santa-nose { transform-box: fill-box; transform-origin: center; animation: sb-santa-nose 1.6s ease-in-out infinite; }
-.sb-santa-spark { animation: sb-santa-spark 2.6s linear infinite; }
-/* above him and every callout on the map, under the pin form */
+.sb-santa-rock { animation: sb-santa-rock 2.4s steps(15) infinite; }
+.sb-santa-wave { transform-origin: -6px -23px; animation: sb-santa-wave 1.6s steps(10) infinite; }
+.sb-santa-hat { transform-origin: 6px -48px; animation: sb-santa-hat 0.8s steps(5) infinite; }
+.sb-santa-nose { transform-box: fill-box; transform-origin: center; animation: sb-santa-nose 1.6s steps(10) infinite; }
+.sb-santa-spark { animation: sb-santa-spark 2.4s steps(15) infinite; }
+/* opened by the reader, so above everything on the map but the pin form */
 .sb-santa-panel { position: absolute; top: 96px; left: 50%; z-index: 400; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
 .sb-santa-panel > * { pointer-events: auto; }
 .sb-santa-button { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 14px; border-radius: 999px; border: 1px solid rgba(255, 211, 77, 0.55); background: linear-gradient(180deg, #a3141b, #6e0c12); color: #fff; font-size: 11px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; white-space: nowrap; box-shadow: 0 6px 20px -8px rgba(0, 0, 0, 0.9); cursor: pointer; }
 .sb-santa-button:hover { border-color: #ffd34d; }
-.sb-santa-button[data-off='true'] { opacity: 0.6; }
+.sb-santa-button[data-off='true'] { min-height: 28px; width: 28px; padding: 0; justify-content: center; border-color: rgba(148, 163, 184, 0.3); background: rgba(8, 16, 30, 0.7); color: #94a3b8; box-shadow: none; }
+.sb-santa-button[data-off='true']:hover { color: #fff; }
 .sb-santa-button:focus-visible, .sb-santa-action:focus-visible, .sb-santa-close:focus-visible { outline: 2px solid #ffd34d; outline-offset: 2px; }
 .sb-santa-card { display: flex; flex-direction: column; gap: 7px; width: 350px; max-width: calc(100vw - 24px); padding: 12px 14px; border-radius: 12px; border: 1px solid rgba(255, 211, 77, 0.4); background: rgba(8, 16, 30, 0.95); color: #fff; box-shadow: 0 16px 40px -14px rgba(0, 0, 0, 0.9); }
 .sb-santa-close { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; color: #cbd5e1; cursor: pointer; }
@@ -234,18 +244,18 @@ export const SANTA_CSS = `
 .sb-santa-action { flex: 1; min-height: 32px; border-radius: 8px; border: 1px solid rgba(255, 211, 77, 0.5); background: rgba(255, 211, 77, 0.14); color: #ffe08a; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; cursor: pointer; }
 .sb-santa-action:hover { background: rgba(255, 211, 77, 0.26); }
 .sb-santa-action.is-quiet { border-color: rgba(203, 213, 225, 0.3); background: transparent; color: #cbd5e1; }
-@media (max-width: 820px), (max-height: 520px) { .sb-santa-panel { top: auto; bottom: calc(78px + env(safe-area-inset-bottom, 0px)); flex-direction: column-reverse; } .sb-santa-button, .sb-santa-action, .sb-santa-close { min-height: 40px; } .sb-santa-close { width: 40px; margin: -8px -8px -8px 0; } }
-@media (max-height: 520px) and (min-width: 560px) { .sb-santa-panel { bottom: 12px; } .sb-santa-card { gap: 4px; } }
+@media (max-width: 820px), (max-height: 520px) { .sb-santa-panel { top: auto; bottom: calc(78px + env(safe-area-inset-bottom, 0px)); flex-direction: column-reverse; } .sb-santa-button, .sb-santa-action, .sb-santa-close { min-height: 40px; } .sb-santa-button[data-off='true'] { min-height: 40px; width: 40px; } .sb-santa-close { width: 40px; margin: -8px -8px -8px 0; } }
+@media (max-height: 520px) and (min-width: 560px) { .sb-santa-panel { bottom: 12px; left: auto; right: 12px; transform: none; align-items: flex-end; } .sb-santa-card { gap: 4px; } }
 @keyframes sb-santa-bob { 0%, 100% { transform: translateY(-4px) rotate(-1.2deg); } 50% { transform: translateY(5px) rotate(1deg); } }
 @keyframes sb-santa-thigh { 0%, 100% { transform: rotate(-62deg); } 50% { transform: rotate(38deg); } }
 @keyframes sb-santa-thigh-hind { 0%, 100% { transform: rotate(48deg); } 50% { transform: rotate(-34deg); } }
-@keyframes sb-santa-shin { 0%, 100% { transform: rotate(18deg); } 30% { transform: rotate(8deg); } 75% { transform: rotate(82deg); } }
-@keyframes sb-santa-shin-hind { 0%, 100% { transform: rotate(14deg); } 35% { transform: rotate(74deg); } 65% { transform: rotate(16deg); } }
+@keyframes sb-santa-shin { 0%, 100% { transform: rotate(18deg); } 50% { transform: rotate(82deg); } }
+@keyframes sb-santa-shin-hind { 0%, 100% { transform: rotate(74deg); } 50% { transform: rotate(14deg); } }
 @keyframes sb-santa-leap { 0%, 100% { transform: translateY(-3px) rotate(-3deg); } 50% { transform: translateY(2.5px) rotate(3deg); } }
 @keyframes sb-santa-rock { 0%, 100% { transform: rotate(-1.4deg); } 50% { transform: rotate(1.8deg); } }
 @keyframes sb-santa-wave { 0%, 100% { transform: rotate(-12deg); } 50% { transform: rotate(16deg); } }
 @keyframes sb-santa-hat { 0%, 100% { transform: rotate(-3deg); } 50% { transform: rotate(4deg); } }
 @keyframes sb-santa-nose { 0%, 100% { opacity: 0.55; transform: scale(0.85); } 50% { opacity: 1; transform: scale(1.15); } }
-@keyframes sb-santa-spark { 0% { opacity: 0; transform: translateX(14px) scale(0.6); } 20% { opacity: 1; } 100% { opacity: 0; transform: translateX(-58px) translateY(10px) scale(0.3); } }
+@keyframes sb-santa-spark { 0% { opacity: 0; transform: translateX(14px) scale(0.6); } 50% { opacity: 1; transform: translateX(-20px) translateY(4px) scale(0.8); } 100% { opacity: 0; transform: translateX(-58px) translateY(10px) scale(0.3); } }
 @media (prefers-reduced-motion: reduce) { .sb-santa-art, .sb-santa-art * { animation: none !important; } .sb-santa-turn { transition: none; } }
 `;

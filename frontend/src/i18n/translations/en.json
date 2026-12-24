@@ -474,6 +474,7 @@
     "flying": "On his way",
     "delivering": "Delivering presents",
     "returning": "Heading home",
+    "home": "Home for another year",
     "northPole": "North Pole",
     "takeoffIn": "Santa takes off in",
     "takeoff": "Takeoff",
@@ -485,6 +486,8 @@
     "speed": "Speed",
     "find": "Find Santa",
     "hide": "Hide Santa",
+    "show": "Show Santa",
+    "southKorea": "South Korea",
     "close": "Close"
   }
 }

@@ -3,13 +3,25 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 
-const marker = vi.hoisted(() => ({ setLngLat: vi.fn(), addTo: vi.fn(), remove: vi.fn(), element: null as HTMLElement | null }));
+const marker = vi.hoisted(() => ({
+  setLngLat: vi.fn(),
+  addTo: vi.fn(),
+  remove: vi.fn(),
+  element: null as HTMLElement | null,
+  at: { lng: 0, lat: 0 },
+}));
 vi.mock('maplibre-gl', () => ({
   Marker: class {
     constructor(options: { element: HTMLElement }) {
       marker.element = options.element;
     }
-    setLngLat = (at: unknown) => (marker.setLngLat(at), this);
+    setLngLat = ([lng, lat]: [number, number]) => {
+      marker.setLngLat([lng, lat]);
+      // Like the real one, which shows him on the copy of the world in view.
+      marker.at = { lng: ((((lng + 180) % 360) + 360) % 360) - 180, lat };
+      return this;
+    };
+    getLngLat = () => marker.at;
     addTo = (map: unknown) => (marker.addTo(map), this);
     remove = marker.remove;
   },
@@ -20,6 +32,7 @@ vi.mock('react-map-gl/maplibre', () => ({
 }));
 
 import { I18nProvider } from '@/i18n';
+import { santaPose } from '@/components/map/santa/SantaMarker';
 import SantaLayer from '@/components/map/santa/SantaLayer';
 import { SANTA_CITIES } from '@/components/map/santa/santaRoute';
 
@@ -28,17 +41,34 @@ const sameName = new Set(['SG', 'LU', 'MC', 'SM', 'VA', 'DJ', 'GI', 'KW', 'PA', 
 
 let host: HTMLDivElement;
 let map: MapLibreMap;
+/** Where the mock map puts a place on screen; tests swap it to look elsewhere. */
+const project = vi.fn();
+const wholeWorld = (at: [number, number] | { lng: number; lat: number }) => {
+  const [lng, lat] = Array.isArray(at) ? at : [at.lng, at.lat];
+  return { x: (lng + 180) * 5, y: (90 - lat) * 5 };
+};
+/** Shows him, once his trip is planned. */
+const show = async (when: string, node = <SantaLayer map={map} clicksPassThrough={false} />) => {
+  vi.setSystemTime(new Date(when));
+  const view = render(node);
+  await act(() => vi.advanceTimersByTimeAsync(50));
+  return view;
+};
 beforeEach(() => {
   vi.useFakeTimers();
+  project.mockImplementation(wholeWorld);
   localStorage.clear();
   host = document.createElement('div');
   const container = document.createElement('div');
+  Object.defineProperty(container, 'clientWidth', { value: 1800 });
+  Object.defineProperty(container, 'clientHeight', { value: 900 });
   host.append(container);
   document.body.append(host);
   map = {
     getContainer: () => container,
     getZoom: () => 3,
-    project: ([x, y]: [number, number]) => ({ x: x * 10, y: -y * 10 }),
+    getBearing: () => 0,
+    project,
     flyTo: vi.fn(),
     on: vi.fn(),
     off: vi.fn(),
@@ -52,16 +82,14 @@ afterEach(() => {
 });
 
 describe('Santa on the map', () => {
-  it('draws nothing outside the season', () => {
-    vi.setSystemTime(new Date('2026-12-20T12:00:00Z'));
-    render(<SantaLayer map={map} clicksPassThrough={false} />);
+  it('draws nothing outside the season', async () => {
+    await show('2026-12-20T12:00:00Z');
     expect(marker.addTo).not.toHaveBeenCalled();
     expect(host.querySelector('.sb-santa-panel')).toBeNull();
   });
 
-  it('counts down to takeoff, then shows where he is', () => {
-    vi.setSystemTime(new Date('2026-12-24T08:30:00Z'));
-    render(<SantaLayer map={map} clicksPassThrough={false} />);
+  it('counts down to takeoff, then shows where he is', async () => {
+    await show('2026-12-24T08:30:00Z');
     expect(screen.getByText(/Santa takes off in 1h\s15m/)).toBeTruthy();
     act(() => void vi.setSystemTime(new Date('2026-12-24T23:20:00Z')));
     act(() => void vi.advanceTimersByTime(1000));
@@ -74,25 +102,26 @@ describe('Santa on the map', () => {
     for (const [city, country] of SANTA_CITIES) if (!sameName.has(country)) expect(card).not.toContain(city);
   });
 
-  it('can be hidden for the year and brought back', () => {
-    vi.setSystemTime(new Date('2026-12-24T23:20:00Z'));
-    const first = render(<SantaLayer map={map} clicksPassThrough={false} />);
+  it('can be hidden for the year and brought back', async () => {
+    const first = await show('2026-12-24T23:20:00Z');
     fireEvent.click(screen.getByText('Santa tracker'));
     fireEvent.click(screen.getByText('Hide Santa'));
     expect(marker.remove).toHaveBeenCalled();
     expect(screen.queryByTestId('trail')).toBeNull();
+    // Only a quiet icon is left, and it has the keyboard's focus.
+    expect(host.querySelector('.sb-santa-panel')!.textContent).toBe('');
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Show Santa' }));
     first.unmount();
 
     marker.addTo.mockClear();
-    render(<SantaLayer map={map} clicksPassThrough={false} />);
+    await show('2026-12-24T23:30:00Z');
     expect(marker.addTo).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByText('Santa tracker'));
+    fireEvent.click(screen.getByRole('button', { name: 'Show Santa' }));
     expect(marker.addTo).toHaveBeenCalled();
   });
 
-  it('opens his card when clicked, without clicking the map under him', () => {
-    vi.setSystemTime(new Date('2026-12-24T23:20:00Z'));
-    render(<SantaLayer map={map} clicksPassThrough={false} />);
+  it('opens his card when clicked, without clicking the map under him', async () => {
+    await show('2026-12-24T23:20:00Z');
     const canvas = document.createElement('div');
     const mapClick = vi.fn();
     canvas.addEventListener('click', mapClick);
@@ -113,10 +142,10 @@ describe('Santa on the map', () => {
     expect(screen.queryByText('Next stop')).toBeNull();
   });
 
-  it('writes times, numbers and speeds the way each language does', () => {
+  it('writes times, numbers and speeds the way each language does', async () => {
     localStorage.setItem('sb_locale', 'fa');
-    vi.setSystemTime(new Date('2026-12-24T23:20:00Z'));
-    render(
+    await show(
+      '2026-12-24T23:20:00Z',
       <I18nProvider>
         <SantaLayer map={map} clicksPassThrough={false} />
       </I18nProvider>,
@@ -124,5 +153,62 @@ describe('Santa on the map', () => {
     fireEvent.click(host.querySelector('.sb-santa-button')!);
     const visited = host.querySelector('.sb-santa-card bdi[dir="ltr"]')!;
     expect(visited.textContent).toMatch(/^[۰-۹]+ \/ ۲۴۳$/);
+    expect(host.querySelector('.sb-santa-card')!.textContent).not.toMatch(/[a-z]/i);
+  });
+
+  it('returns the focus to his button when the card closes', async () => {
+    await show('2026-12-24T23:20:00Z');
+    fireEvent.click(screen.getByText('Santa tracker'));
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Santa tracker' }));
+  });
+
+  it('lets clicks through while the map is measuring or placing pins', async () => {
+    await show('2026-12-24T23:20:00Z', <SantaLayer map={map} clicksPassThrough />);
+    expect(marker.element!.querySelector('.sb-santa-turn')!.getAttribute('data-through')).toBe('true');
+  });
+
+  it('rests while he is out of view: no drawing, one look a second', async () => {
+    project.mockImplementation(() => ({ x: -5000, y: 0 }));
+    await show('2026-12-24T23:20:00Z');
+    expect(marker.element!.querySelector('svg')).toBeNull();
+    marker.setLngLat.mockClear();
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(marker.setLngLat.mock.calls.length).toBeLessThanOrEqual(10);
+
+    project.mockImplementation(wholeWorld);
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(marker.element!.querySelector('svg')).not.toBeNull();
+  });
+
+  it('leaves when he is home, and when something goes wrong, for good', async () => {
+    const view = await show('2026-12-25T11:59:50Z');
+    expect(host.querySelector('.sb-santa-panel')).not.toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(11_000));
+    expect(host.querySelector('.sb-santa-panel')).toBeNull();
+    view.unmount();
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await show('2026-12-24T23:20:00Z');
+    project.mockImplementation(() => {
+      throw new Error('map gone');
+    });
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(host.querySelector('.sb-santa-panel')).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  it('faces the way he flies and is never upside down', () => {
+    expect(santaPose(10, 0, false).flip).toBe(false);
+    expect(santaPose(-10, 0, false).flip).toBe(true);
+    // Straight down keeps the side he was on.
+    expect(santaPose(0.1, 10, true).flip).toBe(true);
+    expect(santaPose(-0.1, 10, false).flip).toBe(false);
+    expect(santaPose(10, -10, false).tilt).toBeLessThan(0); // climbing lifts the team
+    for (let a = 0; a < 360; a += 5) {
+      const { tilt } = santaPose(Math.cos((a * Math.PI) / 180), Math.sin((a * Math.PI) / 180), false);
+      expect(Math.abs(tilt)).toBeLessThan(80);
+    }
   });
 });

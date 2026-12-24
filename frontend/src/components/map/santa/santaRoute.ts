@@ -8,6 +8,7 @@
  */
 
 import { greatCircleLine } from '@/utils/greatCircleLine';
+import type { SantaSeason } from './santaCalendar';
 
 /** city, ISO country code, latitude, longitude, time zone, share of the presents */
 type City = [string, string, number, number, string, number];
@@ -342,20 +343,12 @@ export interface SantaStop {
   places: number;
 }
 
-export interface SantaSeason {
-  year: number;
-  /** When he first shows on the map, still at the workshop. */
-  opens: number;
-  takeoff: number;
-  home: number;
-}
-
 export interface SantaTrip extends SantaSeason {
   /** Workshop first and last, cities between. */
   stops: SantaStop[];
 }
 
-export type SantaPhase = 'waiting' | 'flying' | 'delivering' | 'returning';
+export type SantaPhase = 'waiting' | 'flying' | 'delivering' | 'returning' | 'home';
 
 export interface SantaState {
   phase: SantaPhase;
@@ -371,18 +364,6 @@ export interface SantaState {
   nextCountry: SantaStop | null;
   delivered: number;
   speedKmh: number;
-}
-
-/** The season this moment falls in, or null for the rest of the year. */
-export function santaSeason(now: number): SantaSeason | null {
-  const year = new Date(now).getUTCFullYear();
-  const season = {
-    year,
-    opens: Date.UTC(year, 11, 24, 0),
-    takeoff: Date.UTC(year, 11, 24, 9, 45),
-    home: Date.UTC(year, 11, 25, 12),
-  };
-  return now >= season.opens && now < season.home ? season : null;
 }
 
 /** The instant Christmas Day starts in a time zone. */
@@ -428,42 +409,57 @@ const toNearest = (city: City, others: City[]) =>
 
 /** A short way round one time zone's cities, finishing close to the next zone's. */
 function shortestOrder(start: { lat: number; lng: number }, cities: City[], ahead: City[]): City[] {
-  const left = [...cities];
-  let order: City[] = [];
-  let at = start;
-  while (left.length) {
-    const from = at;
-    left.sort((a, b) => distanceKm(from, point(a)) - distanceKm(from, point(b)));
-    const city = left.shift() as City;
-    order.push(city);
-    at = point(city);
+  // Everything below is a number into this list; 0 is where he comes from.
+  const points = [start, ...cities.map(point)];
+  const exit = [0, ...cities.map((city) => toNearest(city, ahead))];
+  const known = new Float64Array(points.length ** 2).fill(-1);
+  const gap = (a: number, b: number) => {
+    const at = a * points.length + b;
+    if (known[at] < 0) known[at] = known[b * points.length + a] = distanceKm(points[a], points[b]);
+    return known[at];
+  };
+
+  const left = new Set(cities.map((_, i) => i + 1));
+  const order = [0];
+  while (left.size) {
+    const from = order[order.length - 1];
+    let best = 0;
+    for (const i of left) if (!best || gap(from, i) < gap(from, best)) best = i;
+    left.delete(best);
+    order.push(best);
   }
-  const length = (path: City[]) =>
-    path.reduce((sum, c, k) => sum + distanceKm(k ? point(path[k - 1]) : start, point(c)), 0) +
-    toNearest(path[path.length - 1], ahead);
   // Nearest-first leaves stragglers; turning stretches of the path round picks them up.
-  let best = length(order);
   for (let improved = true; improved; ) {
     improved = false;
-    for (let a = 0; a < order.length - 1; a += 1) {
+    for (let a = 1; a < order.length; a += 1) {
       for (let b = a + 1; b < order.length; b += 1) {
-        const tried = [...order.slice(0, a), ...order.slice(a, b + 1).reverse(), ...order.slice(b + 1)];
-        const total = length(tried);
-        if (total < best - 1) {
-          order = tried;
-          best = total;
+        const leave = (last: number) => (b + 1 < order.length ? gap(last, order[b + 1]) : exit[last]);
+        const now = gap(order[a - 1], order[a]) + leave(order[b]);
+        const turned = gap(order[a - 1], order[b]) + leave(order[a]);
+        if (turned < now - 1) {
+          order.splice(a, b - a + 1, ...order.slice(a, b + 1).reverse());
           improved = true;
         }
       }
     }
   }
-  return order;
+  return order.slice(1).map((i) => cities[i - 1]);
 }
 
-export function buildSantaTrip(season: SantaSeason): SantaTrip {
+/** Midnight in every zone on the trip, a few at a time so a slow phone never stalls on it. */
+export async function loadSantaTrip(season: SantaSeason): Promise<SantaTrip> {
+  const midnights = new Map<string, number>();
+  for (const [i, city] of SANTA_CITIES.entries()) {
+    if (!midnights.has(city[4])) midnights.set(city[4], christmasMidnight(season.year, city[4], city[3]));
+    if (i % 40 === 39) await new Promise((resume) => setTimeout(resume));
+  }
+  return buildSantaTrip(season, midnights);
+}
+
+export function buildSantaTrip(season: SantaSeason, known = new Map<string, number>()): SantaTrip {
   const byMidnight = new Map<number, City[]>();
   for (const city of SANTA_CITIES) {
-    const midnight = christmasMidnight(season.year, city[4], city[3]);
+    const midnight = known.get(city[4]) ?? christmasMidnight(season.year, city[4], city[3]);
     byMidnight.set(midnight, [...(byMidnight.get(midnight) ?? []), city]);
   }
   const midnights = [...byMidnight.keys()].sort((a, b) => a - b);
@@ -564,7 +560,7 @@ export function santaAt(trip: SantaTrip, now: number): SantaState {
     const stay = last.depart - last.arrive;
     const share = i === 0 || !stay ? 1 : Math.min(1, Math.max(0, (now - last.arrive) / stay));
     return {
-      phase: i === 0 ? 'waiting' : 'delivering',
+      phase: !next ? 'home' : i === 0 ? 'waiting' : 'delivering',
       lat: last.lat,
       lng: last.lng,
       heading: next ? along(last, next, 0).heading : 0,

@@ -474,6 +474,7 @@
     "flying": "正在路上",
     "delivering": "正在派送礼物",
     "returning": "正在返程",
+    "home": "已回家，明年再见",
     "northPole": "北极",
     "takeoffIn": "圣诞老人起飞倒计时",
     "takeoff": "起飞时间",
@@ -485,6 +486,8 @@
     "speed": "速度",
     "find": "寻找圣诞老人",
     "hide": "隐藏圣诞老人",
+    "show": "显示圣诞老人",
+    "southKorea": "韩国",
     "close": "关闭"
   }
 }
