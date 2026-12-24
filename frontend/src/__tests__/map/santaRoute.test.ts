@@ -26,12 +26,12 @@ describe('Santa season', () => {
 });
 
 describe('Santa trip', () => {
-  it('reaches every city once, in the hour after midnight there', () => {
+  it('makes every stop once, in the hour after midnight there', () => {
     for (const year of YEARS) {
       const { stops, takeoff, home } = trip(year);
       expect(stops).toHaveLength(SANTA_CITIES.length + 2);
       for (const stop of stops.slice(1, -1)) {
-        const city = SANTA_CITIES.find((c) => c[0] === stop.city)!;
+        const city = SANTA_CITIES.find((c) => c[0] === stop.city && c[1] === stop.country)!;
         const late = (stop.arrive - christmasMidnight(year, city[4], city[3])) / MIN;
         expect(late, stop.city).toBeGreaterThanOrEqual(0);
         expect(late, stop.city).toBeLessThan(60);
@@ -43,6 +43,31 @@ describe('Santa trip', () => {
         expect(Math.abs(stops[i].lng - stops[i - 1].lng)).toBeLessThanOrEqual(180);
         expect(stops[i].delivered).toBeGreaterThanOrEqual(stops[i - 1].delivered);
       }
+    }
+  });
+
+  it('visits every inhabited country and territory', () => {
+    const inhabited =
+      'AD AE AF AG AI AL AM AO AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BW BY BZ ' +
+      'CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM ' +
+      'FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GT GU GW GY HK HN HR HT HU ID IE IL IM IN IQ IR IS IT JE JM ' +
+      'JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO ' +
+      'MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT ' +
+      'PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TG TH TJ TK TL ' +
+      'TM TN TO TR TT TV TW TZ UA UG US UY UZ VA VC VE VG VI VN VU WF WS XK YE YT ZA ZM ZW';
+    const visited = new Set(SANTA_CITIES.map((c) => c[1]));
+    expect(inhabited.split(' ').filter((code) => !visited.has(code))).toEqual([]);
+    const names = new Intl.DisplayNames(['en'], { type: 'region' });
+    for (const code of visited) expect(names.of(code), code).not.toBe(code);
+    const t = trip(2026);
+    expect(t.stops[t.stops.length - 1].places).toBe(visited.size);
+  });
+
+  it('names the next country, not another stop in the same one', () => {
+    const t = trip(2026);
+    for (let now = t.takeoff; now < t.home; now += 5 * MIN) {
+      const s = santaAt(t, now);
+      expect(s.nextCountry?.country).not.toBe(s.last.country);
     }
   });
 

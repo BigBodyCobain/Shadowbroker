@@ -144,12 +144,14 @@ function SantaFlight({ map, trip, clicksPassThrough }: { map: maplibregl.Map; tr
     }
   }, [locale]);
   const place = (stop: SantaStop) =>
-    stop.city ? `${stop.city}, ${countries?.of(stop.country) ?? stop.country}` : t('santa.northPole');
+    stop.country ? (countries?.of(stop.country) ?? stop.country) : t('santa.northPole');
 
   const until = (ms: number) => {
     const minutes = Math.max(0, Math.ceil((ms - now) / 60_000));
     return minutes >= 60 ? `${Math.floor(minutes / 60)}h\u00a0${minutes % 60}m` : `${minutes}m`;
   };
+  // Several stops in one country read as a single visit.
+  const stillThere = santa.phase === 'delivering' || santa.next?.country === santa.last.country;
   const status = {
     waiting: t('santa.waiting'),
     flying: t('santa.flying'),
@@ -201,12 +203,6 @@ function SantaFlight({ map, trip, clicksPassThrough }: { map: maplibregl.Map; tr
             layout={{ 'line-cap': 'round' }}
             paint={{ 'line-color': '#fff1b8', 'line-width': 2, 'line-dasharray': [0.2, 2.4], 'line-opacity': 0.95 }}
           />
-          <Layer
-            id="santa-trail-stops"
-            type="circle"
-            filter={['==', ['get', 'kind'], 'stop']}
-            paint={{ 'circle-color': '#ffd34d', 'circle-radius': 2.2, 'circle-opacity': 0.75 }}
-          />
         </Source>
       )}
       {!hidden &&
@@ -242,10 +238,10 @@ function SantaFlight({ map, trip, clicksPassThrough }: { map: maplibregl.Map; tr
               </div>
               {santa.phase === 'waiting'
                 ? row(t('santa.takeoff'), clock(trip.takeoff, locale))
-                : row(t(santa.phase === 'delivering' ? 'santa.now' : 'santa.lastStop'), place(santa.last))}
-              {santa.next && row(t('santa.nextStop'), `${place(santa.next)} · ${until(santa.next.arrive)}`)}
+                : row(t(stillThere ? 'santa.now' : 'santa.lastStop'), place(santa.last))}
+              {santa.nextCountry && row(t('santa.nextStop'), `${place(santa.nextCountry)} · ${until(santa.nextCountry.arrive)}`)}
               {row(t('santa.presents'), santa.delivered.toLocaleString(locale))}
-              {row(t('santa.cities'), `${santa.done} / ${trip.stops.length - 2}`)}
+              {row(t('santa.places'), `${santa.done} / ${trip.stops[trip.stops.length - 1].places}`)}
               {santa.speedKmh > 0 && row(t('santa.speed'), speed)}
               <div className="mt-1 flex gap-2">
                 <button type="button" className="sb-santa-action" onClick={find}>

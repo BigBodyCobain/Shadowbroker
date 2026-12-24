@@ -2,8 +2,9 @@
  * Santa's Christmas Eve flight, worked out from the clock alone.
  *
  * Nothing is fetched. He reaches each city in the hour after midnight there, starting where
- * Christmas begins (Kiribati) and ending where it begins last (Hawaii and Samoa), so the same
- * city list gives a correct trip for any year.
+ * Christmas begins (Kiribati) and ending where it begins last (Niue and American Samoa), so the
+ * same list gives a correct trip for any year. Every inhabited country and territory is on it,
+ * and the map names countries only, so nobody sees their town or country left out.
  */
 
 import { greatCircleLine } from '@/utils/greatCircleLine';
@@ -206,6 +207,117 @@ export const SANTA_CITIES: City[] = [
   ['Papeete', 'PF', -17.53, -149.57, 'Pacific/Tahiti', 1],
   ['Honolulu', 'US', 21.31, -157.86, 'Pacific/Honolulu', 2],
   ['Pago Pago', 'AS', -14.28, -170.7, 'Pacific/Pago_Pago', 1],
+  ['Andorra la Vella', 'AD', 42.51, 1.52, 'Europe/Andorra', 1],
+  ["St. John's", 'AG', 17.12, -61.84, 'America/Antigua', 1],
+  ['The Valley', 'AI', 18.22, -63.06, 'America/Anguilla', 1],
+  ['Tirana', 'AL', 41.33, 19.82, 'Europe/Tirane', 2],
+  ['Oranjestad', 'AW', 12.52, -70.03, 'America/Aruba', 1],
+  ['Mariehamn', 'AX', 60.1, 19.94, 'Europe/Mariehamn', 1],
+  ['Sarajevo', 'BA', 43.85, 18.36, 'Europe/Sarajevo', 2],
+  ['Bridgetown', 'BB', 13.11, -59.62, 'America/Barbados', 1],
+  ['Ouagadougou', 'BF', 12.37, -1.53, 'Africa/Ouagadougou', 10],
+  ['Manama', 'BH', 26.23, 50.59, 'Asia/Bahrain', 1],
+  ['Bujumbura', 'BI', -3.38, 29.36, 'Africa/Bujumbura', 6],
+  ['Porto-Novo', 'BJ', 6.5, 2.6, 'Africa/Porto-Novo', 6],
+  ['Gustavia', 'BL', 17.9, -62.85, 'America/St_Barthelemy', 1],
+  ['Hamilton', 'BM', 32.29, -64.78, 'Atlantic/Bermuda', 1],
+  ['Bandar Seri Begawan', 'BN', 4.89, 114.94, 'Asia/Brunei', 1],
+  ['Kralendijk', 'BQ', 12.15, -68.27, 'America/Kralendijk', 1],
+  ['Nassau', 'BS', 25.06, -77.34, 'America/Nassau', 1],
+  ['Gaborone', 'BW', -24.65, 25.91, 'Africa/Gaborone', 1],
+  ['Minsk', 'BY', 53.9, 27.57, 'Europe/Minsk', 5],
+  ['Belmopan', 'BZ', 17.25, -88.77, 'America/Belize', 1],
+  ['West Island', 'CC', -12.16, 96.82, 'Indian/Cocos', 1],
+  ['Bangui', 'CF', 4.36, 18.55, 'Africa/Bangui', 3],
+  ['Brazzaville', 'CG', -4.27, 15.27, 'Africa/Brazzaville', 3],
+  ['Avarua', 'CK', -21.21, -159.78, 'Pacific/Rarotonga', 1],
+  ['Willemstad', 'CW', 12.12, -68.93, 'America/Curacao', 1],
+  ['Flying Fish Cove', 'CX', -10.42, 105.68, 'Indian/Christmas', 1],
+  ['Nicosia', 'CY', 35.17, 33.36, 'Asia/Nicosia', 1],
+  ['Djibouti', 'DJ', 11.59, 43.15, 'Africa/Djibouti', 1],
+  ['Roseau', 'DM', 15.3, -61.39, 'America/Dominica', 1],
+  ['Laayoune', 'EH', 27.14, -13.19, 'Africa/El_Aaiun', 1],
+  ['Asmara', 'ER', 15.34, 38.93, 'Africa/Asmara', 2],
+  ['Palikir', 'FM', 6.92, 158.16, 'Pacific/Pohnpei', 1],
+  ['Tórshavn', 'FO', 62.01, -6.77, 'Atlantic/Faroe', 1],
+  ['Libreville', 'GA', 0.39, 9.45, 'Africa/Libreville', 1],
+  ["St. George's", 'GD', 12.05, -61.75, 'America/Grenada', 1],
+  ['Cayenne', 'GF', 4.93, -52.33, 'America/Cayenne', 1],
+  ['St. Peter Port', 'GG', 49.46, -2.54, 'Europe/Guernsey', 1],
+  ['Gibraltar', 'GI', 36.14, -5.35, 'Europe/Gibraltar', 1],
+  ['Banjul', 'GM', 13.45, -16.58, 'Africa/Banjul', 1],
+  ['Conakry', 'GN', 9.54, -13.68, 'Africa/Conakry', 6],
+  ['Basse-Terre', 'GP', 16, -61.73, 'America/Guadeloupe', 1],
+  ['Malabo', 'GQ', 3.75, 8.78, 'Africa/Malabo', 1],
+  ['Bissau', 'GW', 11.86, -15.6, 'Africa/Bissau', 1],
+  ['Georgetown', 'GY', 6.8, -58.16, 'America/Guyana', 1],
+  ['Tegucigalpa', 'HN', 14.08, -87.21, 'America/Tegucigalpa', 5],
+  ['Zagreb', 'HR', 45.81, 15.98, 'Europe/Zagreb', 2],
+  ['Douglas', 'IM', 54.15, -4.48, 'Europe/Isle_of_Man', 1],
+  ['St. Helier', 'JE', 49.19, -2.1, 'Europe/Jersey', 1],
+  ['Moroni', 'KM', -11.7, 43.26, 'Indian/Comoro', 1],
+  ['Basseterre', 'KN', 17.29, -62.73, 'America/St_Kitts', 1],
+  ['George Town', 'KY', 19.29, -81.37, 'America/Cayman', 1],
+  ['Castries', 'LC', 14, -61.01, 'America/St_Lucia', 1],
+  ['Vaduz', 'LI', 47.14, 9.52, 'Europe/Vaduz', 1],
+  ['Monrovia', 'LR', 6.3, -10.8, 'Africa/Monrovia', 2],
+  ['Maseru', 'LS', -29.32, 27.48, 'Africa/Maseru', 1],
+  ['Luxembourg', 'LU', 49.61, 6.13, 'Europe/Luxembourg', 1],
+  ['Tripoli', 'LY', 32.88, 13.19, 'Africa/Tripoli', 3],
+  ['Casablanca', 'MA', 33.59, -7.62, 'Africa/Casablanca', 18],
+  ['Monaco', 'MC', 43.74, 7.42, 'Europe/Monaco', 1],
+  ['Chișinău', 'MD', 47.01, 28.86, 'Europe/Chisinau', 1],
+  ['Podgorica', 'ME', 42.44, 19.26, 'Europe/Podgorica', 1],
+  ['Marigot', 'MF', 18.07, -63.08, 'America/Marigot', 1],
+  ['Skopje', 'MK', 42, 21.43, 'Europe/Skopje', 1],
+  ['Macau', 'MO', 22.2, 113.55, 'Asia/Macau', 1],
+  ['Saipan', 'MP', 15.21, 145.75, 'Pacific/Saipan', 1],
+  ['Fort-de-France', 'MQ', 14.61, -61.07, 'America/Martinique', 1],
+  ['Nouakchott', 'MR', 18.09, -15.98, 'Africa/Nouakchott', 2],
+  ['Brades', 'MS', 16.79, -62.21, 'America/Montserrat', 1],
+  ['Valletta', 'MT', 35.9, 14.51, 'Europe/Malta', 1],
+  ['Lilongwe', 'MW', -13.97, 33.79, 'Africa/Blantyre', 9],
+  ['Nouméa', 'NC', -22.27, 166.45, 'Pacific/Noumea', 1],
+  ['Niamey', 'NE', 13.51, 2.11, 'Africa/Niamey', 12],
+  ['Kingston', 'NF', -29.05, 167.97, 'Pacific/Norfolk', 1],
+  ['Managua', 'NI', 12.13, -86.25, 'America/Managua', 3],
+  ['Yaren', 'NR', -0.55, 166.92, 'Pacific/Nauru', 1],
+  ['Alofi', 'NU', -19.05, -169.92, 'Pacific/Niue', 1],
+  ['Panama City', 'PA', 8.99, -79.52, 'America/Panama', 2],
+  ['Saint-Pierre', 'PM', 46.78, -56.18, 'America/Miquelon', 1],
+  ['Adamstown', 'PN', -25.07, -130.1, 'Pacific/Pitcairn', 1],
+  ['Koror', 'PW', 7.34, 134.48, 'Pacific/Palau', 1],
+  ['Asunción', 'PY', -25.29, -57.65, 'America/Asuncion', 3],
+  ['Saint-Denis', 'RE', -20.88, 55.45, 'Indian/Reunion', 1],
+  ['Victoria', 'SC', -4.62, 55.45, 'Indian/Mahe', 1],
+  ['Jamestown', 'SH', -15.94, -5.72, 'Atlantic/St_Helena', 1],
+  ['Ljubljana', 'SI', 46.05, 14.51, 'Europe/Ljubljana', 1],
+  ['Longyearbyen', 'SJ', 78.22, 15.65, 'Arctic/Longyearbyen', 1],
+  ['Bratislava', 'SK', 48.15, 17.11, 'Europe/Bratislava', 3],
+  ['Freetown', 'SL', 8.49, -13.24, 'Africa/Freetown', 4],
+  ['San Marino', 'SM', 43.94, 12.45, 'Europe/San_Marino', 1],
+  ['Paramaribo', 'SR', 5.87, -55.17, 'America/Paramaribo', 1],
+  ['Juba', 'SS', 4.85, 31.58, 'Africa/Juba', 5],
+  ['São Tomé', 'ST', 0.34, 6.73, 'Africa/Sao_Tome', 1],
+  ['San Salvador', 'SV', 13.69, -89.19, 'America/El_Salvador', 3],
+  ['Philipsburg', 'SX', 18.03, -63.05, 'America/Lower_Princes', 1],
+  ['Mbabane', 'SZ', -26.32, 31.13, 'Africa/Mbabane', 1],
+  ['Cockburn Town', 'TC', 21.46, -71.14, 'America/Grand_Turk', 1],
+  ["N'Djamena", 'TD', 12.11, 15.04, 'Africa/Ndjamena', 8],
+  ['Lomé', 'TG', 6.13, 1.22, 'Africa/Lome', 4],
+  ['Dushanbe', 'TJ', 38.54, 68.78, 'Asia/Dushanbe', 5],
+  ['Atafu', 'TK', -8.54, -172.5, 'Pacific/Fakaofo', 1],
+  ['Dili', 'TL', -8.56, 125.57, 'Asia/Dili', 1],
+  ['Ashgabat', 'TM', 37.95, 58.38, 'Asia/Ashgabat', 3],
+  ['Port of Spain', 'TT', 10.67, -61.52, 'America/Port_of_Spain', 1],
+  ['Funafuti', 'TV', -8.52, 179.19, 'Pacific/Funafuti', 1],
+  ['Vatican City', 'VA', 41.9, 12.45, 'Europe/Vatican', 1],
+  ['Kingstown', 'VC', 13.16, -61.22, 'America/St_Vincent', 1],
+  ['Road Town', 'VG', 18.43, -64.62, 'America/Tortola', 1],
+  ['Charlotte Amalie', 'VI', 18.34, -64.93, 'America/St_Thomas', 1],
+  ['Mata-Utu', 'WF', -13.28, -176.17, 'Pacific/Wallis', 1],
+  ['Pristina', 'XK', 42.67, 21.17, 'Europe/Belgrade', 1],
+  ['Mamoudzou', 'YT', -12.78, 45.23, 'Indian/Mayotte', 1],
 ];
 
 /** The workshop, as far north as the flat map can still centre on. */
@@ -226,6 +338,8 @@ export interface SantaStop {
   depart: number;
   /** Presents delivered by the time he leaves. */
   delivered: number;
+  /** Different countries and territories reached by now, this one included. */
+  places: number;
 }
 
 export interface SantaSeason {
@@ -251,8 +365,10 @@ export interface SantaState {
   heading: number;
   last: SantaStop;
   next: SantaStop | null;
-  /** Cities done so far. */
+  /** Different countries and territories reached so far. */
   done: number;
+  /** The next country, however many more stops this one has. */
+  nextCountry: SantaStop | null;
   delivered: number;
   speedKmh: number;
 }
@@ -354,9 +470,10 @@ export function buildSantaTrip(season: SantaSeason): SantaTrip {
   const weightTotal = SANTA_CITIES.reduce((sum, city) => sum + city[5], 0);
 
   const stops: SantaStop[] = [
-    { city: '', country: '', ...NORTH_POLE, arrive: season.opens, depart: season.takeoff, delivered: 0 },
+    { city: '', country: '', ...NORTH_POLE, arrive: season.opens, depart: season.takeoff, delivered: 0, places: 0 },
   ];
   let weight = 0;
+  const seen = new Set<string>();
 
   midnights.forEach((midnight, i) => {
     const ahead = byMidnight.get(midnights[i + 1]) ?? [];
@@ -371,6 +488,7 @@ export function buildSantaTrip(season: SantaSeason): SantaTrip {
     order.forEach((c, k) => {
       const slot = ((until - midnight) * legs[k]) / legTotal;
       weight += c[5];
+      seen.add(c[1]);
       stops.push({
         city: c[0],
         country: c[1],
@@ -379,6 +497,7 @@ export function buildSantaTrip(season: SantaSeason): SantaTrip {
         arrive: clock,
         depart: clock + Math.min(MIN, slot * 0.25),
         delivered: Math.round((TOTAL_PRESENTS * weight) / weightTotal),
+        places: seen.size,
       });
       clock += slot;
     });
@@ -392,6 +511,7 @@ export function buildSantaTrip(season: SantaSeason): SantaTrip {
     arrive: season.home,
     depart: season.home,
     delivered: TOTAL_PRESENTS,
+    places: seen.size,
   });
   return { ...season, stops };
 }
@@ -437,7 +557,8 @@ export function santaAt(trip: SantaTrip, now: number): SantaState {
   const next = stops[i + 1] ?? null;
   const before = i > 0 ? stops[i - 1].delivered : 0;
   const cities = stops.length - 2;
-  const done = Math.min(i, cities);
+  const done = last.places;
+  const nextCountry = stops.slice(i + 1).find((stop) => stop.country !== last.country) ?? null;
 
   if (!next || now < last.depart) {
     const stay = last.depart - last.arrive;
@@ -450,6 +571,7 @@ export function santaAt(trip: SantaTrip, now: number): SantaState {
       last,
       next,
       done,
+      nextCountry,
       delivered: Math.round(before + (last.delivered - before) * share),
       speedKmh: 0,
     };
@@ -464,6 +586,7 @@ export function santaAt(trip: SantaTrip, now: number): SantaState {
     last,
     next,
     done,
+    nextCountry,
     delivered: last.delivered,
     speedKmh: Math.round(((distanceKm(last, next) * 6 * f * (1 - f)) / flight) * HOUR),
   };
@@ -483,12 +606,5 @@ export function santaTrail(trip: SantaTrip, now: number): GeoJSON.FeatureCollect
     });
   for (let k = 1; k <= i; k += 1) line([stops[k - 1].lng, stops[k - 1].lat], [stops[k].lng, stops[k].lat], k > i - 5);
   if (now > stops[i].depart) line([stops[i].lng, stops[i].lat], [here.lng, here.lat], true);
-  for (const stop of stops.slice(1, Math.min(i + 1, stops.length - 1))) {
-    features.push({
-      type: 'Feature',
-      properties: { kind: 'stop' },
-      geometry: { type: 'Point', coordinates: [stop.lng, stop.lat] },
-    });
-  }
   return { type: 'FeatureCollection', features };
 }

@@ -17,6 +17,10 @@ vi.mock('react-map-gl/maplibre', () => ({
 }));
 
 import SantaLayer from '@/components/map/santa/SantaLayer';
+import { SANTA_CITIES } from '@/components/map/santa/santaRoute';
+
+/** Places whose main town shares the country's name. */
+const sameName = new Set(['SG', 'LU', 'MC', 'SM', 'VA', 'DJ', 'GI', 'KW', 'PA', 'GT', 'MO', 'HK', 'MX']);
 
 let host: HTMLDivElement;
 let map: MapLibreMap;
@@ -61,6 +65,9 @@ describe('Santa on the map', () => {
     expect(map.flyTo).toHaveBeenCalledTimes(1);
     expect(screen.getByText('Presents delivered')).toBeTruthy();
     expect(screen.getByText('Next stop')).toBeTruthy();
+    // Countries only: a city name would leave its neighbours out.
+    const card = host.querySelector('.sb-santa-card')!.textContent!;
+    for (const [city, country] of SANTA_CITIES) if (!sameName.has(country)) expect(card).not.toContain(city);
   });
 
   it('can be hidden for the year and brought back', () => {
