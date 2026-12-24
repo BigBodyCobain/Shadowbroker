@@ -11,7 +11,7 @@ version = "0.9.86"
 requires-python = ">=3.11.5"
 dependencies = [
     "anyio>=4.14.2",
-    "apscheduler==3.11.3",
+    "apscheduler==3.11.4",
     "beautifulsoup4>=4.15.0",
     "cachetools==8.0.5",
     "cryptography>=51.0.1",
