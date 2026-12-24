@@ -142,7 +142,7 @@ describe('Santa on the map', () => {
     expect(screen.queryByText('Next stop')).toBeNull();
   });
 
-  it('writes times, numbers and speeds the way each language does', async () => {
+  it('writes times and numbers the way each language does', async () => {
     localStorage.setItem('sb_locale', 'fa');
     await show(
       '2026-12-24T23:20:00Z',

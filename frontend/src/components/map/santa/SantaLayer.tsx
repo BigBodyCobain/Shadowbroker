@@ -6,7 +6,6 @@ import type { Map as MapLibreMap } from 'maplibre-gl';
 import { Gift, X } from 'lucide-react';
 import { Layer, Source } from 'react-map-gl/maplibre';
 import { useTranslation } from '@/i18n';
-import { useDistanceUnit } from '@/lib/distanceUnit';
 import { flyToSanta, SantaMarker } from './SantaMarker';
 import { loadSantaTrip, santaAt, santaTrail, type SantaStop, type SantaTrip } from './santaRoute';
 import { santaSeason } from './santaCalendar';
@@ -34,10 +33,10 @@ function writeHidden(year: number, hidden: boolean): void {
 const clock = (ms: number, locale: string) =>
   new Date(ms).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' });
 
-/** A number with its unit the way each language writes it: "6h", "8,261 mph". */
-function amount(value: number, unit: string, locale: string): string {
+/** Hours or minutes the way each language writes them: "6h", "6小时". */
+function amount(value: number, unit: 'hour' | 'minute', locale: string): string {
   // Persian has no short forms here, only Latin letters, so it gets the words.
-  const unitDisplay = locale === 'fa' ? 'long' : unit.includes('per') ? 'short' : 'narrow';
+  const unitDisplay = locale === 'fa' ? 'long' : 'narrow';
   return new Intl.NumberFormat(locale, { style: 'unit', unit, unitDisplay }).format(value);
 }
 
@@ -166,13 +165,6 @@ function Trail({ trip, every }: { trip: SantaTrip; every: number }) {
         paint={{ 'line-color': '#ff5a5a', 'line-width': 1.4, 'line-opacity': 0.4 }}
       />
       <Layer
-        id="santa-trail-glow"
-        type="line"
-        filter={['==', ['get', 'kind'], 'recent']}
-        layout={{ 'line-cap': 'round' }}
-        paint={{ 'line-color': '#ffd34d', 'line-width': 7, 'line-blur': 6, 'line-opacity': 0.55 }}
-      />
-      <Layer
         id="santa-trail-recent"
         type="line"
         filter={['==', ['get', 'kind'], 'recent']}
@@ -214,7 +206,6 @@ function Card({
   onHide: () => void;
 }) {
   const { t, locale } = useTranslation();
-  const [unit] = useDistanceUnit();
   const now = useNow(1000);
   const until = useUntil(now);
   const santa = santaAt(trip, now);
@@ -236,11 +227,6 @@ function Card({
 
   // Several stops in one country read as a single visit.
   const stillThere = santa.phase === 'delivering' || santa.next?.country === santa.last.country;
-  const speed =
-    unit === 'mi'
-      ? amount(Math.round(santa.speedKmh / 1.609344), 'mile-per-hour', locale)
-      : amount(santa.speedKmh, 'kilometer-per-hour', locale);
-
   const row = (label: string, value: React.ReactNode) => (
     <div className="flex items-baseline justify-between gap-3">
       <span className="text-[10px] tracking-[0.12em] uppercase whitespace-nowrap text-[var(--text-muted)]">{label}</span>
@@ -271,7 +257,6 @@ function Card({
         t('santa.places'),
         <bdi dir="ltr">{`${santa.done.toLocaleString(locale)} / ${total.toLocaleString(locale)}`}</bdi>,
       )}
-      {santa.speedKmh > 0 && row(t('santa.speed'), speed)}
       <div className="mt-1 flex gap-2">
         <button type="button" className="sb-santa-action" onClick={onFind}>
           {t('santa.find')}
