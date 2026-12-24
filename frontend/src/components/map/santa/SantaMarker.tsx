@@ -66,8 +66,10 @@ export function flyToSanta(map: maplibregl.Map, trip: SantaTrip): void {
     const santa = santaAt(trip, Date.now());
     const zoom = Math.max(3.2, Math.min(map.getZoom(), 5));
     const view = map.getContainer().getBoundingClientRect();
+    // Parked, he stands level and faces right (see below); flying, he points along his route.
+    const course = santa.phase === 'waiting' ? Math.PI / 2 : (santa.heading - map.getBearing()) * RAD;
     const notices = [...document.querySelectorAll('.sb-scalebar, .sb-offline-toast')].map((el) => el.getBoundingClientRect());
-    const spot = santaSpot(view, [...hudRects(), ...notices], sleighSize(map, zoom), (santa.heading - map.getBearing()) * RAD);
+    const spot = santaSpot(view, [...hudRects(), ...notices], sleighSize(map, zoom), course);
     map.flyTo({
       center: [santa.lng, santa.lat],
       zoom,
@@ -159,6 +161,13 @@ export function SantaMarker({
         calls.current.onAway(out);
       }
       if (out) return 1000;
+
+      // Parked, he stands level: pointing at his first stop would swing him round with the globe.
+      if (santa.phase === 'waiting') {
+        const parked = santaPose(1, 0, false);
+        holder.style.setProperty('--sb-santa-pose', `rotate(${parked.tilt}deg)`);
+        return 500;
+      }
 
       const step = 0.05;
       const to = map.project([

@@ -234,4 +234,23 @@ describe('Santa on the map', () => {
       }
     }
   });
+
+  it('stands still until takeoff, however the map turns, then points along his route', async () => {
+    const pose = () => marker.element!.style.getPropertyValue('--sb-santa-pose');
+    await show('2026-12-24T09:44:00Z');
+    const parked = pose();
+    expect(parked).not.toBe('');
+    // Turn the world a quarter and a half round under him.
+    for (const turned of [
+      (p: { x: number; y: number }) => ({ x: p.y + 400, y: 900 - p.x / 2 }),
+      (p: { x: number; y: number }) => ({ x: 1800 - p.x, y: 900 - p.y }),
+    ]) {
+      project.mockImplementation((at) => turned(wholeWorld(at)));
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      expect(pose()).toBe(parked);
+    }
+    project.mockImplementation(wholeWorld);
+    await act(() => vi.advanceTimersByTimeAsync(120_000));
+    expect(pose()).not.toBe(parked);
+  });
 });
