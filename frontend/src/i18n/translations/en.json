@@ -467,5 +467,26 @@
       "quotaCapped": "$ CAP"
     },
     "shortcut": { "desc": "Hold to talk (voice console)" }
+  },
+  "santa": {
+    "title": "Santa tracker",
+    "waiting": "Getting ready at the workshop",
+    "flying": "On his way",
+    "delivering": "Delivering presents",
+    "returning": "Heading home",
+    "home": "Home",
+    "northPole": "North Pole",
+    "takeoffIn": "Santa takes off in",
+    "takeoff": "Takeoff",
+    "now": "Now in",
+    "lastStop": "Last stop",
+    "nextStop": "Next stop",
+    "presents": "Presents delivered",
+    "places": "Countries & territories",
+    "find": "Find Santa",
+    "hide": "Hide Santa",
+    "show": "Show Santa",
+    "southKorea": "South Korea",
+    "close": "Close"
   }
 }

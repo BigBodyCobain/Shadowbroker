@@ -467,5 +467,26 @@
       "quotaCapped": "$ PLAFOND"
     },
     "shortcut": { "desc": "Maintenir pour parler (console vocale)" }
+  },
+  "santa": {
+    "title": "Suivi du Père Noël",
+    "waiting": "En préparation à l'atelier",
+    "flying": "En route",
+    "delivering": "Distribue les cadeaux",
+    "returning": "Sur le retour",
+    "home": "Rentré",
+    "northPole": "Pôle Nord",
+    "takeoffIn": "Le Père Noël décolle dans",
+    "takeoff": "Décollage",
+    "now": "Pays actuel",
+    "lastStop": "Dernier arrêt",
+    "nextStop": "Prochain arrêt",
+    "presents": "Cadeaux livrés",
+    "places": "Pays et territoires",
+    "find": "Trouver le Père Noël",
+    "hide": "Masquer",
+    "show": "Afficher le Père Noël",
+    "southKorea": "Corée du Sud",
+    "close": "Fermer"
   }
 }

@@ -467,5 +467,26 @@
       "quotaCapped": "$ 上限"
     },
     "shortcut": { "desc": "按住说话（语音控制台）" }
+  },
+  "santa": {
+    "title": "圣诞老人追踪",
+    "waiting": "正在工坊做准备",
+    "flying": "正在路上",
+    "delivering": "正在派送礼物",
+    "returning": "正在返程",
+    "home": "已回家",
+    "northPole": "北极",
+    "takeoffIn": "圣诞老人起飞倒计时",
+    "takeoff": "起飞时间",
+    "now": "当前位置",
+    "lastStop": "上一站",
+    "nextStop": "下一站",
+    "presents": "已送礼物",
+    "places": "已到访国家和地区",
+    "find": "寻找圣诞老人",
+    "hide": "隐藏圣诞老人",
+    "show": "显示圣诞老人",
+    "southKorea": "韩国",
+    "close": "关闭"
   }
 }
