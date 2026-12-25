@@ -52,6 +52,7 @@ These sources have their own terms; consult each link before redistributing.
 | Smithsonian GVP | https://volcano.si.edu | Attribution required | Volcanoes |
 | OpenAQ | https://openaq.org | CC BY 4.0 | Air quality stations |
 | NOAA NWS | https://www.weather.gov | Public domain (US Federal) | Severe weather alerts |
+| RainViewer | https://www.rainviewer.com | Free API for personal and educational use; credit "Weather data by RainViewer" with a link to rainviewer.com | Weather radar overlay tiles |
 | WRI Global Power Plant DB | https://datasets.wri.org | CC BY 4.0 | Power plants |
 | Wikidata | https://www.wikidata.org | CC0 | Head-of-state lookup |
 | Wikipedia | https://en.wikipedia.org | CC BY-SA 4.0 | Region summaries |
