@@ -261,7 +261,7 @@ def _ingest_messages_batch(raw_messages: list[dict[str, Any]]) -> int:
 def _fetch_messages(*, api_key: str, params: dict[str, Any]) -> list[dict[str, Any]]:
     response = requests.get(
         f"{API_BASE}/messages",
-        headers={"Authorization": f"Bearer {api_key}"},
+        headers={"X-API-Key": api_key},
         params=params,
         timeout=FETCH_TIMEOUT_S,
     )
