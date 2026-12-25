@@ -28,6 +28,7 @@ function formatDossierTime(raw: unknown): string {
 }
 import { computeNightPolygon, subsolarPoint } from '@/utils/solarTerminator';
 import { GLOBE_NIGHT_LAYER_ID, GlobeNightLayer } from '@/components/map/globeNightLayer';
+import { mapCanvasAttributes } from '@/components/map/canvasAttributes';
 import {
   buildBasemapStyle,
   applyBasemapPalette,
@@ -202,7 +203,7 @@ import {
   LabelDeclutter,
   TelegramOsintMarkers,
 } from '@/components/map/MapMarkers';
-import type { DashboardData, Flight, KiwiSDR, MaplibreViewerProps, Scanner, Ship, SigintSignal } from '@/types/dashboard';
+import type { DashboardData, Flight, KiwiSDR, MaplibreViewerProps, Scanner, SelectedEntity, Ship, SigintSignal } from '@/types/dashboard';
 import { useDataKeys } from '@/hooks/useDataStore';
 import { emitViewState, onRequest as onMapControlRequest } from '@/lib/mapControlBus';
 import { useInterpolation } from '@/components/map/hooks/useInterpolation';
@@ -486,7 +487,7 @@ const MaplibreViewer = ({
   activeStyle,
   projection = 'FLAT',
   activeFilters,
-  onEntityClick,
+  onEntityClick: onEntityClickProp,
   flyToLocation,
   selectedEntity,
   onMouseCoords,
@@ -529,7 +530,7 @@ const MaplibreViewer = ({
   const extraData = useDataKeys(MAP_EXTRA_DATA_KEYS);
   const data = useMemo(() => ({ ...coreData, ...extraData }) as DashboardData, [coreData, extraData]);
   const mapRef = useRef<MapRef>(null);
-  const mapInitRef = useRef(false);
+  const mapInitRef = useRef<maplibregl.Map | null>(null);
   const [mapReady, setMapReady] = useState(false);
   const { theme: uiTheme, sensor } = useTheme();
   // Sensor modes always grade the dark basemap; MAP TONE (light) applies to the EO view only.
@@ -537,6 +538,16 @@ const MaplibreViewer = ({
   // Sensor modes (FLIR / NVG / CRT) grade the whole map canvas with the website's optic
   // filters (globals.css), so the basemap itself always uses the navy palette.
   const isGlobe = projection === 'GLOBE';
+  const previousProjectionRef = useRef(isGlobe);
+  const mapRebuildingRef = useRef(false);
+  if (previousProjectionRef.current !== isGlobe) mapRebuildingRef.current = true;
+  const onEntityClick = useCallback(
+    (entity: SelectedEntity | null) => {
+      if (entity === null && mapRebuildingRef.current) return;
+      onEntityClickProp(entity);
+    },
+    [onEntityClickProp],
+  );
   const ensureAltitudeLayerRef = useRef<((map: maplibregl.Map) => void) | null>(null);
   const basemapPalette = isGlobe ? ('globe' as const) : ('navy' as const);
   const { cartoApiKey, loaded: basemapConfigLoaded } = useBasemapConfig();
@@ -1091,8 +1102,8 @@ const MaplibreViewer = ({
   // Do not wait for remote basemap tiles to load, because blocked tile hosts
   // would otherwise prevent the map "load" event from ever firing.
   const initializeMap = useCallback((map: maplibregl.Map) => {
-    if (mapInitRef.current) return;
-    mapInitRef.current = true;
+    if (mapInitRef.current === map) return;
+    mapInitRef.current = map;
 
     // Track which images are still loading so we can retry on styleimagemissing
     const pendingImages: Record<string, string> = {};
@@ -1294,6 +1305,7 @@ const MaplibreViewer = ({
 
   // Load Images into the Map Style once loaded
   const onMapLoad = useCallback((e: { target: maplibregl.Map }) => {
+    mapRebuildingRef.current = false;
     if (theme !== 'light') applyBasemapPalette(e.target, basemapPalette);
     initializeMap(e.target);
     syncGlobeSky(e.target, isGlobe);
@@ -2167,6 +2179,13 @@ const MaplibreViewer = ({
       map?.off('moveend', onMoveEnd);
     };
   }, [mapReady, isGlobe, dayNightOn]);
+  useEffect(() => {
+    if (previousProjectionRef.current === isGlobe) return;
+    previousProjectionRef.current = isGlobe;
+    altitudeLayerRef.current = null;
+    nightLayerRef.current = null;
+    setMapReady(false);
+  }, [isGlobe]);
   const ensureAltitudeLayer = useCallback(
     (map: maplibregl.Map | undefined) => {
       if (!map) return;
@@ -2864,13 +2883,13 @@ const MaplibreViewer = ({
           buildBasemapStyle uses the keyless OpenFreeMap style instead. */}
       {basemapConfigLoaded && (
       <Map
+        key={isGlobe ? 'globe' : 'flat'}
         ref={mapRef}
-        reuseMaps
-        canvasContextAttributes={{ antialias: true }}
+        canvasContextAttributes={mapCanvasAttributes(isGlobe)}
         maxTileCacheSize={200}
         fadeDuration={0}
         style={{ width: '100%', height: '100%' }}
-        initialViewState={initialViewState}
+        initialViewState={viewStateRef.current}
         projection={isGlobe ? 'globe' : 'mercator'}
         onMoveStart={() => {
           setIsMapInteracting((prev) => (prev ? prev : true));
