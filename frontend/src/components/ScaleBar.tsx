@@ -4,6 +4,7 @@ import React, { useState, useMemo, useCallback, useRef } from 'react';
 import { Ruler, Trash2 } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { useDistanceUnit } from '@/lib/distanceUnit';
+import { distanceM } from '@/lib/trackKinematics';
 
 /**
  * Dynamic Scale Bar with:
@@ -101,7 +102,10 @@ function ScaleBar({
     const dists: string[] = [];
     let total = 0;
     for (let i = 1; i < measurePoints.length; i++) {
-      const d = haversine(measurePoints[i - 1], measurePoints[i]);
+      const d = distanceM(
+        { lat: measurePoints[i - 1].lat, lon: measurePoints[i - 1].lng },
+        { lat: measurePoints[i].lat, lon: measurePoints[i].lng },
+      );
       total += d;
       if (unit === 'km') dists.push(fmtMetric(d / 1000));
       else dists.push(fmtImperial(d * MILES_PER_METER));
@@ -201,18 +205,6 @@ function ScaleBar({
       )}
     </div>
   );
-}
-
-/** Haversine distance in meters between two lat/lng points. */
-function haversine(a: MeasurePoint, b: MeasurePoint): number {
-  const R = 6371000;
-  const dLat = ((b.lat - a.lat) * Math.PI) / 180;
-  const dLng = ((b.lng - a.lng) * Math.PI) / 180;
-  const sa = Math.sin(dLat / 2);
-  const sb = Math.sin(dLng / 2);
-  const h =
-    sa * sa + Math.cos((a.lat * Math.PI) / 180) * Math.cos((b.lat * Math.PI) / 180) * sb * sb;
-  return 2 * R * Math.asin(Math.sqrt(h));
 }
 
 export default React.memo(ScaleBar);
