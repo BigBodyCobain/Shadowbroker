@@ -281,8 +281,12 @@ export default function ViewerDashboard() {
     if (deepLink && deepLink.layers.length > 0) {
       for (const k of deepLink.layers) loaded[k] = true;
     }
+    const resolvedStyle = deepLink?.style ? viewerStyle(deepLink.style) : viewerStyle(loadMapStyle());
+    if (resolvedStyle === 'SATELLITE') {
+      loaded.highres_satellite = true;
+    }
     setActiveLayersRaw(viewerLayers(loaded));
-    setActiveStyle(deepLink?.style ? viewerStyle(deepLink.style) : viewerStyle(loadMapStyle()));
+    setActiveStyle(resolvedStyle);
     setMapProjection(loadMapProjection());
     setActiveFilters(loadActiveFilters());
     setPrefsHydrated(true);
