@@ -55,7 +55,7 @@ const show = async (when: string, node = <SantaLayer map={map} clicksPassThrough
   return view;
 };
 beforeEach(() => {
-  vi.useFakeTimers();
+  vi.useFakeTimers({ now: new Date('2026-12-01T00:00:00Z') });
   project.mockImplementation(wholeWorld);
   localStorage.clear();
   host = document.createElement('div');
