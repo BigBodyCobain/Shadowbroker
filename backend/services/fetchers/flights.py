@@ -12,7 +12,8 @@ import threading
 import concurrent.futures
 import random
 import requests
-from datetime import datetime
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from services.network_utils import fetch_with_curl
 from services.fetchers._store import latest_data, _data_lock, _mark_fresh
 from services.fetchers.plane_alert import enrich_with_plane_alert, enrich_with_tracked_names
@@ -22,6 +23,7 @@ from services.fetchers.retry import with_retry
 from services.fetchers.route_database import lookup_route
 from services.fetchers.icao_blocks import lookup_country
 from services.fetchers.aircraft_database import lookup_aircraft_type
+from services.fetchers.airframes import get_recent_datalink_positions
 from services.fetchers.ground_elevation import ground_for
 from services.constants import GPS_JAMMING_NACP_THRESHOLD, GPS_JAMMING_MIN_RATIO, GPS_JAMMING_MIN_AIRCRAFT
 
@@ -165,27 +167,229 @@ cached_opensky_flights = []
 _opensky_cache_lock = threading.Lock()
 
 # ---------------------------------------------------------------------------
-# Supplemental ADS-B sources for blind-spot gap-filling
+# Supplemental ADS-B & Oceanic ADS-C sources for remote / blind-spot coverage
 # ---------------------------------------------------------------------------
+# 250 NM hotspots covering Siberia, Western China, Africa, and key Atlantic /
+# Pacific / Indian Ocean island corridors where continental ground networks
+# thin out. Paced serially (>= 1.5s) on a 30-min cache interval so we stay
+# well below adsb.fi's 1 req/s guideline and abort cleanly on HTTP 429.
 _BLIND_SPOT_REGIONS = [
+    # Eurasia / Siberia / Western China
     {"name": "Yekaterinburg", "lat": 56.8, "lon": 60.6, "radius_nm": 250},
     {"name": "Novosibirsk", "lat": 55.0, "lon": 82.9, "radius_nm": 250},
     {"name": "Krasnoyarsk", "lat": 56.0, "lon": 92.9, "radius_nm": 250},
     {"name": "Vladivostok", "lat": 43.1, "lon": 131.9, "radius_nm": 250},
     {"name": "Urumqi", "lat": 43.8, "lon": 87.6, "radius_nm": 250},
     {"name": "Chengdu", "lat": 30.6, "lon": 104.1, "radius_nm": 250},
+    # Africa & Indian Ocean
     {"name": "Lagos-Accra", "lat": 6.5, "lon": 3.4, "radius_nm": 250},
     {"name": "Addis Ababa", "lat": 9.0, "lon": 38.7, "radius_nm": 250},
+    {"name": "Cairo", "lat": 30.1, "lon": 31.4, "radius_nm": 250},
+    {"name": "Casablanca", "lat": 33.4, "lon": -7.6, "radius_nm": 250},
+    {"name": "Nairobi", "lat": -1.3, "lon": 36.8, "radius_nm": 250},
+    {"name": "Johannesburg", "lat": -26.1, "lon": 28.2, "radius_nm": 250},
+    {"name": "Cape Town", "lat": -34.0, "lon": 18.6, "radius_nm": 250},
+    {"name": "Mauritius", "lat": -20.4, "lon": 57.7, "radius_nm": 250},
+    # North / Mid-Atlantic Oceanic Island Corridors
+    {"name": "Reykjavik", "lat": 64.1, "lon": -21.9, "radius_nm": 250},
+    {"name": "Azores", "lat": 38.7, "lon": -27.2, "radius_nm": 250},
+    {"name": "Bermuda", "lat": 32.3, "lon": -64.8, "radius_nm": 250},
+    {"name": "Canary Islands", "lat": 28.1, "lon": -15.4, "radius_nm": 250},
+    {"name": "Cape Verde", "lat": 16.7, "lon": -22.9, "radius_nm": 250},
+    # Pacific Oceanic Island Corridors
+    {"name": "Hawaii", "lat": 21.3, "lon": -157.8, "radius_nm": 250},
+    {"name": "Fiji-Nadi", "lat": -17.8, "lon": 177.4, "radius_nm": 250},
+    {"name": "Guam", "lat": 13.5, "lon": 144.8, "radius_nm": 250},
 ]
-# The blind-spot supplement previously burst several airplanes.live point
-# queries in parallel and triggered repeated 429s in real startup logs, so we
-# keep it on a long cache interval and pace each regional point query serially.
 _SUPPLEMENTAL_FETCH_INTERVAL = 1800
-_AIRPLANES_LIVE_DELAY_SECONDS = 1.2
+_AIRPLANES_LIVE_DELAY_SECONDS = 1.5
 _AIRPLANES_LIVE_DELAY_JITTER_SECONDS = 0.4
+_ADSB_FI_DELAY_SECONDS = 1.5
+_ADSB_FI_DELAY_JITTER_SECONDS = 0.4
 last_supplemental_fetch = 0
 cached_supplemental_flights = []
 _supplemental_cache_lock = threading.Lock()
+_supplemental_in_flight = False
+_airplanes_live_backoff_until = 0.0
+_adsb_fi_backoff_until = 0.0
+
+# adsb.lol cooldown state — shared across flights.py and military.py
+_adsb_lol_lock = threading.Lock()
+_adsb_lol_backoff_until = 0.0
+
+# Lazy one-shot loader so UI-saved keys in data/operator_api_keys.env activate on restart
+_persisted_keys_loaded = False
+_persisted_keys_lock = threading.Lock()
+
+
+def _ensure_persisted_keys_loaded() -> None:
+    global _persisted_keys_loaded
+    if _persisted_keys_loaded:
+        return
+    with _persisted_keys_lock:
+        if _persisted_keys_loaded:
+            return
+        try:
+            from services.api_settings import load_persisted_api_keys_into_environ
+            load_persisted_api_keys_into_environ()
+        except Exception:
+            pass
+        _persisted_keys_loaded = True
+
+
+def is_adsb_lol_backed_off() -> bool:
+    with _adsb_lol_lock:
+        return time.time() < _adsb_lol_backoff_until
+
+
+def record_adsb_lol_backoff(delay_s: float) -> None:
+    global _adsb_lol_backoff_until
+    with _adsb_lol_lock:
+        _adsb_lol_backoff_until = max(_adsb_lol_backoff_until, time.time() + max(float(delay_s), 1.0))
+
+
+def is_airplanes_live_backed_off() -> bool:
+    with _supplemental_cache_lock:
+        return time.time() < _airplanes_live_backoff_until
+
+
+def record_airplanes_live_backoff(delay_s: float) -> None:
+    global _airplanes_live_backoff_until
+    with _supplemental_cache_lock:
+        _airplanes_live_backoff_until = max(
+            _airplanes_live_backoff_until, time.time() + max(float(delay_s), 1.0)
+        )
+
+
+# AvioADSB ADS-C oceanic & remote position feed (CC BY-NC 4.0)
+# Anonymous limit: 100 req/day, 1 req/10s, limit<=50 -> 18 min cadence = 80 req/day max.
+# Contributor API key limit: 10,000 req/mo, 1 req/s, limit<=500 -> 5 min cadence = ~8,640/mo.
+_AVIOADSB_ADSC_BASE_URL = "https://avioadsb.org/v1/adsc"
+_AVIOADSB_ANON_LIMIT = 50
+_AVIOADSB_KEYED_LIMIT = 500
+_AVIOADSB_ANON_INTERVAL_S = 1080  # 18 minutes
+_AVIOADSB_KEYED_INTERVAL_S = 300  # 5 minutes
+_AVIOADSB_MIN_REMAINING_BUFFER = 5
+_ADSC_MAX_AGE_S = 2700  # 45 minutes
+last_avioadsb_fetch = 0.0
+avioadsb_backoff_until = 0.0
+_avioadsb_force_anon_limit = False
+cached_avioadsb_flights: list[dict] = []
+_avioadsb_cache_lock = threading.Lock()
+
+
+def _get_header_ci(headers, name: str):
+    """Case-insensitive lookup on a mapping/Requests CaseInsensitiveDict."""
+    if not headers:
+        return None
+    val = headers.get(name)
+    if val is not None:
+        return val
+    target = name.lower()
+    for k, v in headers.items():
+        if str(k).lower() == target:
+            return v
+    return None
+
+
+def _coerce_finite_float(value) -> float | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return None
+    return num if math.isfinite(num) else None
+
+
+def _parse_epoch_ts(value) -> float | None:
+    """Parse a finite Unix epoch timestamp or ISO-8601 datetime string; return None if invalid."""
+    num = _coerce_finite_float(value)
+    if num is not None:
+        # Handle millisecond epoch timestamps gracefully
+        if num > 1e12:
+            num = num / 1000.0
+        return num if num > 1_000_000_000 else None
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        try:
+            if cleaned.endswith("Z"):
+                cleaned = cleaned[:-1] + "+00:00"
+            dt = datetime.fromisoformat(cleaned)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.timestamp()
+        except ValueError:
+            return None
+    return None
+
+
+def _parse_retry_after(headers, default_s: float) -> float:
+    """Parse HTTP Retry-After (seconds or RFC 9110 HTTP-date) or X-RateLimit-Reset."""
+    if not headers:
+        return default_s
+    raw = _get_header_ci(headers, "Retry-After")
+    if raw is not None:
+        num = _coerce_finite_float(raw)
+        if num is not None:
+            return max(num, 1.0)
+        if isinstance(raw, str):
+            try:
+                dt = parsedate_to_datetime(raw.strip())
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                return max(dt.timestamp() - time.time(), 1.0)
+            except (TypeError, ValueError, OverflowError):
+                pass
+    reset = _get_header_ci(headers, "X-RateLimit-Reset")
+    if reset is not None:
+        reset_val = _coerce_finite_float(reset)
+        if reset_val is not None:
+            now = time.time()
+            # Handle either epoch timestamp or relative seconds
+            if reset_val > 1_000_000_000:
+                return max(reset_val - now, 1.0)
+            return max(reset_val, 1.0)
+    return default_s
+
+
+def _valid_flight_coords(lat, lon) -> bool:
+    la = _coerce_finite_float(lat)
+    lo = _coerce_finite_float(lon)
+    if la is None or lo is None:
+        return False
+    if not (-90.0 <= la <= 90.0 and -180.0 <= lo <= 180.0):
+        return False
+    return not (abs(la) < 0.01 and abs(lo) < 0.01)
+
+
+def _initial_bearing(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Compute compass bearing (0..360) from (lat1, lon1) toward (lat2, lon2)."""
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    dlon = math.radians(lon2 - lon1)
+    x = math.sin(dlon) * math.cos(phi2)
+    y = math.cos(phi1) * math.sin(phi2) - math.sin(phi1) * math.cos(phi2) * math.cos(dlon)
+    return round(math.degrees(math.atan2(x, y)) % 360.0, 1)
+
+
+def reset_flight_provider_backoffs() -> None:
+    """Clear rate-limit backoff timers (e.g. after operator saves a new API key)."""
+    global _airplanes_live_backoff_until, _adsb_fi_backoff_until, _adsb_lol_backoff_until
+    global avioadsb_backoff_until, last_avioadsb_fetch, last_supplemental_fetch
+    global _avioadsb_force_anon_limit, _supplemental_in_flight
+    with _supplemental_cache_lock:
+        _airplanes_live_backoff_until = 0.0
+        _adsb_fi_backoff_until = 0.0
+        last_supplemental_fetch = 0
+        _supplemental_in_flight = False
+    with _adsb_lol_lock:
+        _adsb_lol_backoff_until = 0.0
+    with _avioadsb_cache_lock:
+        avioadsb_backoff_until = 0.0
+        last_avioadsb_fetch = 0.0
+        _avioadsb_force_anon_limit = False
 
 # Helicopter type codes (backend classification)
 _HELI_TYPES_BACKEND = {
@@ -361,119 +565,359 @@ def get_flight_trail(icao24: str) -> list:
 
 
 def _fetch_supplemental_sources(seen_hex: set) -> list:
-    """Fetch from airplanes.live and adsb.fi to fill blind-spot gaps."""
+    """Fetch from adsb.fi (keyless) and airplanes.live (when keyed) for remote & oceanic islands."""
     global last_supplemental_fetch, cached_supplemental_flights
+    global _adsb_fi_backoff_until, _supplemental_in_flight
 
+    _ensure_persisted_keys_loaded()
     now = time.time()
     with _supplemental_cache_lock:
-        if now - last_supplemental_fetch < _SUPPLEMENTAL_FETCH_INTERVAL:
+        if _supplemental_in_flight or (now - last_supplemental_fetch < _SUPPLEMENTAL_FETCH_INTERVAL):
             return [
                 f
                 for f in cached_supplemental_flights
                 if f.get("hex", "").lower().strip() not in seen_hex
             ]
+        # Reserve the slot immediately so overlapping 60s enrichment threads
+        # cannot launch duplicate parallel sweeps of all 22 hotspots.
+        _supplemental_in_flight = True
+        last_supplemental_fetch = now
+        ap_backed_off = now < _airplanes_live_backoff_until
+        fi_backed_off = now < _adsb_fi_backoff_until
 
     new_supplemental = []
     supplemental_hex = set()
 
-    def _fetch_airplaneslive(region):
-        try:
-            url = (
-                f"https://api.airplanes.live/v2/point/"
-                f"{region['lat']}/{region['lon']}/{region['radius_nm']}"
-            )
-            res = fetch_with_curl(url, timeout=10)
-            if res.status_code == 200:
-                data = res.json()
-                return data.get("ac", [])
-        except (
-            requests.RequestException,
-            ConnectionError,
-            TimeoutError,
-            ValueError,
-            KeyError,
-            json.JSONDecodeError,
-            OSError,
-        ) as e:
-            logger.debug(f"airplanes.live {region['name']} failed: {e}")
-        return []
-
     try:
-        for idx, region in enumerate(_BLIND_SPOT_REGIONS):
-            region_flights = _fetch_airplaneslive(region)
-            for f in region_flights:
-                h = f.get("hex", "").lower().strip()
-                if h and h not in seen_hex and h not in supplemental_hex:
-                    f["supplemental_source"] = "airplanes.live"
-                    new_supplemental.append(f)
-                    supplemental_hex.add(h)
-            if idx < len(_BLIND_SPOT_REGIONS) - 1:
-                time.sleep(
-                    _AIRPLANES_LIVE_DELAY_SECONDS
-                    + random.uniform(0.0, _AIRPLANES_LIVE_DELAY_JITTER_SECONDS)
-                )
-    except (
-        requests.RequestException,
-        ConnectionError,
-        TimeoutError,
-        ValueError,
-        KeyError,
-        OSError,
-    ) as e:
-        logger.warning(f"airplanes.live supplemental fetch failed: {e}")
-
-    ap_count = len(new_supplemental)
-
-    try:
-        for region in _BLIND_SPOT_REGIONS:
+        # airplanes.live requires an API key (unauthenticated requests return HTTP 403).
+        # Skip cleanly when unconfigured so we never spam 403s.
+        ap_api_key = os.environ.get("AIRPLANES_LIVE_API_KEY", "").strip()
+        if ap_api_key and not ap_backed_off:
+            ap_headers = {"X-API-Key": ap_api_key}
             try:
-                url = (
-                    f"https://opendata.adsb.fi/api/v3/lat/"
-                    f"{region['lat']}/lon/{region['lon']}/dist/{region['radius_nm']}"
-                )
-                res = fetch_with_curl(url, timeout=10)
-                if res.status_code == 200:
-                    data = res.json()
-                    for f in data.get("ac", []):
-                        h = f.get("hex", "").lower().strip()
-                        if h and h not in seen_hex and h not in supplemental_hex:
-                            f["supplemental_source"] = "adsb.fi"
-                            new_supplemental.append(f)
-                            supplemental_hex.add(h)
+                for idx, region in enumerate(_BLIND_SPOT_REGIONS):
+                    try:
+                        url = (
+                            f"https://api.airplanes.live/v2/point/"
+                            f"{region['lat']}/{region['lon']}/{region['radius_nm']}"
+                        )
+                        res = fetch_with_curl(url, timeout=10, headers=ap_headers)
+                        if res.status_code == 200:
+                            data = res.json()
+                            for f in data.get("ac", []):
+                                h = f.get("hex", "").lower().strip()
+                                if h and h not in seen_hex and h not in supplemental_hex:
+                                    f["supplemental_source"] = "airplanes.live"
+                                    new_supplemental.append(f)
+                                    supplemental_hex.add(h)
+                        elif res.status_code in (401, 403, 429):
+                            delay = _parse_retry_after(
+                                getattr(res, "headers", None),
+                                float(_SUPPLEMENTAL_FETCH_INTERVAL),
+                            )
+                            backoff = max(delay, float(_SUPPLEMENTAL_FETCH_INTERVAL))
+                            record_airplanes_live_backoff(backoff)
+                            logger.warning(
+                                f"airplanes.live returned HTTP {res.status_code}; "
+                                f"backing off for {int(backoff)}s"
+                            )
+                            break
+                    except (
+                        requests.RequestException,
+                        ConnectionError,
+                        TimeoutError,
+                        ValueError,
+                        KeyError,
+                        json.JSONDecodeError,
+                        OSError,
+                    ) as e:
+                        logger.debug(f"airplanes.live {region['name']} failed: {e}")
+                    if idx < len(_BLIND_SPOT_REGIONS) - 1:
+                        time.sleep(
+                            _AIRPLANES_LIVE_DELAY_SECONDS
+                            + random.uniform(0.0, _AIRPLANES_LIVE_DELAY_JITTER_SECONDS)
+                        )
             except (
                 requests.RequestException,
                 ConnectionError,
                 TimeoutError,
                 ValueError,
                 KeyError,
-                json.JSONDecodeError,
                 OSError,
             ) as e:
-                logger.debug(f"adsb.fi {region['name']} failed: {e}")
-            time.sleep(1.1)
+                logger.warning(f"airplanes.live supplemental fetch failed: {e}")
+
+        ap_count = len(new_supplemental)
+
+        if not fi_backed_off:
+            try:
+                for idx, region in enumerate(_BLIND_SPOT_REGIONS):
+                    try:
+                        url = (
+                            f"https://opendata.adsb.fi/api/v3/lat/"
+                            f"{region['lat']}/lon/{region['lon']}/dist/{region['radius_nm']}"
+                        )
+                        res = fetch_with_curl(url, timeout=10)
+                        if res.status_code == 200:
+                            data = res.json()
+                            for f in data.get("ac", []):
+                                h = f.get("hex", "").lower().strip()
+                                if h and h not in seen_hex and h not in supplemental_hex:
+                                    f["supplemental_source"] = "adsb.fi"
+                                    new_supplemental.append(f)
+                                    supplemental_hex.add(h)
+                        elif res.status_code == 429:
+                            delay = _parse_retry_after(
+                                getattr(res, "headers", None),
+                                float(_SUPPLEMENTAL_FETCH_INTERVAL),
+                            )
+                            backoff = max(delay, float(_SUPPLEMENTAL_FETCH_INTERVAL))
+                            with _supplemental_cache_lock:
+                                _adsb_fi_backoff_until = max(
+                                    _adsb_fi_backoff_until, time.time() + backoff
+                                )
+                            logger.warning(
+                                f"adsb.fi rate-limited (HTTP 429); aborting remaining "
+                                f"regions and backing off {int(backoff)}s"
+                            )
+                            break
+                    except (
+                        requests.RequestException,
+                        ConnectionError,
+                        TimeoutError,
+                        ValueError,
+                        KeyError,
+                        json.JSONDecodeError,
+                        OSError,
+                    ) as e:
+                        logger.debug(f"adsb.fi {region['name']} failed: {e}")
+                    if idx < len(_BLIND_SPOT_REGIONS) - 1:
+                        time.sleep(
+                            _ADSB_FI_DELAY_SECONDS
+                            + random.uniform(0.0, _ADSB_FI_DELAY_JITTER_SECONDS)
+                        )
+            except (
+                requests.RequestException,
+                ConnectionError,
+                TimeoutError,
+                ValueError,
+                KeyError,
+                OSError,
+            ) as e:
+                logger.warning(f"adsb.fi supplemental fetch failed: {e}")
+
+        fi_count = len(new_supplemental) - ap_count
+
+        with _supplemental_cache_lock:
+            if new_supplemental:
+                cached_supplemental_flights = new_supplemental
+            last_supplemental_fetch = time.time()
+            result_snapshot = [
+                f
+                for f in (new_supplemental or cached_supplemental_flights)
+                if f.get("hex", "").lower().strip() not in seen_hex
+            ]
+        if new_supplemental:
+            _mark_fresh("supplemental_flights")
+
+        logger.info(
+            f"Supplemental: +{len(new_supplemental)} new aircraft from remote/island "
+            f"hotspots (airplanes.live: {ap_count}, adsb.fi: {fi_count})"
+        )
+        return result_snapshot
+    finally:
+        with _supplemental_cache_lock:
+            _supplemental_in_flight = False
+
+
+def _fetch_avioadsb_adsc(seen_hex: set) -> list:
+    """Fetch oceanic & remote ADS-C position reports from AvioADSB (CC BY-NC 4.0).
+
+    Strictly obeys AvioADSB rate limits:
+      - Anonymous: 1 req / 18 min (<= 80/day, under the 100/day cap), limit=50.
+      - Keyed (AVIOADSB_API_KEY): 1 req / 5 min (<= ~8,640/mo, under 10k/mo cap), limit=500.
+      - Honors X-RateLimit-Remaining, X-RateLimit-Reset, and HTTP 429 Retry-After.
+    """
+    global last_avioadsb_fetch, avioadsb_backoff_until, cached_avioadsb_flights
+    global _avioadsb_force_anon_limit
+
+    _ensure_persisted_keys_loaded()
+    enabled_raw = os.environ.get("AVIOADSB_ENABLED", "true").strip().lower()
+    if enabled_raw in {"0", "false", "no", "off"}:
+        return []
+
+    api_key = os.environ.get("AVIOADSB_API_KEY", "").strip()
+    now = time.time()
+
+    def _fresh_cached() -> list:
+        cutoff = time.time() - _ADSC_MAX_AGE_S
+        return [
+            f
+            for f in cached_avioadsb_flights
+            if f.get("hex", "").lower().strip() not in seen_hex
+            and float(f.get("pos_ts") or 0) >= cutoff
+        ]
+
+    with _avioadsb_cache_lock:
+        use_keyed = bool(api_key) and not _avioadsb_force_anon_limit
+        interval_s = _AVIOADSB_KEYED_INTERVAL_S if use_keyed else _AVIOADSB_ANON_INTERVAL_S
+        limit = _AVIOADSB_KEYED_LIMIT if use_keyed else _AVIOADSB_ANON_LIMIT
+        if now < avioadsb_backoff_until or (now - last_avioadsb_fetch) < interval_s:
+            return _fresh_cached()
+        # Reserve the slot immediately so concurrent cycles cannot double-fire.
+        last_avioadsb_fetch = now
+
+    url = f"{_AVIOADSB_ADSC_BASE_URL}?limit={limit}"
+    # Only send X-API-Key when actively using the keyed tier (never send a rejected/expired key).
+    headers = {"X-API-Key": api_key} if use_keyed else None
+    try:
+        res = fetch_with_curl(url, timeout=12, headers=headers)
+        resp_headers = getattr(res, "headers", None) or {}
+
+        if res.status_code in (401, 403):
+            backoff = float(_AVIOADSB_ANON_INTERVAL_S)
+            with _avioadsb_cache_lock:
+                if use_keyed:
+                    _avioadsb_force_anon_limit = True
+                avioadsb_backoff_until = max(avioadsb_backoff_until, time.time() + backoff)
+            logger.warning(
+                f"AvioADSB returned HTTP {res.status_code}; "
+                f"{'falling back to anonymous tier and ' if use_keyed else ''}"
+                f"backing off {int(backoff)}s"
+            )
+            with _avioadsb_cache_lock:
+                return _fresh_cached()
+
+        if res.status_code == 422 and use_keyed:
+            # Inactive/expired contributor key fell back to anonymous tier (limit<=50).
+            # Degrade gracefully on the next scheduled cycle without double-bursting.
+            with _avioadsb_cache_lock:
+                _avioadsb_force_anon_limit = True
+                avioadsb_backoff_until = max(
+                    avioadsb_backoff_until, time.time() + float(_AVIOADSB_ANON_INTERVAL_S)
+                )
+            logger.warning(
+                "AvioADSB rejected keyed limit=500 (HTTP 422); falling back to anonymous limit=50 & 18-min cadence"
+            )
+            with _avioadsb_cache_lock:
+                return _fresh_cached()
+
+        if res.status_code == 429:
+            delay = _parse_retry_after(resp_headers, float(interval_s))
+            backoff = max(delay, float(interval_s))
+            with _avioadsb_cache_lock:
+                avioadsb_backoff_until = max(avioadsb_backoff_until, time.time() + backoff)
+            logger.warning(
+                f"AvioADSB ADS-C rate-limited (HTTP 429); backing off {int(backoff)}s"
+            )
+            with _avioadsb_cache_lock:
+                return _fresh_cached()
+
+        if res.status_code != 200:
+            logger.debug(f"AvioADSB ADS-C returned HTTP {res.status_code}")
+            with _avioadsb_cache_lock:
+                return _fresh_cached()
+
+        # Respect proactive rate-limit budget headers so we never hit 0.
+        rem_raw = _get_header_ci(resp_headers, "X-RateLimit-Remaining")
+        if rem_raw is not None:
+            rem_val = _coerce_finite_float(rem_raw)
+            if rem_val is not None and rem_val <= _AVIOADSB_MIN_REMAINING_BUFFER:
+                reset_delay = _parse_retry_after(resp_headers, 3600.0)
+                backoff = max(reset_delay, float(interval_s))
+                with _avioadsb_cache_lock:
+                    avioadsb_backoff_until = max(avioadsb_backoff_until, time.time() + backoff)
+                logger.info(
+                    f"AvioADSB remaining quota low ({int(rem_val)}); pausing {int(backoff)}s until reset"
+                )
+
+        payload = res.json()
+        reports = payload.get("reports") if isinstance(payload, dict) else []
+        if not isinstance(reports, list):
+            reports = []
+
+        now_ts = time.time()
+        cutoff = now_ts - _ADSC_MAX_AGE_S
+        parsed_by_hex: dict[str, dict] = {}
+        for rep in reports:
+            if not isinstance(rep, dict):
+                continue
+            hex_code = str(rep.get("hex") or "").strip().lower()
+            if not hex_code:
+                continue
+            adsc = rep.get("adsc")
+            if not isinstance(adsc, dict):
+                continue
+            lat = _coerce_finite_float(adsc.get("lat"))
+            lon = _coerce_finite_float(adsc.get("lon"))
+            if not _valid_flight_coords(lat, lon):
+                continue
+            pos_ts_raw = adsc.get("timestamp") if adsc.get("timestamp") is not None else rep.get("received")
+            pos_ts = _parse_epoch_ts(pos_ts_raw)
+            if pos_ts is None or pos_ts < cutoff or pos_ts > now_ts + 300:
+                continue
+
+            existing = parsed_by_hex.get(hex_code)
+            if existing is not None and pos_ts < float(existing.get("pos_ts", 0)):
+                continue
+
+            alt_ft = _coerce_finite_float(adsc.get("alt_ft"))
+            alt_baro = alt_ft if (alt_ft is not None and -1000.0 <= alt_ft <= 80000.0) else 0
+            earth_ref = adsc.get("earth_ref") if isinstance(adsc.get("earth_ref"), dict) else {}
+            track = _coerce_finite_float(earth_ref.get("true_track"))
+            if track is None:
+                # Fall back to initial bearing toward next predicted oceanic waypoint.
+                pred = adsc.get("predicted_route")
+                nxt = pred.get("next") if isinstance(pred, dict) else None
+                if isinstance(nxt, dict) and _valid_flight_coords(nxt.get("lat"), nxt.get("lon")):
+                    track = _initial_bearing(lat, lon, float(nxt["lat"]), float(nxt["lon"]))
+                else:
+                    track = 0.0
+            gs = _coerce_finite_float(earth_ref.get("ground_speed_kt"))
+            if gs is not None and not (0.0 <= gs <= 1200.0):
+                gs = None
+
+            callsign = str(rep.get("flight") or rep.get("tail") or hex_code.upper()).strip()
+            parsed_by_hex[hex_code] = {
+                "hex": hex_code,
+                "flight": callsign,
+                "r": str(rep.get("tail") or "N/A").strip() or "N/A",
+                "t": str(rep.get("t") or "Unknown").strip() or "Unknown",
+                "lat": lat,
+                "lon": lon,
+                "alt_baro": alt_baro,
+                "track": track % 360.0,
+                "gs": gs,
+                "pos_ts": pos_ts,
+                "source": "AvioADSB (ADS-C)",
+                "supplemental_source": "AvioADSB (ADS-C)",
+                "datalink_link": str(rep.get("link") or "adsc").strip().lower(),
+            }
+
+        fresh_list = list(parsed_by_hex.values())
+        with _avioadsb_cache_lock:
+            cached_avioadsb_flights = fresh_list
+        if fresh_list:
+            _mark_fresh("supplemental_flights")
+            logger.info(
+                f"AvioADSB ADS-C: {len(fresh_list)} oceanic/remote aircraft cached "
+                f"({'keyed' if use_keyed else 'anon'} cadence={interval_s}s)"
+            )
+        return [
+            f for f in fresh_list if f.get("hex", "").lower().strip() not in seen_hex
+        ]
     except (
         requests.RequestException,
         ConnectionError,
         TimeoutError,
         ValueError,
         KeyError,
+        json.JSONDecodeError,
         OSError,
     ) as e:
-        logger.warning(f"adsb.fi supplemental fetch failed: {e}")
-
-    fi_count = len(new_supplemental) - ap_count
-
-    with _supplemental_cache_lock:
-        cached_supplemental_flights = new_supplemental
-        last_supplemental_fetch = now
-    if new_supplemental:
-        _mark_fresh("supplemental_flights")
-
-    logger.info(
-        f"Supplemental: +{len(new_supplemental)} new aircraft from blind-spot "
-        f"hotspots (airplanes.live: {ap_count}, adsb.fi: {fi_count})"
-    )
-    return new_supplemental
+        logger.debug(f"AvioADSB ADS-C fetch failed: {e}")
+        with _avioadsb_cache_lock:
+            return _fresh_cached()
 
 
 def _classify_and_publish(all_adsb_flights):
@@ -908,7 +1352,15 @@ def _classify_and_publish(all_adsb_flights):
 
 
 def _fetch_adsb_lol_regions():
-    """Fetch all adsb.lol regions in parallel (~3-5s). Returns raw aircraft list."""
+    """Fetch all adsb.lol regions in parallel (~3-5s). Returns raw aircraft list.
+
+    Honors HTTP 429 Retry-After and radius-cap rejections via a shared cooldown
+    so we never hammer adsb.lol into an IP ban.
+    """
+    _ensure_persisted_keys_loaded()
+    if is_adsb_lol_backed_off():
+        return []
+
     regions = [
         {"lat": 39.8, "lon": -98.5, "dist": 2000},
         {"lat": 50.0, "lon": 15.0, "dist": 2000},
@@ -917,11 +1369,15 @@ def _fetch_adsb_lol_regions():
         {"lat": 0.0, "lon": 20.0, "dist": 2500},
         {"lat": -15.0, "lon": -60.0, "dist": 2000},
     ]
+    api_key = os.environ.get("ADSB_LOL_API_KEY", "").strip()
+    headers = {"X-API-Key": api_key} if api_key else None
 
     def _fetch_region(r):
+        if is_adsb_lol_backed_off():
+            return []
         url = f"https://api.adsb.lol/v2/lat/{r['lat']}/lon/{r['lon']}/dist/{r['dist']}"
         try:
-            res = fetch_with_curl(url, timeout=10)
+            res = fetch_with_curl(url, timeout=10, headers=headers) if headers else fetch_with_curl(url, timeout=10)
             if res.status_code == 200:
                 data = res.json()
                 aircraft = data.get("ac", [])
@@ -933,6 +1389,18 @@ def _fetch_adsb_lol_regions():
                 for a in aircraft:
                     a["source"] = "adsb.lol"
                 return aircraft
+            if res.status_code == 429:
+                delay = max(_parse_retry_after(getattr(res, "headers", None), 600.0), 600.0)
+                record_adsb_lol_backoff(delay)
+                logger.warning(
+                    f"adsb.lol rate-limited (HTTP 429); backing off {int(delay)}s"
+                )
+            elif res.status_code == 400 and "radius" in str(getattr(res, "text", "") or "").lower():
+                record_adsb_lol_backoff(1800.0)
+                logger.warning(
+                    "adsb.lol rejected regional query radius (HTTP 400); pausing regional "
+                    "polls for 30 min and relying on OpenSky + adsb.fi + ADS-C"
+                )
         except (
             requests.RequestException,
             ConnectionError,
@@ -1071,13 +1539,13 @@ def _enrich_with_opensky_and_supplemental(adsb_flights):
             )
             _classify_and_publish(all_flights)
 
-        # Supplemental gap-fill
+        # Supplemental gap-fill (adsb.fi remote/oceanic islands + keyed airplanes.live)
         try:
             gap_fill = _fetch_supplemental_sources(seen_hex)
             for f in gap_fill:
-                all_flights.append(f)
                 h = f.get("hex", "").lower().strip()
-                if h:
+                if h and h not in seen_hex:
+                    all_flights.append(f)
                     seen_hex.add(h)
             if gap_fill:
                 logger.info(f"Gap-fill: added {len(gap_fill)} aircraft to pipeline")
@@ -1091,10 +1559,47 @@ def _enrich_with_opensky_and_supplemental(adsb_flights):
         ) as e:
             logger.warning(f"Supplemental source fetch failed (non-fatal): {e}")
 
+        # Oceanic & remote ADS-C gap-fill (AvioADSB, strictly rate-limited)
+        try:
+            adsc_flights = _fetch_avioadsb_adsc(seen_hex)
+            adsc_added = 0
+            for f in adsc_flights:
+                h = f.get("hex", "").lower().strip()
+                if h and h not in seen_hex:
+                    all_flights.append(f)
+                    seen_hex.add(h)
+                    adsc_added += 1
+            if adsc_added:
+                logger.info(f"Oceanic ADS-C (AvioADSB): added {adsc_added} aircraft to pipeline")
+        except (
+            requests.RequestException,
+            ConnectionError,
+            TimeoutError,
+            ValueError,
+            KeyError,
+            OSError,
+        ) as e:
+            logger.warning(f"AvioADSB ADS-C enrichment failed (non-fatal): {e}")
+
+        # Oceanic & remote SATCOM/HFDL positions from cached Airframes.io messages (0 extra API calls)
+        try:
+            af_positions = get_recent_datalink_positions()
+            af_added = 0
+            for f in af_positions:
+                h = f.get("hex", "").lower().strip()
+                if h and h not in seen_hex:
+                    all_flights.append(f)
+                    seen_hex.add(h)
+                    af_added += 1
+            if af_added:
+                logger.info(f"Airframes.io datalink: added {af_added} oceanic/remote aircraft")
+        except (ValueError, KeyError, OSError, TypeError) as e:
+            logger.debug(f"Airframes position merge failed (non-fatal): {e}")
+
         # Re-publish with enriched data
         if len(all_flights) > len(adsb_flights):
             logger.info(
-                f"Enrichment: {len(all_flights) - len(adsb_flights)} additional aircraft from OpenSky + supplemental"
+                f"Enrichment: {len(all_flights) - len(adsb_flights)} additional aircraft from OpenSky + remote/oceanic sources"
             )
             _classify_and_publish(all_flights)
     except Exception as e:

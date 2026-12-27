@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 import threading
@@ -16,6 +17,19 @@ from typing import Any
 import requests
 
 logger = logging.getLogger("services.airframes")
+
+_POS_DEC_RE = re.compile(
+    r"(?:^|[\s/,])(?:POS|POSITION|LAT/?LON)\s+([NS])(\d{2}\.\d{2,5})\s*[,/]?\s*([EW])(\d{3}\.\d{2,5})(?![A-Z0-9])"
+)
+_POS_DM_RE = re.compile(
+    r"(?:^|[\s/,])(?:POS|POSITION|LAT/?LON)\s+([NS])(\d{2})(\d{2}(?:\.\d{1,2})?)\s*[,/]?\s*([EW])(\d{3})(\d{2}(?:\.\d{1,2})?)(?![0-9])"
+)
+_POS_DM5_RE = re.compile(
+    r"(?:^|[\s/,])(?:POS|POSITION)\s+([NS])(\d{2})(\d{3})\s*[,/]?\s*([EW])(\d{3})(\d{3})(?![0-9])"
+)
+_FL_ALT_RE = re.compile(r"(?<![A-Z0-9])FL(\d{3})(?![0-9])")
+_HEX6_RE = re.compile(r"^[0-9a-f]{6}$")
+DEFAULT_POSITION_MAX_AGE_S = 2700  # 45 min — oceanic ADS-C/HFDL updates arrive every 10-30 min
 
 API_BASE = os.environ.get("AIRFRAMES_API_BASE", "https://api.airframes.io/v1").rstrip("/")
 SYNC_INTERVAL_MINUTES = max(5, int(os.environ.get("AIRFRAMES_SYNC_INTERVAL_MINUTES", "15")))
@@ -60,6 +74,7 @@ _cache: dict[str, Any] = {
     "by_icao": {},
     "by_tail": {},
     "by_callsign": {},
+    "positions_by_icao": {},
 }
 
 
@@ -141,6 +156,7 @@ def _load_cache_if_cold() -> None:
         if loaded:
             _cache.update(loaded)
             _cache.setdefault("by_callsign", {})
+            _cache.setdefault("positions_by_icao", {})
         _cache_loaded = True
 
 
@@ -178,24 +194,147 @@ def _save_cache() -> None:
     _schedule_cache_persist()
 
 
+def _coerce_float(value: Any) -> float | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return None
+    return num if math.isfinite(num) else None
+
+
+def _valid_coords(lat: float | None, lon: float | None) -> bool:
+    if lat is None or lon is None:
+        return False
+    if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+        return False
+    return not (abs(lat) < 0.01 and abs(lon) < 0.01)
+
+
+def _extract_position_from_text(text: str) -> dict[str, Any] | None:
+    if not text:
+        return None
+    upper = text.upper()
+    lat: float | None = None
+    lon: float | None = None
+
+    m = _POS_DEC_RE.search(upper)
+    if m:
+        ns, lat_s, ew, lon_s = m.groups()
+        lat = float(lat_s) * (-1.0 if ns == "S" else 1.0)
+        lon = float(lon_s) * (-1.0 if ew == "W" else 1.0)
+    else:
+        m = _POS_DM_RE.search(upper)
+        if m:
+            ns, lat_d, lat_m, ew, lon_d, lon_m = m.groups()
+            lm, lom = float(lat_m), float(lon_m)
+            if lm < 60.0 and lom < 60.0:
+                lat = (int(lat_d) + lm / 60.0) * (-1.0 if ns == "S" else 1.0)
+                lon = (int(lon_d) + lom / 60.0) * (-1.0 if ew == "W" else 1.0)
+        else:
+            m = _POS_DM5_RE.search(upper)
+            if m:
+                ns, lat_d, lat_m10, ew, lon_d, lon_m10 = m.groups()
+                lm, lom = int(lat_m10) / 10.0, int(lon_m10) / 10.0
+                if lm < 60.0 and lom < 60.0:
+                    lat = (int(lat_d) + lm / 60.0) * (-1.0 if ns == "S" else 1.0)
+                    lon = (int(lon_d) + lom / 60.0) * (-1.0 if ew == "W" else 1.0)
+
+    if not _valid_coords(lat, lon):
+        return None
+
+    pos: dict[str, Any] = {"lat": round(lat, 5), "lon": round(lon, 5)}
+    fl_m = _FL_ALT_RE.search(upper)
+    if fl_m:
+        alt_ft = int(fl_m.group(1)) * 100
+        if 0 <= alt_ft <= 65000:
+            pos["alt_ft"] = alt_ft
+    return pos
+
+
+def _extract_position(raw: dict[str, Any], text: str) -> dict[str, Any] | None:
+    """Extract validated lat/lon/alt/track/gs from structured Airframes fields or ACARS/ADS-C text."""
+    candidates: list[dict[str, Any]] = [raw]
+    for nested_key in ("position", "adsc", "decoded"):
+        sub = raw.get(nested_key)
+        if isinstance(sub, dict):
+            candidates.append(sub)
+            for inner_key in ("position", "adsc"):
+                inner = sub.get(inner_key)
+                if isinstance(inner, dict):
+                    candidates.append(inner)
+
+    for obj in candidates:
+        lat = _coerce_float(obj.get("latitude") if "latitude" in obj else obj.get("lat"))
+        lon = _coerce_float(
+            obj.get("longitude")
+            if "longitude" in obj
+            else (obj.get("lon") if "lon" in obj else obj.get("lng"))
+        )
+        if _valid_coords(lat, lon):
+            pos: dict[str, Any] = {"lat": round(lat, 5), "lon": round(lon, 5)}
+            alt = _coerce_float(
+                obj.get("altitude")
+                if "altitude" in obj
+                else (obj.get("alt_ft") if "alt_ft" in obj else obj.get("alt"))
+            )
+            if alt is not None and -1000.0 <= alt <= 80000.0:
+                pos["alt_ft"] = round(alt, 1)
+            earth_ref = obj.get("earth_ref") if isinstance(obj.get("earth_ref"), dict) else {}
+            track = _coerce_float(
+                obj.get("heading")
+                if "heading" in obj
+                else (
+                    obj.get("track")
+                    if "track" in obj
+                    else earth_ref.get("true_track")
+                )
+            )
+            if track is not None and 0.0 <= track <= 360.0:
+                pos["track"] = round(track % 360.0, 1)
+            gs = _coerce_float(
+                obj.get("groundSpeed")
+                if "groundSpeed" in obj
+                else (
+                    obj.get("gs")
+                    if "gs" in obj
+                    else (
+                        obj.get("speed")
+                        if "speed" in obj
+                        else earth_ref.get("ground_speed_kt")
+                    )
+                )
+            )
+            if gs is not None and 0.0 <= gs <= 1200.0:
+                pos["gs"] = round(gs, 1)
+            return pos
+
+    return _extract_position_from_text(text)
+
+
 def _compact_message(raw: dict[str, Any]) -> dict[str, Any] | None:
     text = (raw.get("text") or raw.get("data") or "").strip()
-    if not text:
+    pos = _extract_position(raw, text)
+    if not text and not pos:
         return None
     msg_id = raw.get("id")
     if msg_id is None:
         return None
-    return {
+    compact = {
         "id": int(msg_id),
         "timestamp": raw.get("timestamp") or raw.get("createdAt") or "",
         "label": str(raw.get("label") or "").strip(),
         "text": text[:500],
-        "source_type": str(raw.get("sourceType") or raw.get("source") or "").strip(),
+        "source_type": str(raw.get("sourceType") or raw.get("source") or raw.get("mode") or "").strip(),
         "tail": _norm_tail(raw.get("tail")),
-        "flight_number": _norm_callsign(raw.get("flightNumber")),
-        "from_hex": _norm_hex(raw.get("fromHex")),
+        "flight_number": _norm_callsign(raw.get("flightNumber") or raw.get("flight")),
+        "from_hex": _norm_hex(raw.get("fromHex") or raw.get("icao")),
         "to_hex": _norm_hex(raw.get("toHex")),
     }
+    if pos:
+        compact["pos"] = pos
+    return compact
 
 
 def _bucket_key(store: dict[str, list], key: str, message: dict[str, Any]) -> None:
@@ -210,14 +349,96 @@ def _bucket_key(store: dict[str, list], key: str, message: dict[str, Any]) -> No
 
 
 def _index_message(compact: dict[str, Any]) -> None:
-    for hex_code in (compact.get("from_hex"), compact.get("to_hex")):
-        if hex_code:
-            _bucket_key(_cache["by_icao"], hex_code, compact)
-    for tail_key in _tail_lookup_keys(compact.get("tail")):
-        _bucket_key(_cache["by_tail"], tail_key, compact)
-    callsign = compact.get("flight_number")
-    if callsign:
-        _bucket_key(_cache["by_callsign"], callsign, compact)
+    if compact.get("text"):
+        for hex_code in (compact.get("from_hex"), compact.get("to_hex")):
+            if hex_code:
+                _bucket_key(_cache["by_icao"], hex_code, compact)
+        for tail_key in _tail_lookup_keys(compact.get("tail")):
+            _bucket_key(_cache["by_tail"], tail_key, compact)
+        callsign = compact.get("flight_number")
+        if callsign:
+            _bucket_key(_cache["by_callsign"], callsign, compact)
+
+    pos = compact.get("pos")
+    icao_hex = compact.get("from_hex") or ""
+    if isinstance(pos, dict) and _HEX6_RE.fullmatch(icao_hex):
+        ts = _parse_ts(compact.get("timestamp"))
+        if ts is None:
+            return
+        now_ts = time.time()
+        ts_epoch = ts.timestamp()
+        if ts_epoch < now_ts - DEFAULT_POSITION_MAX_AGE_S or ts_epoch > now_ts + 300:
+            return
+        positions = _cache.setdefault("positions_by_icao", {})
+        existing = positions.get(icao_hex)
+        if existing is None or ts_epoch >= float(existing.get("pos_ts", 0)):
+            positions[icao_hex] = {
+                "hex": icao_hex,
+                "flight": compact.get("flight_number") or compact.get("tail") or icao_hex.upper(),
+                "r": compact.get("tail") or "N/A",
+                "lat": pos["lat"],
+                "lon": pos["lon"],
+                "alt_baro": pos.get("alt_ft", 0),
+                "track": pos.get("track", 0),
+                "gs": pos.get("gs"),
+                "pos_ts": ts_epoch,
+                "datalink_link": compact.get("source_type") or "datalink",
+            }
+
+
+def _prune_positions(max_age_s: int = DEFAULT_POSITION_MAX_AGE_S) -> None:
+    positions = _cache.get("positions_by_icao")
+    if not isinstance(positions, dict):
+        return
+    cutoff = time.time() - max_age_s
+    for hex_code in list(positions.keys()):
+        entry = positions.get(hex_code)
+        if not isinstance(entry, dict) or float(entry.get("pos_ts", 0)) < cutoff:
+            del positions[hex_code]
+
+
+def get_recent_datalink_positions(max_age_s: int = DEFAULT_POSITION_MAX_AGE_S) -> list[dict[str, Any]]:
+    """Return recent oceanic/remote aircraft positions extracted from cached Airframes messages.
+
+    Makes zero additional API calls — reuses positions captured by the existing
+    staggered Airframes ingest loop.
+    """
+    _load_cache_if_cold()
+    now = time.time()
+    cutoff = now - max_age_s
+    results: list[dict[str, Any]] = []
+    with _lock:
+        positions = _cache.get("positions_by_icao")
+        if not isinstance(positions, dict):
+            return []
+        for hex_code, entry in positions.items():
+            if not isinstance(entry, dict):
+                continue
+            pos_ts = float(entry.get("pos_ts", 0))
+            if pos_ts < cutoff or pos_ts > now + 300:
+                continue
+            lat = _coerce_float(entry.get("lat"))
+            lon = _coerce_float(entry.get("lon"))
+            if not _valid_coords(lat, lon):
+                continue
+            results.append(
+                {
+                    "hex": hex_code,
+                    "flight": entry.get("flight") or hex_code.upper(),
+                    "r": entry.get("r") or "N/A",
+                    "lat": lat,
+                    "lon": lon,
+                    "alt_baro": entry.get("alt_baro", 0),
+                    "track": entry.get("track", 0),
+                    "gs": entry.get("gs"),
+                    "t": "Unknown",
+                    "pos_ts": pos_ts,
+                    "source": "Airframes.io (Datalink)",
+                    "supplemental_source": "Airframes.io (Datalink)",
+                    "datalink_link": entry.get("datalink_link") or "datalink",
+                }
+            )
+    return results
 
 
 def _prune_store(store: dict[str, list]) -> None:
@@ -438,6 +659,7 @@ def _process_one_staggered_tick() -> int:
         if int(_cache.get("ticks_processed", 0)) % 25 == 0:
             for store_key in ("by_icao", "by_tail", "by_callsign"):
                 _prune_store(_cache[store_key])
+            _prune_positions()
             _save_cache()
 
     return ingested

@@ -23,8 +23,9 @@ derivative must also be offered under ODbL and must preserve attribution.
 | OpenStreetMap contributors | https://www.openstreetmap.org/copyright | Nominatim geocoding (LOCATE bar), OpenFreeMap/CARTO basemap data (OSM-derived) |
 
 **Attribution requirement:** the ShadowBroker map UI displays
-"© OpenStreetMap contributors" and "adsb.lol (ODbL)" in the map attribution
-control. Do not remove this attribution if you fork or redistribute the app.
+"© OpenStreetMap contributors", "adsb.lol (ODbL)", and
+"Data: AvioADSB (CC BY-NC 4.0)" in the map attribution control.
+Do not remove these attributions if you fork or redistribute the app.
 
 ---
 
@@ -35,7 +36,10 @@ These sources have their own terms; consult each link before redistributing.
 | Source | URL | License / Terms | Notes |
 |---|---|---|---|
 | OpenSky Network | https://opensky-network.org | OpenSky API terms | Commercial and private aircraft tracking |
-| Airframes.io | https://airframes.io | Airframes API terms | Optional ACARS/VDL datalink messages in aircraft dossiers |
+| AvioADSB | https://avioadsb.org | CC BY-NC 4.0 (non-commercial; required attribution: `Data: AvioADSB (CC BY-NC 4.0)` with link) | Oceanic & remote ADS-C aircraft position reports (polled <=80 req/day anonymous or <=10k/mo keyed) |
+| adsb.fi | https://adsb.fi | Community open data (non-commercial) | Supplemental remote-region (Africa, Eurasia) and oceanic-island 250 NM ADS-B gap-fill |
+| Airplanes.live | https://airplanes.live | Operator-supplied API key, Airplanes.live API terms | Optional supplemental military & remote blind-spot ADS-B (disabled unless `AIRPLANES_LIVE_API_KEY` is set) |
+| Airframes.io | https://airframes.io | Airframes API terms | Optional ACARS/VDL/HFDL/SATCOM datalink messages in aircraft dossiers and oceanic/remote position enrichment |
 | CelesTrak | https://celestrak.org | Public domain / no restrictions | Satellite TLE data |
 | USGS Earthquake Hazards | https://earthquake.usgs.gov | Public domain (US Federal) | Seismic events |
 | NASA FIRMS | https://firms.modaps.eosdis.nasa.gov | NASA Open Data | Fire/thermal anomalies (VIIRS) |

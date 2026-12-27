@@ -76,11 +76,38 @@ API_REGISTRY = [
     },
     {
         "id": "adsb_lol",
-        "env_key": None,
-        "name": "ADS-B Exchange (adsb.lol)",
-        "description": "Community-maintained ADS-B flight tracking API. No key required — public endpoint.",
+        "env_key": "ADSB_LOL_API_KEY",
+        "name": "adsb.lol (Optional API Key)",
+        "description": "Community-maintained ADS-B flight tracking API (ODbL 1.0). Works keyless within free limits; add a feeder/sponsor key for higher rate limits.",
         "category": "Aviation",
         "url": "https://api.adsb.lol/",
+        "required": False,
+    },
+    {
+        "id": "adsb_fi",
+        "env_key": None,
+        "name": "adsb.fi (Remote & Island Gap-Fill)",
+        "description": "Community ADS-B network polled serially across remote Africa, Eurasia, and oceanic-island hotspots on a 30-minute cache interval. No key required.",
+        "category": "Aviation",
+        "url": "https://adsb.fi/",
+        "required": False,
+    },
+    {
+        "id": "avioadsb_api_key",
+        "env_key": "AVIOADSB_API_KEY",
+        "name": "AvioADSB — Oceanic ADS-C (Optional Key)",
+        "description": "Oceanic & remote ADS-C position reports (CC BY-NC 4.0, non-commercial). Works keyless at 1 req / 18 min (<=80/day, under the 100/day anonymous cap). Add a free feeder key for 5-min cadence (<=10,000/mo).",
+        "category": "Aviation",
+        "url": "https://avioadsb.org/",
+        "required": False,
+    },
+    {
+        "id": "airplanes_live_api_key",
+        "env_key": "AIRPLANES_LIVE_API_KEY",
+        "name": "Airplanes.live — Optional API Key",
+        "description": "Optional supplemental military & remote-region ADS-B feed. Skipped automatically when unset to avoid 403 errors; supply a feeder or plan API key to enable.",
+        "category": "Aviation",
+        "url": "https://airplanes.live/api-plans/",
         "required": False,
     },
     {
@@ -105,7 +132,7 @@ API_REGISTRY = [
         "id": "airframes_api_key",
         "env_key": "AIRFRAMES_API_KEY",
         "name": "Airframes.io — API Key",
-        "description": "ACARS/VDL datalink for plane dossiers. ShadowBroker bulk-ingests the global Airframes firehose (up to 100 messages per API call, one call every 2s, refill every 15 minutes) and indexes by tail/ICAO. Opening a dossier with no cache queues a single-plane lookup. Get a key at app.airframes.io → Dashboard → API Key.",
+        "description": "ACARS/VDL/HFDL/SATCOM datalink for plane dossiers and oceanic/remote position enrichment. ShadowBroker bulk-ingests the Airframes feed (up to 100 messages per call, one call every 2s, refill every 15 minutes) and extracts oceanic positions with zero extra API calls. Get a key at app.airframes.io → Dashboard → API Key.",
         "category": "Aviation",
         "url": "https://app.airframes.io/user/dashboard",
         "required": False,
@@ -587,6 +614,13 @@ def save_api_keys(updates: dict[str, str]) -> dict:
             flights.opensky_client.client_secret = os.environ.get("OPENSKY_CLIENT_SECRET", "")
             flights.opensky_client.token = None
             flights.opensky_client.expires_at = 0
+        except Exception:
+            pass
+    if any(k in clean for k in ("AVIOADSB_API_KEY", "AIRPLANES_LIVE_API_KEY", "ADSB_LOL_API_KEY")):
+        try:
+            from services.fetchers import flights, military
+            flights.reset_flight_provider_backoffs()
+            military.reset_military_provider_backoffs()
         except Exception:
             pass
     if "AIRFRAMES_API_KEY" in clean:

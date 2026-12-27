@@ -535,7 +535,11 @@ def run(args: argparse.Namespace) -> int:
     policy = Policy.load(Path(args.policy))
     env_files = [Path(p) for p in (args.secrets_env or [])]
     if not args.no_default_secrets_env:
-        env_files += [DEFAULT_BACKEND_DIR / ".env", DEFAULT_BACKEND_DIR / "data" / "operator_keys.env"]
+        env_files += [
+            DEFAULT_BACKEND_DIR / ".env",
+            DEFAULT_BACKEND_DIR / "data" / "operator_keys.env",
+            DEFAULT_BACKEND_DIR / "data" / "operator_api_keys.env",
+        ]
     secrets = load_secret_values(env_files)
     log.info("secret canary armed with %d value(s)", len(secrets))
 
