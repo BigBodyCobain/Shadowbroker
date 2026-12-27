@@ -79,22 +79,33 @@ describe('layerPreferences', () => {
     expect(loadMapStyle()).toBe('SATELLITE');
   });
 
-  it('defaults the map view to FLAT and remembers GLOBE beside the basemap', () => {
-    expect(loadMapProjection()).toBe('FLAT');
-    saveMapStyle('SATELLITE');
-    saveMapProjection('GLOBE');
+  it('defaults the map view to GLOBE and remembers FLAT beside the basemap', () => {
     expect(loadMapProjection()).toBe('GLOBE');
+    saveMapStyle('SATELLITE');
+    saveMapProjection('FLAT');
+    expect(loadMapProjection()).toBe('FLAT');
     expect(loadMapStyle()).toBe('SATELLITE');
   });
 
-  it('ignores an unknown saved map view', () => {
-    saveMapProjection('GLOBE');
-    saveMapProjection('CUBE');
-    expect(loadMapProjection()).toBe('GLOBE');
+  it('upgrades legacy auto-saved FLAT prefs without mapProjectionRev to GLOBE once', () => {
     localStorage.setItem(
       DASHBOARD_PREFS_STORAGE_KEY,
-      JSON.stringify({ version: 1, mapProjection: 'CUBE' }),
+      JSON.stringify({ version: 1, mapProjection: 'FLAT' }),
     );
+    expect(loadMapProjection()).toBe('GLOBE');
+    // Once saved explicitly under the current rev, FLAT is remembered.
+    saveMapProjection('FLAT');
     expect(loadMapProjection()).toBe('FLAT');
+  });
+
+  it('ignores an unknown saved map view', () => {
+    saveMapProjection('FLAT');
+    saveMapProjection('CUBE');
+    expect(loadMapProjection()).toBe('FLAT');
+    localStorage.setItem(
+      DASHBOARD_PREFS_STORAGE_KEY,
+      JSON.stringify({ version: 1, mapProjection: 'CUBE', mapProjectionRev: 2 }),
+    );
+    expect(loadMapProjection()).toBe('GLOBE');
   });
 });

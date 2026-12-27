@@ -249,8 +249,13 @@ export default function Dashboard() {
 
   // SSR/hydration cannot read localStorage in useState — load saved UI prefs after mount.
   useEffect(() => {
-    setActiveLayers(loadActiveLayers());
-    setActiveStyle(loadMapStyle());
+    const hydratedStyle = loadMapStyle();
+    const hydratedLayers = loadActiveLayers();
+    if (hydratedStyle === 'SATELLITE') {
+      hydratedLayers.highres_satellite = true;
+    }
+    setActiveLayers(hydratedLayers);
+    setActiveStyle(hydratedStyle);
     setMapProjection(loadMapProjection());
     setActiveFilters(loadActiveFilters());
     setLayerPrefsHydrated(true);
