@@ -96,7 +96,7 @@ _FIGHTER_TYPES = _type_pattern(
 _BOMBER_TYPES = _type_pattern("TU95", "TU160", "TU22")
 _CARGO_TYPES = _type_pattern(
     "C17", "C5", "C130", "C30", "A400", "V22",
-    "Y20", "Y9", "Y8", "C2",
+    "Y20", "Y9", "Y8", "C2", "C295", "C27J", "C212",
     "IL76", "AN124", "AN12",
 )
 _RECON_TYPES = _type_pattern(
