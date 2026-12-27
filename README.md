@@ -662,8 +662,12 @@ ShadowBroker v0.9.7 is composed of three vertically-stacked planes — the **Ope
 
 | Source | Data | Update Frequency | API Key Required |
 |---|---|---|---|
-| [OpenSky Network](https://opensky-network.org) | Commercial & private flights | ~60s | **Yes** |
-| [adsb.lol](https://adsb.lol) | Military aircraft | ~60s | No |
+| [OpenSky Network](https://opensky-network.org) | Commercial & private flights | ~5min (global `/states/all`) | **Yes** |
+| [adsb.lol](https://adsb.lol) | Military & regional aircraft (ODbL 1.0) | ~60s | Optional |
+| [AvioADSB](https://avioadsb.org) | Oceanic & remote ADS-C aircraft positions (CC BY-NC 4.0) | ~18min (anon) / ~5min (keyed) | Optional |
+| [adsb.fi](https://adsb.fi) | Remote Africa, Eurasia & oceanic-island ADS-B gap-fill | ~30min (serial 250 NM) | No |
+| [Airframes.io](https://airframes.io) | ACARS/VDL/HFDL/SATCOM dossiers & oceanic position enrichment | ~15min staggered | Optional |
+| [Airplanes.live](https://airplanes.live) | Supplemental military & blind-spot ADS-B | ~30min / ~60s | Optional |
 | [aisstream.io](https://aisstream.io) | AIS vessel positions | Real-time WebSocket | **Yes** |
 | [CelesTrak](https://celestrak.org) | Satellite orbital positions (TLE + SGP4) | ~60s | No |
 | [USGS Earthquake](https://earthquake.usgs.gov) | Global seismic events | ~60s | No |
