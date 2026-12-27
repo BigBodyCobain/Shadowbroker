@@ -32,8 +32,13 @@ import {
 } from 'lucide-react';
 import { useMeshChatController } from './useMeshChatController';
 import { MeshDirectTargetChip } from './MeshDirectTargetChip';
-import { normalizeMeshDirectAddress, timeAgo } from './utils';
-import { MSG_COLORS } from './types';
+import {
+  meshAbsoluteTime,
+  meshMessageKeys,
+  meshSenderColor,
+  normalizeMeshDirectAddress,
+  timeAgo,
+} from './utils';
 import type { MeshChatProps, Tab } from './types';
 
 // ─── Presentational Shell ──────────────────────────────────────────────────
@@ -177,6 +182,8 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
     syncCursorPosition,
     onSettingsClick,
   } = ctrl;
+  const channelMessageKeys = meshMessageKeys(filteredMeshMessages);
+  const inboxMessageKeys = meshMessageKeys(meshInboxMessages);
 
   useEffect(() => {
     if (activeTab !== 'dms') {
@@ -843,7 +850,7 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
                           </div>
                         )}
                         {meshInboxMessages.map((m, i) => (
-                          <div key={`${m.timestamp}-${i}`} className="py-0.5 leading-[1.65]">
+                          <div key={inboxMessageKeys[i]} className="py-0.5 leading-[1.65]">
                             <div className="flex items-start gap-1.5 text-[12px] font-mono">
                               <button
                                 onClick={(e) => handleSenderClick(m.from, e, 'meshtastic')}
@@ -859,7 +866,10 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
                                   {m.text}
                                 </div>
                               </div>
-                              <span className="text-[var(--text-muted)] shrink-0 text-[11px]">
+                              <span
+                                className="text-[var(--text-muted)] shrink-0 text-[11px]"
+                                title={meshAbsoluteTime(m.timestamp)}
+                              >
                                 {timeAgo(m.timestamp)}
                               </span>
                             </div>
@@ -869,7 +879,7 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
                     )}
                     {meshView === 'channel' &&
                       filteredMeshMessages.map((m, i) => (
-                        <div key={`${m.timestamp}-${i}`} className="py-0.5 leading-[1.65]">
+                        <div key={channelMessageKeys[i]} className="py-0.5 leading-[1.65]">
                           <div className="flex gap-1.5 text-[12px] font-mono">
                             <button
                               onClick={(e) => handleSenderClick(m.from, e, 'meshtastic')}
@@ -878,11 +888,14 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
                               {displayPublicMeshSender(m.from)}
                             </button>
                             <span
-                              className={`${MSG_COLORS[i % MSG_COLORS.length]} break-words whitespace-pre-wrap flex-1`}
+                              className={`${meshSenderColor(m.from)} break-words whitespace-pre-wrap flex-1`}
                             >
                               {m.text}
                             </span>
-                            <span className="text-[var(--text-muted)] shrink-0 text-[11px]">
+                            <span
+                              className="text-[var(--text-muted)] shrink-0 text-[11px]"
+                              title={meshAbsoluteTime(m.timestamp)}
+                            >
                               {timeAgo(m.timestamp)}
                             </span>
                           </div>

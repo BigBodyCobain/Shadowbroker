@@ -1,3 +1,4 @@
+import { MSG_COLORS } from './types';
 import type { InfoNetMessage, DmTransportMode } from './types';
 export {
   buildGateAccessHeaders,
@@ -76,6 +77,37 @@ export function toEpochSeconds(ts: number | string | null | undefined): number |
     return Number.isFinite(ms) ? ms / 1000 : null;
   }
   return null;
+}
+
+export function sortMeshMessages<T extends { timestamp?: number | string }>(messages: T[]): T[] {
+  return messages
+    .map((message, index) => ({ message, index, at: toEpochSeconds(message.timestamp) ?? 0 }))
+    .sort((a, b) => a.at - b.at || a.index - b.index)
+    .map((entry) => entry.message);
+}
+
+export function meshMessageKeys(
+  messages: { from?: string; timestamp?: number | string; text?: string }[],
+): string[] {
+  const seen = new Map<string, number>();
+  return messages.map((message) => {
+    const base = `${message.from}|${toEpochSeconds(message.timestamp) ?? ''}|${message.text}`;
+    const count = seen.get(base) ?? 0;
+    seen.set(base, count + 1);
+    return count ? `${base}|${count}` : base;
+  });
+}
+
+export function meshSenderColor(sender: string | undefined): string {
+  let hash = 0;
+  const name = sender ?? '';
+  for (let i = 0; i < name.length; i += 1) hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+  return MSG_COLORS[hash % MSG_COLORS.length];
+}
+
+export function meshAbsoluteTime(ts: number | string | null | undefined): string {
+  const seconds = toEpochSeconds(ts);
+  return seconds === null ? '' : new Date(seconds * 1000).toLocaleString();
 }
 
 export function timeAgo(ts: number | string | null | undefined): string {

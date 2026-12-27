@@ -8,6 +8,12 @@ import {
   nextSequence,
   getPublicKeyAlgo,
 } from '@/mesh/meshIdentity';
+import {
+  meshAbsoluteTime,
+  meshMessageKeys,
+  sortMeshMessages,
+  toEpochSeconds,
+} from '@/components/MeshChat/utils';
 import { PROTOCOL_VERSION } from '@/mesh/meshProtocol';
 import { validateEventPayload } from '@/mesh/meshSchema';
 
@@ -354,10 +360,13 @@ export function MeshtasticChannelFeed({ region, channel }: { region: string; cha
   const regionData = channelStats?.roots?.[region] || channelStats?.regions?.[region];
   const regionChannels = regionData?.channels || {};
   const sortedChannels = Object.entries(regionChannels).sort((a, b) => b[1] - a[1]);
-  const channelMessages = messages.filter((m) => {
-    const target = String(m.to || 'broadcast').trim().toLowerCase();
-    return target === '' || target === 'broadcast' || target === '^all';
-  });
+  const channelMessages = sortMeshMessages(
+    messages.filter((m) => {
+      const target = String(m.to || 'broadcast').trim().toLowerCase();
+      return target === '' || target === 'broadcast' || target === '^all';
+    }),
+  );
+  const channelMessageKeys = meshMessageKeys(channelMessages);
 
   if (loading)
     return <div className="text-[11px] text-cyan-400/50 animate-pulse mt-1">Loading...</div>;
@@ -411,7 +420,7 @@ export function MeshtasticChannelFeed({ region, channel }: { region: string; cha
                 m.from.toLowerCase() === publicMeshAddress.toLowerCase();
               return (
               <div
-                key={i}
+                key={channelMessageKeys[i]}
                 className={`text-[12px] font-mono py-0.5 px-1 rounded hover:bg-green-950/20 ${
                   directedToYou ? 'bg-amber-950/20 border border-amber-500/20' : ''
                 }`}
@@ -427,9 +436,9 @@ export function MeshtasticChannelFeed({ region, channel }: { region: string; cha
                   <span className="text-amber-300 ml-1">TO YOU</span>
                 )}
                 <span className="text-white/70 ml-1.5">{m.text}</span>
-                {m.timestamp && (
-                  <span className="text-[#444] ml-1">
-                    {new Date(m.timestamp).toLocaleTimeString([], {
+                {toEpochSeconds(m.timestamp) !== null && (
+                  <span className="text-[#444] ml-1" title={meshAbsoluteTime(m.timestamp)}>
+                    {new Date((toEpochSeconds(m.timestamp) as number) * 1000).toLocaleTimeString([], {
                       hour: '2-digit',
                       minute: '2-digit',
                     })}

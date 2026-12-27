@@ -173,6 +173,7 @@ import {
 
 import {
   sortMeshRoots,
+  sortMeshMessages,
   normalizeInfoNetMessage,
   gateDecryptCacheKey,
   dmTransportDisplay,
@@ -1272,21 +1273,38 @@ export function useMeshChatController({
 
   const publicMeshPrivacyEnforcedRef = useRef(false);
 
-  useEffect(() => {
-    const el = messagesEndRef.current;
-    if (!el) return;
-    // Find the nearest scrollable ancestor (overflow-y: auto/scroll) and scroll
-    // only that container — NOT the outer HUD panel which causes the whole UI to jump.
-    let container = el.parentElement;
+  const stickToBottomRef = useRef(true);
+
+  const findMessagesScroller = useCallback(() => {
+    let container = messagesEndRef.current?.parentElement ?? null;
     while (container) {
       const overflow = getComputedStyle(container).overflowY;
-      if (overflow === 'auto' || overflow === 'scroll') break;
+      if (overflow === 'auto' || overflow === 'scroll') return container;
       container = container.parentElement;
     }
-    if (container) {
-      container.scrollTop = container.scrollHeight;
-    }
-  }, [infoMessages, meshMessages, dmMessages]);
+    return null;
+  }, []);
+
+  useEffect(() => {
+    const container = findMessagesScroller();
+    if (!container) return;
+    const onScroll = () => {
+      stickToBottomRef.current =
+        container.scrollHeight - container.scrollTop - container.clientHeight < 40;
+    };
+    container.addEventListener('scroll', onScroll);
+    return () => container.removeEventListener('scroll', onScroll);
+  }, [findMessagesScroller, activeTab, meshView]);
+
+  useEffect(() => {
+    stickToBottomRef.current = true;
+  }, [activeTab, meshView]);
+
+  useEffect(() => {
+    if (!stickToBottomRef.current) return;
+    const container = findMessagesScroller();
+    if (container) container.scrollTop = container.scrollHeight;
+  }, [findMessagesScroller, infoMessages, meshMessages, dmMessages, activeTab, meshView]);
 
   useEffect(() => {
     if (expanded) setTimeout(() => inputRef.current?.focus(), 100);
@@ -2102,7 +2120,7 @@ export function useMeshChatController({
         const res = await fetch(`${API_BASE}/api/mesh/messages?${params}`);
         if (res.ok && !cancelled) {
           const data = await res.json();
-          setMeshMessages(Array.isArray(data) ? [...data].reverse() : []);
+          setMeshMessages(Array.isArray(data) ? sortMeshMessages(data) : []);
         }
       } catch {
         /* ignore */
@@ -2898,7 +2916,7 @@ export function useMeshChatController({
         const mRes = await fetch(`${API_BASE}/api/mesh/messages?${params}`);
         if (mRes.ok) {
           const data = await mRes.json();
-          setMeshMessages(Array.isArray(data) ? [...data].reverse() : []);
+          setMeshMessages(Array.isArray(data) ? sortMeshMessages(data) : []);
         }
         } else if (activeTab === 'dms' && selectedContact && dmView === 'chat') {
           if (anonymousDmBlocked) {
