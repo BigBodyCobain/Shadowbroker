@@ -22,7 +22,7 @@ type LocateResult = {
 export function LocateBar({ onLocate, onOpenChange }: { onLocate: (lat: number, lng: number, bounds?: Bounds) => void; onOpenChange?: (open: boolean) => void }) {
   const [open, setOpen] = useState(false);
 
-  useEffect(() => { onOpenChange?.(open); }, [open]);
+  useEffect(() => { onOpenChange?.(open); }, [open, onOpenChange]);
   const [value, setValue] = useState('');
   const [results, setResults] = useState<LocateResult[]>([]);
   const [loading, setLoading] = useState(false);
@@ -219,7 +219,7 @@ export function LocateBar({ onLocate, onOpenChange }: { onLocate: (lat: number, 
       )}
       {results.length > 0 && (
         <div className="absolute bottom-full left-0 right-0 mb-1 bg-[var(--bg-secondary)] border border-[var(--border-primary)] overflow-hidden shadow-[0_-8px_30px_rgba(0,0,0,0.4)] max-h-[200px] overflow-y-auto styled-scrollbar">
-          {results.map((r, i) => (
+          {results.map((r) => (
             <button
               key={`${r.label}-${r.lat}-${r.lng}`}
               onClick={() => handleSelect(r)}
