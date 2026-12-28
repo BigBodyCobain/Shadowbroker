@@ -50,7 +50,9 @@ These sources have their own terms; consult each link before redistributing.
 | DeepState Map | https://deepstatemap.live | Per-site terms | Ukraine frontline GeoJSON |
 | aisstream.io | https://aisstream.io | Free-tier API terms (attribution required) | AIS vessel positions |
 | Global Fishing Watch | https://globalfishingwatch.org | CC BY 4.0 (for public data) | Fishing activity events |
-| Microsoft Planetary Computer | https://planetarycomputer.microsoft.com | Sentinel-2 / ESA Copernicus terms | Sentinel-2 imagery |
+| Microsoft Planetary Computer | https://planetarycomputer.microsoft.com | Copernicus Sentinel-2, USGS/NASA Landsat C2 L2 (1982–present), USDA NAIP | Right-click multi-decade satellite Time Machine imagery (keyless TiTiler Data API) |
+| Esri World Imagery Wayback | https://livingatlas.arcgis.com/wayback/ | Esri Living Atlas terms | Right-click historical sub-meter satellite imagery snapshots (2014–present) |
+| Photon (komoot) | https://photon.komoot.io | OpenStreetMap ODbL / Photon open geocoder | Address, city, landmark, and country geocoding in the public viewer and backend fallback |
 | Copernicus CDSE (Sentinel Hub) | https://dataspace.copernicus.eu | ESA Copernicus open data terms | SAR + optical imagery, optional road-corridor truck trends |
 | DrishX / Fisser et al. 2022 | https://github.com/sparkyniner/DRISH-X-Satellite-powered-freight-intelligence- | MIT (engine); research methodology attribution | Sentinel-2 motion-smear truck detection on major roads (opt-in) |
 | Shodan | https://www.shodan.io | Operator-supplied API key, Shodan ToS | Internet device search |

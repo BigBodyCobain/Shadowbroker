@@ -259,9 +259,19 @@ const SOURCES: { name: string; what: string; href: string }[] = [
   { name: 'OpenFreeMap / OpenMapTiles / OpenStreetMap', what: 'Basemap', href: 'https://openfreemap.org' },
   { name: 'Esri World Imagery', what: 'Satellite basemap', href: 'https://www.esri.com' },
   {
-    name: 'Copernicus Sentinel-2 via Microsoft Planetary Computer',
-    what: 'Right-click satellite pictures (contains modified Copernicus Sentinel data)',
+    name: 'Sentinel-2, Landsat (1982–present) & NAIP via Microsoft Planetary Computer',
+    what: 'Right-click 44-year satellite Time Machine (Copernicus Sentinel-2, USGS/NASA Landsat, USDA NAIP)',
     href: 'https://planetarycomputer.microsoft.com/dataset/sentinel-2-l2a',
+  },
+  {
+    name: 'Esri World Imagery Wayback (2014–present)',
+    what: 'Right-click historical sub-meter satellite snapshots',
+    href: 'https://livingatlas.arcgis.com/wayback/',
+  },
+  {
+    name: 'Photon (komoot / OpenStreetMap)',
+    what: 'Address, city, and country search in the LOCATE and search bars',
+    href: 'https://photon.komoot.io',
   },
   { name: 'Wikipedia', what: 'Summaries (CC BY-SA)', href: 'https://www.wikipedia.org' },
 ];
@@ -270,7 +280,8 @@ const SOURCES: { name: string; what: string; href: string }[] = [
 const ON_THIS_MAP: string[] = [
   'A copy of the public layers, refreshed every few minutes',
   'Pan, zoom, filter and switch layers',
-  'Right-click for the latest satellite picture of a spot',
+  'Right-click any spot for the 44-year Satellite Time Machine (Sentinel-2, Landsat back to 1982, Wayback HD, NAIP)',
+  'Search addresses, countries, cities, coordinates, and live assets in either search bar',
   'Two reference lists: supply chain and cyber threats',
 ];
 const ONLY_IN_FULL_APP: string[] = [
@@ -377,8 +388,9 @@ export function AboutModal({ onClose }: { onClose: () => void }) {
                 choices stay in your browser.
               </p>
               <p>
-                On a computer, right-click anywhere on the map for the latest satellite picture of that spot. Your
-                browser asks the open Sentinel-2 archive for it directly.
+                On a computer, right-click anywhere on the map to open the 44-year Satellite Time Machine (Sentinel-2,
+                Landsat back to 1982, Esri Wayback HD, and US NAIP aerials), or search addresses and countries directly
+                in the search and LOCATE bars. Your browser queries those open archives directly.
               </p>
               <p>
                 This page has no connection to the machine that gathers the data: it only downloads finished data

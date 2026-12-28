@@ -89,4 +89,41 @@ describe('useRegionDossier Sentinel-2 imagery', () => {
 
     expect(result.current.regionDossier?.sentinel2).toMatchObject({ fallback: true, platform: 'Esri World Imagery' });
   });
+
+  it('prevents a slow initial Sentinel-2 response from clobbering a newer queryRegionImagery result', async () => {
+    let resolveInitialSentinel: (r: Response) => void = () => {};
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url.includes('collection=landsat-c2-l2')) {
+          return jsonResponse({ found: true, collection: 'landsat-c2-l2', platform: 'Landsat 5', datetime: '1985-07-02T00:00:00Z' });
+        }
+        if (url.includes('/api/sentinel2/search')) {
+          return new Promise<Response>((resolve) => {
+            resolveInitialSentinel = resolve;
+          });
+        }
+        return jsonResponse({ location: { display_name: 'LA' } });
+      }),
+    );
+
+    const { result } = setup();
+    let clickDone: Promise<void> = Promise.resolve();
+    act(() => {
+      clickDone = result.current.handleMapRightClick({ lat: 33.941, lng: -118.408 });
+    });
+
+    // User switches to 1985 Landsat before the initial default Sentinel-2 query finishes
+    await act(async () => {
+      await result.current.queryRegionImagery(33.941, -118.408, { collection: 'landsat-c2-l2', date: '1985-07-01' });
+    });
+    expect(result.current.regionDossier?.sentinel2).toMatchObject({ platform: 'Landsat 5' });
+
+    // Now the stale initial Sentinel-2 response resolves — it MUST NOT overwrite Landsat 5!
+    await act(async () => {
+      resolveInitialSentinel({ ok: true, status: 200, json: () => Promise.resolve(SCENES) } as Response);
+      await clickDone;
+    });
+    expect(result.current.regionDossier?.sentinel2).toMatchObject({ platform: 'Landsat 5' });
+  });
 });
