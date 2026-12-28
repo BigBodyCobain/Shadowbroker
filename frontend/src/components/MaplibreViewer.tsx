@@ -3047,6 +3047,7 @@ const MaplibreViewer = ({
             '<a href="https://avioadsb.org" target="_blank" rel="noopener">Data: AvioADSB (CC BY-NC 4.0)</a>',
             '<a href="https://adsb.fi" target="_blank" rel="noopener">adsb.fi</a>',
             '<a href="https://airframes.io" target="_blank" rel="noopener">Airframes.io</a>',
+            '<a href="https://portal.swim.faa.gov" target="_blank" rel="noopener">FAA SWIM SCDS (non-operational)</a>',
             '<a href="https://celestrak.org" target="_blank" rel="noopener">CelesTrak</a>',
             '<a href="https://aisstream.io" target="_blank" rel="noopener">aisstream.io</a>',
             '<a href="https://meshtastic.liamcottle.net" target="_blank" rel="noopener">Meshtastic map by Liam Cottle</a>',

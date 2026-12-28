@@ -78,7 +78,7 @@ API_REGISTRY = [
         "id": "adsb_lol",
         "env_key": "ADSB_LOL_API_KEY",
         "name": "adsb.lol (Optional API Key)",
-        "description": "Community-maintained ADS-B flight tracking API (ODbL 1.0). Works keyless within free limits; add a feeder/sponsor key for higher rate limits.",
+        "description": "Community-maintained ADS-B flight tracking API (ODbL 1.0). Works keyless within free limits; optional feeder/sponsor key raises regional & military limits. Feed or sign up at api.adsb.lol.",
         "category": "Aviation",
         "url": "https://api.adsb.lol/",
         "required": False,
@@ -87,7 +87,7 @@ API_REGISTRY = [
         "id": "adsb_fi",
         "env_key": None,
         "name": "adsb.fi (Remote & Island Gap-Fill)",
-        "description": "Community ADS-B network polled serially across remote Africa, Eurasia, and oceanic-island hotspots on a 30-minute cache interval. No key required.",
+        "description": "Community ADS-B network polled serially across 22 remote Africa, Eurasia, and oceanic-island hotspots (Azores, Reykjavik, Bermuda, Hawaii, Guam, Fiji, etc.) on a 30-minute cache interval. No sign-up or key required.",
         "category": "Aviation",
         "url": "https://adsb.fi/",
         "required": False,
@@ -96,7 +96,7 @@ API_REGISTRY = [
         "id": "avioadsb_api_key",
         "env_key": "AVIOADSB_API_KEY",
         "name": "AvioADSB — Oceanic ADS-C (Optional Key)",
-        "description": "Oceanic & remote ADS-C position reports (CC BY-NC 4.0, non-commercial). Works keyless at 1 req / 18 min (<=80/day, under the 100/day anonymous cap). Add a free feeder key for 5-min cadence (<=10,000/mo).",
+        "description": "Real-time oceanic & remote ADS-C satellite/HFDL position reports (CC BY-NC 4.0, non-commercial). Works out-of-the-box keyless at 1 req / 18 min (<=80/day, under the 100/day anonymous cap). Feed ADS-C/HFDL or request a free contributor key at avioadsb.org to upgrade to 5-min cadence (<=10,000/mo, 500 aircraft/call).",
         "category": "Aviation",
         "url": "https://avioadsb.org/",
         "required": False,
@@ -105,9 +105,54 @@ API_REGISTRY = [
         "id": "airplanes_live_api_key",
         "env_key": "AIRPLANES_LIVE_API_KEY",
         "name": "Airplanes.live — Optional API Key",
-        "description": "Optional supplemental military & remote-region ADS-B feed. Skipped automatically when unset to avoid 403 errors; supply a feeder or plan API key to enable.",
+        "description": "Optional supplemental military & remote-region ADS-B feed. Skipped automatically when unset to avoid 403 errors. Sign up for a feeder or API plan key at airplanes.live/api-plans to enable.",
         "category": "Aviation",
         "url": "https://airplanes.live/api-plans/",
+        "required": False,
+    },
+    {
+        "id": "swim_jms_url",
+        "env_key": "SWIM_JMS_URL",
+        "name": "FAA SWIM TFMS — JMS Connection URL (Oceanic)",
+        "description": "Free official FAA SWIM Cloud Distribution Service (SCDS, non-operational) live Atlantic, Pacific, Arctic/Alaska & US oceanic flight tracks via Solace TLS (tcps://<host>:55443). Sign up free at portal.swim.faa.gov → Create New Subscription → TFMS → TFMData Flight (Track Information) → open Connection Details. Stored write-only; create a separate free TFMS subscription if running two ShadowBroker instances at once (SCDS queues are exclusive).",
+        "category": "Aviation",
+        "url": "https://portal.swim.faa.gov/",
+        "required": False,
+    },
+    {
+        "id": "swim_message_vpn",
+        "env_key": "SWIM_MESSAGE_VPN",
+        "name": "FAA SWIM TFMS — Message VPN",
+        "description": "Solace Message VPN name from your FAA SWIFT Portal TFMS subscription Connection Details (typically 'TFMS'). Stored write-only.",
+        "category": "Aviation",
+        "url": "https://portal.swim.faa.gov/",
+        "required": False,
+    },
+    {
+        "id": "swim_queue_name",
+        "env_key": "SWIM_QUEUE_NAME",
+        "name": "FAA SWIM TFMS — Queue Name",
+        "description": "Provisioned Solace durable queue name assigned to your FAA SWIFT Portal TFMS subscription. Stored write-only and never exposed.",
+        "category": "Aviation",
+        "url": "https://portal.swim.faa.gov/",
+        "required": False,
+    },
+    {
+        "id": "swim_username",
+        "env_key": "SWIM_USERNAME",
+        "name": "FAA SWIM TFMS — Client Username",
+        "description": "Auto-generated Solace JMS Client Username from your FAA SWIFT Portal TFMS subscription Connection Details. Stored write-only.",
+        "category": "Aviation",
+        "url": "https://portal.swim.faa.gov/",
+        "required": False,
+    },
+    {
+        "id": "swim_password",
+        "env_key": "SWIM_PASSWORD",
+        "name": "FAA SWIM TFMS — Client Password",
+        "description": "Auto-generated Solace JMS Client Password from your FAA SWIFT Portal TFMS subscription Connection Details. Stored write-only, masked, and redacted from all logs.",
+        "category": "Aviation",
+        "url": "https://portal.swim.faa.gov/",
         "required": False,
     },
     {
@@ -632,6 +677,26 @@ def save_api_keys(updates: dict[str, str]) -> dict:
                 target=lambda: sync_airframes_messages(force=True),
                 daemon=True,
                 name="airframes-initial-sync",
+            ).start()
+        except Exception:
+            pass
+    if any(
+        k in clean
+        for k in (
+            "SWIM_JMS_URL",
+            "SWIM_MESSAGE_VPN",
+            "SWIM_QUEUE_NAME",
+            "SWIM_USERNAME",
+            "SWIM_PASSWORD",
+        )
+    ):
+        try:
+            from services.fetchers.swim_tfms import restart_swim_stream
+
+            threading.Thread(
+                target=restart_swim_stream,
+                daemon=True,
+                name="swim-tfms-restart",
             ).start()
         except Exception:
             pass

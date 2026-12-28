@@ -39,7 +39,8 @@ These sources have their own terms; consult each link before redistributing.
 | AvioADSB | https://avioadsb.org | CC BY-NC 4.0 (non-commercial; required attribution: `Data: AvioADSB (CC BY-NC 4.0)` with link) | Oceanic & remote ADS-C aircraft position reports (polled <=80 req/day anonymous or <=10k/mo keyed) |
 | adsb.fi | https://adsb.fi | Community open data (non-commercial) | Supplemental remote-region (Africa, Eurasia) and oceanic-island 250 NM ADS-B gap-fill |
 | Airplanes.live | https://airplanes.live | Operator-supplied API key, Airplanes.live API terms | Optional supplemental military & remote blind-spot ADS-B (disabled unless `AIRPLANES_LIVE_API_KEY` is set) |
-| Airframes.io | https://airframes.io | Airframes API terms | Optional ACARS/VDL/HFDL/SATCOM datalink messages in aircraft dossiers and oceanic/remote position enrichment |
+| Airframes.io | https://airframes.io | Airframes API terms | Optional ACARS/VDL/HFDL/SATCOM datalink messages in aircraft dossiers and oceanic/remote position enrichment (450 req/day safe-zone budget) |
+| FAA SWIM (SCDS / TFMS) | https://portal.swim.faa.gov | US Federal public release (NDRB); strictly non-operational use | Optional real-time Atlantic, Pacific, Arctic/Alaska & US oceanic flight tracks via Solace TLS (`SWIM_*` credentials) |
 | CelesTrak | https://celestrak.org | Public domain / no restrictions | Satellite TLE data |
 | USGS Earthquake Hazards | https://earthquake.usgs.gov | Public domain (US Federal) | Seismic events |
 | NASA FIRMS | https://firms.modaps.eosdis.nasa.gov | NASA Open Data | Fire/thermal anomalies (VIIRS) |

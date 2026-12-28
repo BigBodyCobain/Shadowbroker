@@ -176,6 +176,11 @@ _SECRET_VARS = [
     "AVIOADSB_API_KEY",
     "AIRPLANES_LIVE_API_KEY",
     "ADSB_LOL_API_KEY",
+    "SWIM_JMS_URL",
+    "SWIM_MESSAGE_VPN",
+    "SWIM_QUEUE_NAME",
+    "SWIM_USERNAME",
+    "SWIM_PASSWORD",
     "LTA_ACCOUNT_KEY",
     "CORS_ORIGINS",
     "ADMIN_KEY",
@@ -2833,6 +2838,14 @@ async def lifespan(app: FastAPI):
         # begins accumulating live vessel data via WebSocket in the background.
         start_ais_stream()
 
+        # Start optional FAA SWIM SCDS (TFMS) oceanic flight stream if configured.
+        try:
+            from services.fetchers.swim_tfms import start_swim_stream
+
+            start_swim_stream()
+        except Exception as e:
+            logger.warning(f"FAA SWIM TFMS stream startup skipped: {e}")
+
         # Carrier tracker runs its own initial update_carrier_positions() internally
         # in _scheduler_loop, so we do NOT call it again in the preload thread.
         start_carrier_tracker()
@@ -2977,6 +2990,12 @@ async def lifespan(app: FastAPI):
         # Shutdown: Stop all background services
         _NODE_SYNC_STOP.set()
         stop_ais_stream()
+        try:
+            from services.fetchers.swim_tfms import stop_swim_stream
+
+            stop_swim_stream()
+        except Exception:
+            pass
         stop_scheduler()
         stop_carrier_tracker()
         try:

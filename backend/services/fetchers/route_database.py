@@ -156,6 +156,16 @@ def lookup_route(callsign: str) -> dict[str, Any] | None:
     }
 
 
+def lookup_airport(icao: str) -> dict[str, Any] | None:
+    """Resolve an airport ICAO code (e.g. 'KLAX', 'RJTT') to {name, iata, country, lat, lon}."""
+    code = (icao or "").strip().upper()
+    if not code:
+        return None
+    with _lock:
+        ap = _airports_by_icao.get(code)
+        return dict(ap) if ap else None
+
+
 def route_database_status() -> dict[str, Any]:
     with _lock:
         return {

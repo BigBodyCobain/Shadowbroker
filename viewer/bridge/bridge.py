@@ -58,7 +58,10 @@ _SECRET_NAME = re.compile(
     re.IGNORECASE,
 )
 # Environment variable names whose values are secrets.
-_SECRET_ENV_NAME = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD|PASSCODE|CREDENTIAL|PRIVATE)", re.IGNORECASE)
+_SECRET_ENV_NAME = re.compile(
+    r"(KEY|TOKEN|SECRET|PASSWORD|PASSCODE|CREDENTIAL|PRIVATE|^SWIM_(?!ENABLED$))",
+    re.IGNORECASE,
+)
 _MIN_SECRET_LEN = 8
 
 
