@@ -132,7 +132,7 @@ API_REGISTRY = [
         "id": "airframes_api_key",
         "env_key": "AIRFRAMES_API_KEY",
         "name": "Airframes.io — API Key",
-        "description": "ACARS/VDL/HFDL/SATCOM datalink for plane dossiers and oceanic/remote position enrichment. ShadowBroker bulk-ingests the Airframes feed (up to 100 messages per call, one call every 2s, refill every 15 minutes) and extracts oceanic positions with zero extra API calls. Get a key at app.airframes.io → Dashboard → API Key.",
+        "description": "ACARS/VDL/HFDL/SATCOM datalink for plane dossiers and oceanic/remote position enrichment. Bulk-ingested evenly within a 450 req/day safe-zone budget (~1 call / 192s, respecting server quota headers) and extracts oceanic positions with zero extra API calls. Get a key at app.airframes.io → Dashboard → API Key.",
         "category": "Aviation",
         "url": "https://app.airframes.io/user/dashboard",
         "required": False,
@@ -625,8 +625,9 @@ def save_api_keys(updates: dict[str, str]) -> dict:
             pass
     if "AIRFRAMES_API_KEY" in clean:
         try:
-            from services.fetchers.airframes import sync_airframes_messages
+            from services.fetchers.airframes import reset_airframes_rate_limits, sync_airframes_messages
 
+            reset_airframes_rate_limits()
             threading.Thread(
                 target=lambda: sync_airframes_messages(force=True),
                 daemon=True,
