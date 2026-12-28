@@ -640,3 +640,276 @@ def test_end_to_end_enrichment_dedup_terrestrial_wins(reset_flight_state, monkey
     assert by_hex["fi0001"]["source"] == "adsb.fi"
     assert by_hex["av0001"]["source"] == "AvioADSB (ADS-C)"
     assert by_hex["af0001"]["source"] == "Airframes.io (Datalink)"
+
+
+# ---------------------------------------------------------------------------
+# Airframes 450/day Safe-Zone Budget & Live ACARS CSV Position Parsing
+# ---------------------------------------------------------------------------
+
+
+def test_airframes_daily_budget_safety_reserve_and_csv_coords(tmp_path, monkeypatch):
+    from services.fetchers import airframes
+
+    monkeypatch.setattr(airframes, "_CACHE_PATH", tmp_path / "af_budget.json")
+    monkeypatch.setattr(airframes, "_DATA_DIR", tmp_path)
+    airframes._cache = {
+        "last_sync_at": None,
+        "last_success_at": None,
+        "last_error": None,
+        "pages_fetched": 0,
+        "messages_ingested": 0,
+        "bulk_pages_this_cycle": 0,
+        "ticks_processed": 0,
+        "daily_requests": {},
+        "server_limit": None,
+        "server_remaining": None,
+        "server_reset": None,
+        "by_icao": {},
+        "by_tail": {},
+        "by_callsign": {},
+        "positions_by_icao": {},
+    }
+    airframes._cache_loaded = True
+    airframes.reset_airframes_rate_limits()
+
+    # Default pacing must stay within <= 450 req/day and <= 10/min
+    assert airframes.DAILY_REQUEST_BUDGET <= 450
+    assert airframes.REQUEST_PAUSE_S >= 192.0
+    assert airframes.MAX_BULK_PAGES_PER_CYCLE <= 4
+
+    # Live comma-delimited ACARS position format observed on Airframes
+    recent_iso = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    airframes._ingest_messages_batch(
+        [
+            {
+                "id": 9001,
+                "timestamp": recent_iso,
+                "sourceType": "vdl",
+                "fromHex": "a4ae48",
+                "tail": "N400SY",
+                "flightNumber": "OO3165",
+                "text": "P,E,2026-12-28 00:56:39,9470,75279,N 33.267 W 117.933,21191,300,025,-2",
+            }
+        ]
+    )
+    pos_list = airframes.get_recent_datalink_positions()
+    assert len(pos_list) == 1
+    assert pos_list[0]["hex"] == "a4ae48"
+    assert pos_list[0]["lat"] == pytest.approx(33.267, abs=1e-3)
+    assert pos_list[0]["lon"] == pytest.approx(-117.933, abs=1e-3)
+
+    # Server header reserve check: 500 limit, 450 budget -> remaining=50 triggers pause
+    calls = []
+
+    class _Resp:
+        def __init__(self, status_code=200, headers=None, payload=None):
+            self.status_code = status_code
+            self.headers = headers or {}
+            self._payload = payload if payload is not None else []
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise RuntimeError(f"HTTP {self.status_code}")
+
+        def json(self):
+            return self._payload
+
+    def fake_get(*a, **kw):
+        calls.append(1)
+        return _Resp(
+            200,
+            headers={
+                "X-RateLimit-Limit": "500",
+                "X-RateLimit-Remaining": "50",
+                "X-RateLimit-Reset": str(int(time.time() + 3600)),
+            },
+            payload=[],
+        )
+
+    monkeypatch.setattr(airframes.requests, "get", fake_get)
+    airframes._fetch_messages(api_key="test-key", params={"limit": 100})
+    assert len(calls) == 1
+    # Next call must be blocked locally without touching network because safety reserve hit
+    with pytest.raises(RuntimeError, match="backed_off"):
+        airframes._fetch_messages(api_key="test-key", params={"limit": 100})
+    assert len(calls) == 1
+
+    # Local daily counter exhaustion also blocks without hitting network
+    airframes.reset_airframes_rate_limits()
+    airframes._cache["daily_requests"][airframes._today_utc_key()] = airframes.DAILY_REQUEST_BUDGET
+    with pytest.raises(RuntimeError, match="daily_budget_exhausted"):
+        airframes._fetch_messages(api_key="test-key", params={"limit": 100})
+    assert len(calls) == 1
+
+
+# ---------------------------------------------------------------------------
+# Transoceanic Great-Circle Visual Fill & Automatic Radar Handback
+# ---------------------------------------------------------------------------
+
+
+def test_transoceanic_great_circle_visual_fill_lax_to_tokyo_and_handback(reset_flight_state, monkeypatch):
+    flights, _ = reset_flight_state
+    from services.fetchers._store import latest_data, _data_lock
+
+    flights.clear_oceanic_anchors()
+    with _data_lock:
+        for k in ("flights", "commercial_flights", "private_flights", "private_jets", "tracked_flights"):
+            latest_data[k] = []
+
+    # LAX -> Tokyo Haneda (HND) ~4,760 NM across Pacific & International Date Line
+    lax_loc = [-118.4085, 33.9416]
+    hnd_loc = [139.7798, 35.5494]
+    # Short-haul LAX -> SFO (~293 NM) must NEVER trigger oceanic estimation
+    sfo_loc = [-122.375, 37.6188]
+
+    routes = {
+        "ANA105": {"orig_name": "LAX: Los Angeles", "dest_name": "HND: Tokyo Haneda", "orig_loc": lax_loc, "dest_loc": hnd_loc},
+        "REV999": {"orig_name": "LAX: Los Angeles", "dest_name": "HND: Tokyo Haneda", "orig_loc": lax_loc, "dest_loc": hnd_loc},
+        "UAL500": {"orig_name": "LAX: Los Angeles", "dest_name": "SFO: San Francisco", "orig_loc": lax_loc, "dest_loc": sfo_loc},
+    }
+    monkeypatch.setattr(flights, "lookup_route", lambda cs: routes.get(cs.upper()))
+    monkeypatch.setattr(flights, "lookup_aircraft_type", lambda _: "B789")
+
+    t0 = 1_800_000_000.0
+    monkeypatch.setattr(flights.time, "time", lambda: t0)
+
+    # Initial bearing from off-California coast (36.5N, 124.0W) toward HND is ~306° (NW across North Pacific)
+    expected_brg = flights._initial_bearing(36.5, -124.0, hnd_loc[1], hnd_loc[0])
+
+    # Cycle 1: Real coastal radar observes ANA105 leaving California coast, REV999 flying wrong way,
+    # UAL500 short-haul, plus a commercial 2-letter IATA AvioADSB flight (EK0187)
+    flights._classify_and_publish(
+        [
+            {
+                "hex": "86a105",
+                "flight": "ANA105",
+                "r": "JA890A",
+                "t": "B789",
+                "lat": 36.5,
+                "lon": -124.0,
+                "alt_baro": 36000,
+                "track": expected_brg,
+                "gs": 480.0,
+                "source": "OpenSky",
+                "pos_ts": t0,
+            },
+            # Heading 180° opposite of destination -> must NOT be anchored
+            {
+                "hex": "86a999",
+                "flight": "REV999",
+                "r": "JA999A",
+                "t": "B789",
+                "lat": 36.5,
+                "lon": -124.0,
+                "alt_baro": 36000,
+                "track": (expected_brg + 180.0) % 360.0,
+                "gs": 480.0,
+                "source": "OpenSky",
+                "pos_ts": t0,
+            },
+            # Short-haul LAX -> SFO -> must NOT be anchored
+            {
+                "hex": "a12500",
+                "flight": "UAL500",
+                "r": "N500UA",
+                "t": "B738",
+                "lat": 35.5,
+                "lon": -120.5,
+                "alt_baro": 32000,
+                "track": 320.0,
+                "gs": 440.0,
+                "source": "adsb.lol",
+                "pos_ts": t0,
+            },
+            # 2-letter IATA callsign from AvioADSB -> should classify as commercial_flight
+            {
+                "hex": "896187",
+                "flight": "EK0187",
+                "r": "A6-EUX",
+                "t": "A388",
+                "lat": 42.0,
+                "lon": -30.0,
+                "alt_baro": 39000,
+                "track": 265.0,
+                "gs": 470.0,
+                "source": "AvioADSB (ADS-C)",
+                "pos_ts": t0,
+            },
+        ]
+    )
+
+    with _data_lock:
+        comm_by_hex = {f["icao24"]: f for f in latest_data["commercial_flights"]}
+    assert "896187" in comm_by_hex  # EK0187 classified as commercial!
+    assert "86a105" in comm_by_hex
+    assert not comm_by_hex["86a105"].get("estimated")
+
+    # Cycle 2: 5 hours later (2,400 NM flown across Pacific, crossing the ±180° dateline!).
+    # ANA105 has left coastal radar; only an unrelated plane is seen in real feeds.
+    t1 = t0 + 5 * 3600.0
+    monkeypatch.setattr(flights.time, "time", lambda: t1)
+    flights._classify_and_publish(
+        [
+            {
+                "hex": "a99999",
+                "flight": "DAL10",
+                "r": "N10DL",
+                "t": "A333",
+                "lat": 40.0,
+                "lon": -80.0,
+                "alt_baro": 35000,
+                "track": 90.0,
+                "gs": 450.0,
+                "source": "adsb.lol",
+                "pos_ts": t1,
+            }
+        ]
+    )
+
+    with _data_lock:
+        comm_by_hex = {f["icao24"]: f for f in latest_data["commercial_flights"]}
+    # Only ANA105 should be projected (REV999 wrong-way and UAL500 short-haul rejected)
+    assert "86a105" in comm_by_hex
+    assert "86a999" not in comm_by_hex
+    assert "a12500" not in comm_by_hex
+
+    est = comm_by_hex["86a105"]
+    assert est["estimated"] is True
+    assert est["source"] == "Estimated (Oceanic)"
+    assert est["last_real_ts"] == round(t0)
+    # 5h at 480kt along LAX->Tokyo North Pacific great circle puts it in the North Pacific (~50-56°N, near dateline!)
+    assert 44.0 <= est["lat"] <= 58.0
+    assert est["lng"] < -150.0 or est["lng"] > 155.0
+
+    # Cycle 3: Real Tokyo coastal ADS-B picks ANA105 back up descending near Tokyo (36.2N, 141.5E, 14,000ft)!
+    t2 = t0 + 9 * 3600.0
+    monkeypatch.setattr(flights.time, "time", lambda: t2)
+    flights._classify_and_publish(
+        [
+            {
+                "hex": "86a105",
+                "flight": "ANA105",
+                "r": "JA890A",
+                "t": "B789",
+                "lat": 36.2,
+                "lon": 141.5,
+                "alt_baro": 14000,
+                "track": 240.0,
+                "gs": 320.0,
+                "source": "adsb.lol",
+                "pos_ts": t2,
+            }
+        ]
+    )
+
+    with _data_lock:
+        comm_by_hex = {f["icao24"]: f for f in latest_data["commercial_flights"]}
+    reacquired = comm_by_hex["86a105"]
+    assert not reacquired.get("estimated")
+    assert reacquired["source"] == "adsb.lol"
+    assert reacquired["lat"] == pytest.approx(36.2, abs=1e-4)
+    assert reacquired["lng"] == pytest.approx(141.5, abs=1e-4)
+    # Because it's descending < 18,000 ft & < 250 NM from Tokyo, its oceanic anchor is cleared
+    assert "86a105" not in flights._oceanic_anchors
+
+    flights.clear_oceanic_anchors()

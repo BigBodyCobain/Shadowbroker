@@ -30,6 +30,7 @@ def airframes_env(tmp_path, monkeypatch):
     airframes._bulk_cursor = {"since_iso": "", "before_id": None, "pages": 0}
     airframes._cache_loaded = True
     airframes._api_key_known_configured = True
+    airframes.reset_airframes_rate_limits()
     monkeypatch.setenv("AIRFRAMES_API_KEY", "test-key")
     return airframes
 

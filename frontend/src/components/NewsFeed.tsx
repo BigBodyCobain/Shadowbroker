@@ -1054,6 +1054,18 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
                     </div>
 
                     <div className="p-4 flex flex-col gap-3">
+                        {flight.estimated && (
+                            <div className="px-2.5 py-1.5 bg-amber-950/50 border border-amber-500/40 text-amber-300 text-[10px] leading-snug">
+                                <div className="font-bold tracking-wider">EST. OCEANIC POSITION</div>
+                                <div className="text-amber-200/80 mt-0.5">
+                                    Projected along great-circle route from last radar fix
+                                    {typeof flight.last_real_ts === 'number'
+                                        ? ` (${Math.max(1, Math.round((Date.now() / 1000 - flight.last_real_ts) / 60))}m ago)`
+                                        : ''}
+                                    ; resumes live tracking automatically in coverage.
+                                </div>
+                            </div>
+                        )}
                         <div className="flex justify-between items-center border-b border-[var(--border-primary)] pb-2">
                             <span className="text-[var(--text-muted)] text-[10px]">OPERATOR</span>
                             {!isPrivateFlight && selectedEntity.type !== 'military_flight' && airline && airline !== 'COMMERCIAL FLIGHT' && airline !== 'UNKNOWN' ? (
@@ -1209,6 +1221,12 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
                             <span className="text-[var(--text-muted)] text-[10px]">ROUTE</span>
                             <span className="text-cyan-400 text-xs font-bold">{flight.origin_name !== "UNKNOWN" ? `[${flight.origin_name}] → [${flight.dest_name}]` : "UNKNOWN"}</span>
                         </div>
+                        {flight.source && (
+                            <div className="flex justify-between items-center border-b border-[var(--border-primary)] pb-2">
+                                <span className="text-[var(--text-muted)] text-[10px]">TELEMETRY</span>
+                                <span className={`text-xs font-bold ${flight.estimated ? 'text-amber-300' : 'text-[var(--text-primary)]'}`}>{flight.source}</span>
+                            </div>
+                        )}
                         <EmissionsEstimateBlock flight={flightForEmissions} />
                         {flight.icao24 && (
                             <div className="flex justify-between items-center border-b border-[var(--border-primary)] pb-2">

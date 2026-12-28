@@ -32,6 +32,231 @@ logger = logging.getLogger("services.data_fetcher")
 # Pre-compiled regex patterns for airline code extraction (used in hot loop)
 _RE_AIRLINE_CODE_1 = re.compile(r"^([A-Z]{3})\d")
 _RE_AIRLINE_CODE_2 = re.compile(r"^([A-Z]{3})[A-Z\d]")
+_RE_IATA_FLIGHT = re.compile(r"^[A-Z]{2}\d{1,4}[A-Z]?$")
+
+# ---------------------------------------------------------------------------
+# Transoceanic / remote-corridor great-circle visual fill (clearly marked estimated)
+# ---------------------------------------------------------------------------
+# When a known long-haul airborne flight (e.g. LAX -> Tokyo, JFK -> London) exits
+# coastal ADS-B coverage at cruise altitude & speed on a heading aligned with its
+# destination, we project its estimated position along the great-circle track until
+# real terrestrial/ADS-C/SATCOM telemetry re-acquires it or it approaches arrival.
+_EARTH_RADIUS_NM = 3440.065
+_OCEANIC_MIN_ROUTE_NM = 1200.0
+_OCEANIC_MIN_REM_NM = 250.0
+_OCEANIC_ARRIVAL_BUFFER_NM = 100.0
+_OCEANIC_MIN_ALT_M = 5486.0  # FL180 (18,000 ft)
+_OCEANIC_MIN_SPEED_KT = 250.0
+_OCEANIC_MAX_SPEED_KT = 700.0
+_OCEANIC_MAX_BEARING_ERR_DEG = 45.0
+_OCEANIC_ACTIVATE_AFTER_S = 120.0
+_OCEANIC_MAX_ESTIMATE_AGE_S = 12 * 3600.0
+_oceanic_anchors: dict[str, dict] = {}
+_oceanic_anchors_lock = threading.Lock()
+
+
+def clear_oceanic_anchors() -> None:
+    """Clear in-memory transoceanic estimation anchors (used by tests)."""
+    with _oceanic_anchors_lock:
+        _oceanic_anchors.clear()
+
+
+def _haversine_nm(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Great-circle distance in nautical miles."""
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    dphi = math.radians(lat2 - lat1)
+    dlam = math.radians(lon2 - lon1)
+    a = math.sin(dphi / 2.0) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlam / 2.0) ** 2
+    return 2.0 * _EARTH_RADIUS_NM * math.asin(min(1.0, math.sqrt(max(0.0, a))))
+
+
+def _angle_diff_deg(a: float, b: float) -> float:
+    return abs((a - b + 180.0) % 360.0 - 180.0)
+
+
+def _great_circle_intermediate(
+    lat1: float, lon1: float, lat2: float, lon2: float, fraction: float
+) -> tuple[float, float]:
+    """Spherical linear interpolation (SLERP) along the great circle; handles ±180° dateline."""
+    f = max(0.0, min(1.0, float(fraction)))
+    phi1, lam1 = math.radians(lat1), math.radians(lon1)
+    phi2, lam2 = math.radians(lat2), math.radians(lon2)
+    sin_phi1, cos_phi1 = math.sin(phi1), math.cos(phi1)
+    sin_phi2, cos_phi2 = math.sin(phi2), math.cos(phi2)
+    cos_delta = max(
+        -1.0,
+        min(1.0, sin_phi1 * sin_phi2 + cos_phi1 * cos_phi2 * math.cos(lam2 - lam1)),
+    )
+    delta = math.acos(cos_delta)
+    sin_delta = math.sin(delta)
+    if delta < 1e-6 or abs(sin_delta) < 1e-9:
+        return (lat1 + (lat2 - lat1) * f, lon1 + (lon2 - lon1) * f)
+    a = math.sin((1.0 - f) * delta) / sin_delta
+    b = math.sin(f * delta) / sin_delta
+    x = a * cos_phi1 * math.cos(lam1) + b * cos_phi2 * math.cos(lam2)
+    y = a * cos_phi1 * math.sin(lam1) + b * cos_phi2 * math.sin(lam2)
+    z = a * sin_phi1 + b * sin_phi2
+    est_lat = math.degrees(math.atan2(z, math.hypot(x, y)))
+    est_lon = math.degrees(math.atan2(y, x))
+    return (est_lat, est_lon)
+
+
+def _oceanic_estimation_enabled() -> bool:
+    return os.environ.get("OCEANIC_ESTIMATE_ENABLED", "true").strip().lower() not in {
+        "0",
+        "false",
+        "no",
+        "off",
+    }
+
+
+def _update_oceanic_anchors(
+    category_lists: dict[str, list[dict]], drop_hexes: set[str], now: float
+) -> None:
+    """Record or refresh great-circle anchors for qualified long-haul cruise flights."""
+    if not _oceanic_estimation_enabled():
+        return
+    with _oceanic_anchors_lock:
+        for hex_id in drop_hexes:
+            _oceanic_anchors.pop(hex_id, None)
+
+        for cat_key, flist in category_lists.items():
+            for f in flist:
+                if f.get("estimated"):
+                    continue
+                hex_id = str(f.get("icao24") or "").strip().lower()
+                if not hex_id:
+                    continue
+                orig_loc = f.get("origin_loc")
+                dest_loc = f.get("dest_loc")
+                if (
+                    not isinstance(orig_loc, (list, tuple))
+                    or len(orig_loc) != 2
+                    or not isinstance(dest_loc, (list, tuple))
+                    or len(dest_loc) != 2
+                ):
+                    _oceanic_anchors.pop(hex_id, None)
+                    continue
+
+                lat = _coerce_finite_float(f.get("lat"))
+                lng = _coerce_finite_float(f.get("lng"))
+                orig_lng = _coerce_finite_float(orig_loc[0])
+                orig_lat = _coerce_finite_float(orig_loc[1])
+                dest_lng = _coerce_finite_float(dest_loc[0])
+                dest_lat = _coerce_finite_float(dest_loc[1])
+                alt = _coerce_finite_float(f.get("alt"))
+                speed_kt = _coerce_finite_float(f.get("speed_knots"))
+                heading = _coerce_finite_float(f.get("heading"))
+
+                if (
+                    f.get("gnd")
+                    or not _valid_flight_coords(lat, lng)
+                    or not _valid_flight_coords(orig_lat, orig_lng)
+                    or not _valid_flight_coords(dest_lat, dest_lng)
+                    or alt is None
+                    or alt < _OCEANIC_MIN_ALT_M
+                    or speed_kt is None
+                    or not (_OCEANIC_MIN_SPEED_KT <= speed_kt <= _OCEANIC_MAX_SPEED_KT)
+                    or heading is None
+                ):
+                    _oceanic_anchors.pop(hex_id, None)
+                    continue
+
+                route_nm = _haversine_nm(orig_lat, orig_lng, dest_lat, dest_lng)
+                if route_nm < _OCEANIC_MIN_ROUTE_NM:
+                    _oceanic_anchors.pop(hex_id, None)
+                    continue
+
+                rem_nm = _haversine_nm(lat, lng, dest_lat, dest_lng)
+                if rem_nm < _OCEANIC_MIN_REM_NM or rem_nm > route_nm * 1.15:
+                    _oceanic_anchors.pop(hex_id, None)
+                    continue
+
+                gc_bearing = _initial_bearing(lat, lng, dest_lat, dest_lng)
+                if _angle_diff_deg(heading, gc_bearing) > _OCEANIC_MAX_BEARING_ERR_DEG:
+                    _oceanic_anchors.pop(hex_id, None)
+                    continue
+
+                pos_ts = _coerce_finite_float(f.get("pos_ts"))
+                anchor_ts = (
+                    pos_ts
+                    if (pos_ts is not None and now - 1800.0 <= pos_ts <= now + 60.0)
+                    else now
+                )
+                base_copy = copy.deepcopy(f)
+                base_copy.pop("trail", None)
+                _oceanic_anchors[hex_id] = {
+                    "category": cat_key,
+                    "anchor_lat": lat,
+                    "anchor_lng": lng,
+                    "dest_lat": dest_lat,
+                    "dest_lng": dest_lng,
+                    "speed_knots": speed_kt,
+                    "anchor_ts": anchor_ts,
+                    "rem_nm": rem_nm,
+                    "base": base_copy,
+                }
+
+
+def _synthesize_oceanic_estimates(
+    live_real_hexes: set[str], now: float
+) -> dict[str, list[dict]]:
+    """Project great-circle positions for anchored long-haul flights currently out of radar range."""
+    out: dict[str, list[dict]] = {
+        "commercial_flights": [],
+        "private_jets": [],
+        "tracked_flights": [],
+    }
+    if not _oceanic_estimation_enabled():
+        return out
+
+    expired: list[str] = []
+    with _oceanic_anchors_lock:
+        for hex_id, anchor in _oceanic_anchors.items():
+            if hex_id in live_real_hexes:
+                continue
+            elapsed_s = now - float(anchor["anchor_ts"])
+            if elapsed_s <= _OCEANIC_ACTIVATE_AFTER_S:
+                continue
+            travelled_nm = float(anchor["speed_knots"]) * (elapsed_s / 3600.0)
+            rem_nm = float(anchor["rem_nm"])
+            if (
+                elapsed_s > _OCEANIC_MAX_ESTIMATE_AGE_S
+                or travelled_nm >= rem_nm - _OCEANIC_ARRIVAL_BUFFER_NM
+            ):
+                expired.append(hex_id)
+                continue
+
+            fraction = travelled_nm / rem_nm
+            est_lat, est_lng = _great_circle_intermediate(
+                anchor["anchor_lat"],
+                anchor["anchor_lng"],
+                anchor["dest_lat"],
+                anchor["dest_lng"],
+                fraction,
+            )
+            est_heading = _initial_bearing(
+                est_lat, est_lng, anchor["dest_lat"], anchor["dest_lng"]
+            )
+            est_flight = copy.deepcopy(anchor["base"])
+            est_flight["lat"] = round(est_lat, 5)
+            est_flight["lng"] = round(est_lng, 5)
+            est_flight["heading"] = est_heading
+            est_flight["estimated"] = True
+            est_flight["last_real_ts"] = round(anchor["anchor_ts"])
+            est_flight["pos_ts"] = now
+            est_flight["_seen_at"] = now
+            est_flight["nac_p"] = None
+            est_flight["gnd"] = False
+            est_flight["source"] = "Estimated (Oceanic)"
+            cat_key = anchor["category"]
+            if cat_key in out:
+                out[cat_key].append(est_flight)
+
+        for hex_id in expired:
+            _oceanic_anchors.pop(hex_id, None)
+
+    return out
 
 
 def detect_gps_jamming_zones(
@@ -1070,11 +1295,15 @@ def _classify_and_publish(all_adsb_flights):
 
         callsign = f.get("callsign", "").strip().upper()
         is_commercial_format = bool(re.match(r"^[A-Z]{3}\d{1,4}[A-Z]{0,2}$", callsign))
+        is_datalink_iata_commercial = (
+            f.get("source") in ("AvioADSB (ADS-C)", "Airframes.io (Datalink)")
+            and bool(_RE_IATA_FLIGHT.match(callsign))
+        )
 
         if f.get("alert_category"):
             f["type"] = "tracked_flight"
             tracked.append(f)
-        elif f.get("airline_code") or is_commercial_format:
+        elif f.get("airline_code") or is_commercial_format or is_datalink_iata_commercial:
             f["type"] = "commercial_flight"
             commercial.append(f)
         elif f.get("model", "").upper() in PRIVATE_JET_TYPES:
@@ -1086,9 +1315,15 @@ def _classify_and_publish(all_adsb_flights):
 
     # --- Smart merge: protect against partial API failures ---
     with _data_lock:
-        prev_commercial_count = len(latest_data.get("commercial_flights", []))
-        prev_private_jets_count = len(latest_data.get("private_jets", []))
-        prev_private_flights_count = len(latest_data.get("private_flights", []))
+        prev_commercial_count = sum(
+            1 for f in latest_data.get("commercial_flights", []) if not f.get("estimated")
+        )
+        prev_private_jets_count = sum(
+            1 for f in latest_data.get("private_jets", []) if not f.get("estimated")
+        )
+        prev_private_flights_count = sum(
+            1 for f in latest_data.get("private_flights", []) if not f.get("estimated")
+        )
     prev_total = prev_commercial_count + prev_private_jets_count + prev_private_flights_count
     new_total = len(commercial) + len(private_jets) + len(private_ga)
 
@@ -1101,9 +1336,24 @@ def _classify_and_publish(all_adsb_flights):
     else:
         _now = time.time()
 
+        # Refresh long-haul transoceanic anchors from all real observations in this batch
+        _update_oceanic_anchors(
+            {
+                "commercial_flights": commercial,
+                "private_jets": private_jets,
+                "tracked_flights": tracked,
+            },
+            drop_hexes={str(f.get("icao24") or "").strip().lower() for f in private_ga if f.get("icao24")},
+            now=_now,
+        )
+
         def _merge_category(new_list, old_list, max_stale_s=120):
             by_icao = {}
             for f in old_list:
+                # Never carry stale estimated placeholders through real merge;
+                # estimates are freshly projected below only when real radar drops off.
+                if f.get("estimated"):
+                    continue
                 icao = f.get("icao24", "")
                 if icao:
                     f.setdefault("_seen_at", _now)
@@ -1119,15 +1369,41 @@ def _classify_and_publish(all_adsb_flights):
             return list(by_icao.values())
 
         with _data_lock:
-            latest_data["commercial_flights"] = _merge_category(
+            merged_commercial = _merge_category(
                 commercial, latest_data.get("commercial_flights", [])
             )
-            latest_data["private_jets"] = _merge_category(
+            merged_private_jets = _merge_category(
                 private_jets, latest_data.get("private_jets", [])
             )
-            latest_data["private_flights"] = _merge_category(
+            merged_private_ga = _merge_category(
                 private_ga, latest_data.get("private_flights", [])
             )
+            existing_tracked_real = {
+                str(t.get("icao24") or "").strip().lower()
+                for t in latest_data.get("tracked_flights", [])
+                if t.get("icao24") and not t.get("estimated")
+            }
+
+        live_real_hexes = (
+            {str(f.get("icao24") or "").strip().lower() for f in merged_commercial if f.get("icao24")}
+            | {str(f.get("icao24") or "").strip().lower() for f in merged_private_jets if f.get("icao24")}
+            | {str(f.get("icao24") or "").strip().lower() for f in merged_private_ga if f.get("icao24")}
+            | {str(f.get("icao24") or "").strip().lower() for f in tracked if f.get("icao24")}
+            | existing_tracked_real
+        )
+        oceanic_estimates = _synthesize_oceanic_estimates(live_real_hexes, _now)
+        est_comm = oceanic_estimates["commercial_flights"]
+        est_jets = oceanic_estimates["private_jets"]
+        if est_comm or est_jets:
+            logger.info(
+                f"Oceanic great-circle continuity: +{len(est_comm)} commercial, "
+                f"+{len(est_jets)} private jets (estimated)"
+            )
+
+        with _data_lock:
+            latest_data["commercial_flights"] = merged_commercial + est_comm
+            latest_data["private_jets"] = merged_private_jets + est_jets
+            latest_data["private_flights"] = merged_private_ga
 
     _mark_fresh("commercial_flights", "private_jets", "private_flights")
 
@@ -1154,6 +1430,8 @@ def _classify_and_publish(all_adsb_flights):
     seen_icaos = set()
     stale_dropped = 0
     for old_t in existing_tracked:
+        if old_t.get("estimated"):
+            continue
         icao = old_t.get("icao24", "").upper()
         if icao in fresh_tracked_map:
             fresh = fresh_tracked_map[icao]
@@ -1174,6 +1452,12 @@ def _classify_and_publish(all_adsb_flights):
     for icao, t in fresh_tracked_map.items():
         if icao not in seen_icaos:
             merged_tracked.append(t)
+
+    # Append estimated oceanic tracked flights only for aircraft not currently live in real telemetry
+    tracked_live_lower = {str(t.get("icao24") or "").strip().lower() for t in merged_tracked if t.get("icao24")}
+    est_tracked = _synthesize_oceanic_estimates(tracked_live_lower, _merge_ts).get("tracked_flights", [])
+    if est_tracked:
+        merged_tracked.extend(est_tracked)
 
     with _data_lock:
         latest_data["tracked_flights"] = merged_tracked

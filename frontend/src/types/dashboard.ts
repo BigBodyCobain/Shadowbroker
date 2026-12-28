@@ -23,6 +23,12 @@ export interface FlightBase {
   _seen_at?: number;
   /** When the position was taken, epoch seconds (OpenSky time_position). */
   pos_ts?: number | null;
+  /** Telemetry source label (e.g. adsb.lol, OpenSky, AvioADSB (ADS-C), Estimated (Oceanic)). */
+  source?: string;
+  /** True when projected along a known long-haul great-circle route out of coastal ADS-B range. */
+  estimated?: boolean;
+  /** Epoch seconds of the last real ADS-B/SATCOM position before oceanic estimation took over. */
+  last_real_ts?: number;
   /** Ground elevation (m) under a low aircraft near a high airport; heights are above sea level. */
   gnd?: number;
   origin_loc?: [number, number] | null;
