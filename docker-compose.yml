@@ -28,10 +28,18 @@ services:
       - SHADOWBROKER_ALLOWED_ORIGINS=${SHADOWBROKER_ALLOWED_ORIGINS:-}
       - FINNHUB_API_KEY=${FINNHUB_API_KEY:-}
       - AIRFRAMES_API_KEY=${AIRFRAMES_API_KEY:-}
+      - AIRFRAMES_DAILY_BUDGET=${AIRFRAMES_DAILY_BUDGET:-450}
       - AVIOADSB_ENABLED=${AVIOADSB_ENABLED:-true}
       - AVIOADSB_API_KEY=${AVIOADSB_API_KEY:-}
       - AIRPLANES_LIVE_API_KEY=${AIRPLANES_LIVE_API_KEY:-}
       - ADSB_LOL_API_KEY=${ADSB_LOL_API_KEY:-}
+      - OCEANIC_ESTIMATE_ENABLED=${OCEANIC_ESTIMATE_ENABLED:-true}
+      - SWIM_ENABLED=${SWIM_ENABLED:-true}
+      - SWIM_JMS_URL=${SWIM_JMS_URL:-}
+      - SWIM_MESSAGE_VPN=${SWIM_MESSAGE_VPN:-}
+      - SWIM_QUEUE_NAME=${SWIM_QUEUE_NAME:-}
+      - SWIM_USERNAME=${SWIM_USERNAME:-}
+      - SWIM_PASSWORD=${SWIM_PASSWORD:-}
       # LiveUAMap is optional enrichment for Global Incidents. GDELT remains
       # available regardless. The browser provider preserves existing Linux/
       # Docker behavior unless explicitly disabled; paid API access is optional.

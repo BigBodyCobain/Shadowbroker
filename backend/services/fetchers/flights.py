@@ -20,10 +20,11 @@ from services.fetchers.plane_alert import enrich_with_plane_alert, enrich_with_t
 from services.fetchers.emissions import get_emissions_info
 from services.fetchers.flight_observations import record_observation as _record_flight_observation
 from services.fetchers.retry import with_retry
-from services.fetchers.route_database import lookup_route
+from services.fetchers.route_database import lookup_airport, lookup_route
 from services.fetchers.icao_blocks import lookup_country
 from services.fetchers.aircraft_database import lookup_aircraft_type
 from services.fetchers.airframes import get_recent_datalink_positions
+from services.fetchers.swim_tfms import get_recent_swim_tracks
 from services.fetchers.ground_elevation import ground_for
 from services.constants import GPS_JAMMING_NACP_THRESHOLD, GPS_JAMMING_MIN_RATIO, GPS_JAMMING_MIN_AIRCRAFT
 
@@ -199,7 +200,9 @@ def _update_oceanic_anchors(
 
 
 def _synthesize_oceanic_estimates(
-    live_real_hexes: set[str], now: float
+    live_real_hexes: set[str],
+    now: float,
+    live_real_callsigns: set[str] | None = None,
 ) -> dict[str, list[dict]]:
     """Project great-circle positions for anchored long-haul flights currently out of radar range."""
     out: dict[str, list[dict]] = {
@@ -210,10 +213,14 @@ def _synthesize_oceanic_estimates(
     if not _oceanic_estimation_enabled():
         return out
 
+    live_cs = live_real_callsigns or set()
     expired: list[str] = []
     with _oceanic_anchors_lock:
         for hex_id, anchor in _oceanic_anchors.items():
             if hex_id in live_real_hexes:
+                continue
+            anchor_cs = str(anchor["base"].get("callsign") or "").strip().upper()
+            if anchor_cs and anchor_cs != "UNKNOWN" and anchor_cs in live_cs:
                 continue
             elapsed_s = now - float(anchor["anchor_ts"])
             if elapsed_s <= _OCEANIC_ACTIVATE_AFTER_S:
@@ -1180,6 +1187,22 @@ def _classify_and_publish(all_adsb_flights):
                 dest_name = cached_route["dest_name"]
                 origin_loc = cached_route["orig_loc"]
                 dest_loc = cached_route["dest_loc"]
+            elif f.get("swim_dep_arpt") and f.get("swim_arr_arpt"):
+                orig_ap = lookup_airport(f["swim_dep_arpt"])
+                dest_ap = lookup_airport(f["swim_arr_arpt"])
+                if orig_ap and dest_ap:
+                    origin_name = (
+                        f"{orig_ap['iata']}: {orig_ap['name']}"
+                        if orig_ap.get("iata")
+                        else orig_ap["name"]
+                    )
+                    dest_name = (
+                        f"{dest_ap['iata']}: {dest_ap['name']}"
+                        if dest_ap.get("iata")
+                        else dest_ap["name"]
+                    )
+                    origin_loc = [orig_ap["lon"], orig_ap["lat"]]
+                    dest_loc = [dest_ap["lon"], dest_ap["lat"]]
 
             airline_code = ""
             match = _RE_AIRLINE_CODE_1.match(flight_str)
@@ -1347,12 +1370,22 @@ def _classify_and_publish(all_adsb_flights):
             now=_now,
         )
 
+        def _norm_cs(f):
+            cs = str(f.get("callsign") or "").strip().upper()
+            return cs if cs and cs != "UNKNOWN" else ""
+
         def _merge_category(new_list, old_list, max_stale_s=120):
             by_icao = {}
+            new_callsigns = {cs for f in new_list if (cs := _norm_cs(f))}
             for f in old_list:
                 # Never carry stale estimated placeholders through real merge;
                 # estimates are freshly projected below only when real radar drops off.
                 if f.get("estimated"):
+                    continue
+                # Drop stale records whose callsign already transitioned to a different
+                # ID (e.g. ADS-B 6-char hex <-> FAA SWIM synthetic flightRef ID).
+                old_cs = _norm_cs(f)
+                if old_cs and old_cs in new_callsigns:
                     continue
                 icao = f.get("icao24", "")
                 if icao:
@@ -1378,20 +1411,24 @@ def _classify_and_publish(all_adsb_flights):
             merged_private_ga = _merge_category(
                 private_ga, latest_data.get("private_flights", [])
             )
-            existing_tracked_real = {
-                str(t.get("icao24") or "").strip().lower()
-                for t in latest_data.get("tracked_flights", [])
-                if t.get("icao24") and not t.get("estimated")
-            }
+            existing_tracked_real_list = [
+                t for t in latest_data.get("tracked_flights", []) if not t.get("estimated")
+            ]
 
-        live_real_hexes = (
-            {str(f.get("icao24") or "").strip().lower() for f in merged_commercial if f.get("icao24")}
-            | {str(f.get("icao24") or "").strip().lower() for f in merged_private_jets if f.get("icao24")}
-            | {str(f.get("icao24") or "").strip().lower() for f in merged_private_ga if f.get("icao24")}
-            | {str(f.get("icao24") or "").strip().lower() for f in tracked if f.get("icao24")}
-            | existing_tracked_real
+        all_live_real = (
+            merged_commercial
+            + merged_private_jets
+            + merged_private_ga
+            + tracked
+            + existing_tracked_real_list
         )
-        oceanic_estimates = _synthesize_oceanic_estimates(live_real_hexes, _now)
+        live_real_hexes = {
+            str(f.get("icao24") or "").strip().lower() for f in all_live_real if f.get("icao24")
+        }
+        live_real_callsigns = {cs for f in all_live_real if (cs := _norm_cs(f))}
+        oceanic_estimates = _synthesize_oceanic_estimates(
+            live_real_hexes, _now, live_real_callsigns=live_real_callsigns
+        )
         est_comm = oceanic_estimates["commercial_flights"]
         est_jets = oceanic_estimates["private_jets"]
         if est_comm or est_jets:
@@ -1426,6 +1463,11 @@ def _classify_and_publish(all_adsb_flights):
             t["_seen_at"] = _merge_ts
             fresh_tracked_map[icao] = t
 
+    fresh_tracked_callsigns = {
+        str(t.get("callsign") or "").strip().upper()
+        for t in fresh_tracked_map.values()
+        if str(t.get("callsign") or "").strip().upper() not in ("", "UNKNOWN")
+    }
     merged_tracked = []
     seen_icaos = set()
     stale_dropped = 0
@@ -1441,6 +1483,10 @@ def _classify_and_publish(all_adsb_flights):
             merged_tracked.append(fresh)
             seen_icaos.add(icao)
         else:
+            old_cs = str(old_t.get("callsign") or "").strip().upper()
+            if old_cs and old_cs in fresh_tracked_callsigns:
+                stale_dropped += 1
+                continue
             # Keep stale entry only if it was seen recently
             age = _merge_ts - old_t.get("_seen_at", 0)
             if age < _TRACKED_STALE_S:
@@ -1455,7 +1501,14 @@ def _classify_and_publish(all_adsb_flights):
 
     # Append estimated oceanic tracked flights only for aircraft not currently live in real telemetry
     tracked_live_lower = {str(t.get("icao24") or "").strip().lower() for t in merged_tracked if t.get("icao24")}
-    est_tracked = _synthesize_oceanic_estimates(tracked_live_lower, _merge_ts).get("tracked_flights", [])
+    tracked_live_cs = {
+        str(t.get("callsign") or "").strip().upper()
+        for t in merged_tracked
+        if str(t.get("callsign") or "").strip().upper() not in ("", "UNKNOWN")
+    }
+    est_tracked = _synthesize_oceanic_estimates(
+        tracked_live_lower, _merge_ts, live_real_callsigns=tracked_live_cs
+    ).get("tracked_flights", [])
     if est_tracked:
         merged_tracked.extend(est_tracked)
 
@@ -1879,6 +1932,31 @@ def _enrich_with_opensky_and_supplemental(adsb_flights):
                 logger.info(f"Airframes.io datalink: added {af_added} oceanic/remote aircraft")
         except (ValueError, KeyError, OSError, TypeError) as e:
             logger.debug(f"Airframes position merge failed (non-fatal): {e}")
+
+        # FAA SWIM SCDS (TFMS) oceanic & en-route track gap-fill (dedup by hex AND callsign)
+        try:
+            swim_tracks = get_recent_swim_tracks()
+            if swim_tracks:
+                seen_callsigns = {
+                    str(f.get("flight") or "").strip().upper()
+                    for f in all_flights
+                    if f.get("flight")
+                }
+                swim_added = 0
+                for f in swim_tracks:
+                    h = str(f.get("hex") or "").lower().strip()
+                    cs = str(f.get("flight") or "").strip().upper()
+                    if not h or h in seen_hex or (cs and cs in seen_callsigns):
+                        continue
+                    all_flights.append(f)
+                    seen_hex.add(h)
+                    if cs:
+                        seen_callsigns.add(cs)
+                    swim_added += 1
+                if swim_added:
+                    logger.info(f"FAA SWIM (TFMS): added {swim_added} oceanic/remote aircraft")
+        except (ValueError, KeyError, OSError, TypeError) as e:
+            logger.debug(f"FAA SWIM TFMS merge failed (non-fatal): {e}")
 
         # Re-publish with enriched data
         if len(all_flights) > len(adsb_flights):

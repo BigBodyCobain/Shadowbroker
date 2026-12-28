@@ -245,6 +245,7 @@ const SOURCES: { name: string; what: string; href: string }[] = [
   { name: 'Data: AvioADSB (CC BY-NC 4.0)', what: 'Oceanic & remote ADS-C aircraft positions (non-commercial)', href: 'https://avioadsb.org' },
   { name: 'adsb.fi', what: 'Remote Africa, Eurasia & oceanic-island ADS-B gap-fill', href: 'https://adsb.fi' },
   { name: 'Airframes.io', what: 'Optional SATCOM/HFDL/ACARS datalink enrichment', href: 'https://airframes.io' },
+  { name: 'FAA SWIM SCDS (TFMS)', what: 'Oceanic & en-route flight tracks (non-operational)', href: 'https://portal.swim.faa.gov' },
   { name: 'AISStream', what: 'Ship positions', href: 'https://aisstream.io' },
   { name: 'CelesTrak', what: 'Satellite orbits', href: 'https://celestrak.org' },
   { name: 'USGS', what: 'Earthquakes', href: 'https://earthquake.usgs.gov' },
