@@ -107,7 +107,7 @@ export default function Dashboard() {
   }, [selectedEntity]);
   const [trackedSdr, setTrackedSdr] = useState<KiwiSDR | null>(null);
   const [trackedScanner, setTrackedScanner] = useState<Scanner | null>(null);
-  const { regionDossier, regionDossierLoading, handleMapRightClick } = useRegionDossier(
+  const { regionDossier, regionDossierLoading, handleMapRightClick, queryRegionImagery } = useRegionDossier(
     selectedEntity,
     setSelectedEntity,
   );
@@ -704,6 +704,7 @@ export default function Dashboard() {
             onRightClick={handleMapRightClick}
             regionDossier={regionDossier}
             regionDossierLoading={regionDossierLoading}
+            onQueryRegionImagery={queryRegionImagery}
             onViewStateChange={setMapView}
             measureMode={measureMode}
             onMeasureClick={handleMeasureClick}
@@ -935,8 +936,8 @@ export default function Dashboard() {
               {/* FIND / LOCATE */}
               <div className="flex-shrink-0">
               <FindLocateBar
-                onLocate={(lat, lng, _entityId, _entityType) => {
-                  setFlyToLocation({ lat, lng, ts: Date.now() });
+                onLocate={(lat, lng, _entityId, _entityType, bounds) => {
+                  setFlyToLocation({ lat, lng, bounds, ts: Date.now() });
                 }}
                 onFilter={(filterKey, value) => {
                     setActiveFilters((prev) => {

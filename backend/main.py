@@ -9310,9 +9310,32 @@ def api_sentinel2_search(
     request: Request,
     lat: float = Query(..., ge=-90, le=90),
     lng: float = Query(..., ge=-180, le=180),
+    collection: str | None = Query(None, pattern=r"^(sentinel-2-l2a|landsat-c2-l2|wayback|naip)$"),
+    date: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    max_cloud: int | None = Query(None, ge=0, le=100),
+    radius_km: float | None = Query(None, ge=0.5, le=100.0),
+    limit: int | None = Query(None, ge=1, le=24),
 ):
-    """Search for latest Sentinel-2 imagery at a point. Sync for threadpool execution."""
-    return search_sentinel2_scene(lat, lng)
+    """Search multi-decade open satellite imagery (Sentinel-2, Landsat 1982+, Wayback HD, NAIP)."""
+    if date is not None:
+        from datetime import date as _date
+
+        try:
+            _date.fromisoformat(date)
+        except ValueError as exc:
+            raise HTTPException(422, f"Invalid calendar date: {date}") from exc
+    opts = {
+        k: v
+        for k, v in (
+            ("collection", collection),
+            ("date", date),
+            ("max_cloud", max_cloud),
+            ("radius_km", radius_km),
+            ("limit", limit),
+        )
+        if v is not None
+    }
+    return search_sentinel2_scene(lat, lng, **opts)
 
 
 # Server-side token cache for tile requests (avoids re-auth on every tile)

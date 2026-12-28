@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useDeferredValue, useState, useMemo, useRef, useEffect } from 'react';
-import { Search, Crosshair, Plane, Shield, Star, Ship, X, Database } from 'lucide-react';
+import { Search, Crosshair, Plane, Shield, Star, Ship, X, Database, MapPin } from 'lucide-react';
 import { motion, AnimatePresence } from '@/lib/motion';
 import { trackedOperators } from '../lib/trackedData';
 import { useDataKeys } from '@/hooks/useDataStore';
@@ -10,10 +10,23 @@ import {
   loadActiveLayers,
 } from '@/lib/layerPreferences';
 import type { ActiveLayers } from '@/types/dashboard';
+import { NOMINATIM_DEBOUNCE_MS } from '@/lib/constants';
+import type { Bounds } from '@/lib/mapZoom';
+import {
+  parseInstantCoordinateResult,
+  searchPlaces,
+  type PlaceSearchResult,
+} from '@/lib/placeSearch';
 import { useTranslation } from '@/i18n';
 
 interface FindLocateBarProps {
-  onLocate: (lat: number, lng: number, entityId: string, entityType: string) => void;
+  onLocate: (
+    lat: number,
+    lng: number,
+    entityId: string,
+    entityType: string,
+    bounds?: Bounds,
+  ) => void;
   onFilter?: (filterType: string, filterValue: string) => void;
 }
 
@@ -27,6 +40,7 @@ interface SearchResult {
   lng: number;
   entityType: string;
   extra?: string;
+  bounds?: Bounds;
 }
 
 const SEARCH_RESULT_LIMIT = 12;
@@ -62,8 +76,42 @@ const FindLocateBar = React.memo(function FindLocateBar({ onLocate, onFilter }: 
   const deferredQuery = useDeferredValue(query.trim().toLowerCase());
   const [isOpen, setIsOpen] = useState(false);
   const [visibleLayers, setVisibleLayers] = useState<ActiveLayers>(loadActiveLayers);
+  const [placeResults, setPlaceResults] = useState<PlaceSearchResult[]>([]);
+  const [placeLoading, setPlaceLoading] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+
+  // Geocode addresses, cities, countries, and coordinates in parallel with live asset search
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!isOpen || trimmed.length < 2) {
+      setPlaceResults([]);
+      setPlaceLoading(false);
+      return;
+    }
+    const instant = parseInstantCoordinateResult(trimmed);
+    if (instant) {
+      setPlaceResults([instant]);
+      setPlaceLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setPlaceLoading(true);
+      try {
+        const hits = await searchPlaces(trimmed, 5, controller.signal);
+        if (!controller.signal.aborted) setPlaceResults(hits);
+      } catch {
+        if (!controller.signal.aborted) setPlaceResults([]);
+      } finally {
+        if (!controller.signal.aborted) setPlaceLoading(false);
+      }
+    }, NOMINATIM_DEBOUNCE_MS);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query, isOpen]);
 
   // Keep search visibility aligned with the DATA LAYERS panel without requiring
   // a heavyweight page-level prop chain. Same-tab saves emit a custom event;
@@ -341,13 +389,35 @@ const FindLocateBar = React.memo(function FindLocateBar({ onLocate, onFilter }: 
     return results;
   }, [deferredQuery, allEntities, data, visibleLayers]);
 
+  const combinedResults = useMemo(() => {
+    const mappedPlaces: SearchResult[] = placeResults.map((p, idx) => ({
+      id: `place-${idx}-${p.lat.toFixed(4)}-${p.lng.toFixed(4)}`,
+      label: p.label,
+      sublabel: p.sublabel,
+      category: p.category,
+      categoryColor: 'text-emerald-400',
+      lat: p.lat,
+      lng: p.lng,
+      entityType: 'place',
+      bounds: p.bounds,
+    }));
+    // Coordinates jump straight to the top; geocoded places appear right alongside live assets
+    if (mappedPlaces.length === 1 && mappedPlaces[0].category === 'COORDS') {
+      return [...mappedPlaces, ...filtered];
+    }
+    return [...filtered, ...mappedPlaces];
+  }, [filtered, placeResults]);
+
   const handleSelect = (result: SearchResult) => {
     if (result.entityType === 'database_operator') {
       if (onFilter) onFilter('tracked_owner', result.label);
+    } else if (result.bounds) {
+      onLocate(result.lat, result.lng, result.id, result.entityType, result.bounds);
     } else {
       onLocate(result.lat, result.lng, result.id, result.entityType);
     }
     setQuery('');
+    setPlaceResults([]);
     setIsOpen(false);
   };
 
@@ -363,6 +433,12 @@ const FindLocateBar = React.memo(function FindLocateBar({ onLocate, onFilter }: 
     BASE: <Shield size={10} className="text-red-400" />,
     SDR: <Crosshair size={10} className="text-green-400" />,
     DATABASE: <Database size={10} className="text-purple-400" />,
+    COORDS: <MapPin size={10} className="text-emerald-400" />,
+    COUNTRY: <MapPin size={10} className="text-emerald-400" />,
+    REGION: <MapPin size={10} className="text-emerald-400" />,
+    CITY: <MapPin size={10} className="text-emerald-400" />,
+    ADDRESS: <MapPin size={10} className="text-emerald-400" />,
+    PLACE: <MapPin size={10} className="text-emerald-400" />,
   };
 
   return (
@@ -382,12 +458,22 @@ const FindLocateBar = React.memo(function FindLocateBar({ onLocate, onFilter }: 
             setQuery(e.target.value);
             setIsOpen(true);
           }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setIsOpen(false);
+            if (e.key === 'Enter' && combinedResults.length > 0) {
+              handleSelect(combinedResults[0]);
+            }
+          }}
           onFocus={() => setIsOpen(true)}
         />
+        {placeLoading && (
+          <div className="w-3 h-3 border border-cyan-500 border-t-transparent rounded-full animate-spin flex-shrink-0" />
+        )}
         {query && (
           <button
             onClick={() => {
               setQuery('');
+              setPlaceResults([]);
               setIsOpen(false);
             }}
             className="text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
@@ -399,7 +485,7 @@ const FindLocateBar = React.memo(function FindLocateBar({ onLocate, onFilter }: 
       </div>
 
       <AnimatePresence>
-        {isOpen && filtered.length > 0 && (
+        {isOpen && combinedResults.length > 0 && (
           <motion.div
             initial={{ opacity: 0, y: -4 }}
             animate={{ opacity: 1, y: 0 }}
@@ -407,7 +493,7 @@ const FindLocateBar = React.memo(function FindLocateBar({ onLocate, onFilter }: 
             className="absolute top-full left-0 right-0 mt-1 bg-[var(--bg-secondary)]/90 backdrop-blur-sm border border-[var(--border-primary)] overflow-hidden z-50 shadow-[0_8px_30px_rgba(0,0,0,0.3)]"
           >
             <div className="max-h-[300px] overflow-y-auto styled-scrollbar">
-              {filtered.map((r, idx) => (
+              {combinedResults.map((r, idx) => (
                 <button
                   key={`${r.id}-${idx}`}
                   onClick={() => handleSelect(r)}
@@ -433,11 +519,11 @@ const FindLocateBar = React.memo(function FindLocateBar({ onLocate, onFilter }: 
               ))}
             </div>
             <div className="px-3 py-1.5 border-t border-[var(--border-primary)] bg-[var(--bg-primary)]/50 text-[11px] text-[var(--text-muted)] font-mono tracking-widest">
-              {filtered.length} RESULT{filtered.length !== 1 ? 'S' : ''} — CLICK TO LOCATE
+              {combinedResults.length} RESULT{combinedResults.length !== 1 ? 'S' : ''} — CLICK TO LOCATE
             </div>
           </motion.div>
         )}
-        {isOpen && query.trim() && filtered.length === 0 && (
+        {isOpen && query.trim() && combinedResults.length === 0 && !placeLoading && (
           <motion.div
             initial={{ opacity: 0, y: -4 }}
             animate={{ opacity: 1, y: 0 }}

@@ -52,6 +52,7 @@ describe('FindLocateBar supplemental visible-layer search', () => {
   afterEach(() => {
     cleanup();
     localStorage.clear();
+    vi.unstubAllGlobals();
   });
 
   it('finds a fishing vessel while the fishing layer is visible', async () => {
@@ -67,6 +68,10 @@ describe('FindLocateBar supplemental visible-layer search', () => {
   });
 
   it('does not surface assets from a hidden supplemental layer', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve({ results: [] }) }),
+    );
     saveActiveLayers({ ...getDefaultActiveLayers(), fishing_activity: false });
     render(<FindLocateBar onLocate={vi.fn()} />);
 
@@ -74,5 +79,50 @@ describe('FindLocateBar supplemental visible-layer search', () => {
 
     expect(await screen.findByText('NO MATCHING ASSETS')).toBeTruthy();
     expect(screen.queryByText('RAUDA')).toBeNull();
+  });
+
+  it('searches coordinates, countries, and street addresses in FindLocateBar', async () => {
+    const onLocate = vi.fn();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            results: [
+              {
+                label: 'Japan',
+                lat: 36.2048,
+                lng: 138.2529,
+                bbox: ['24.0', '45.5', '122.9', '153.9'],
+                place_rank: 4,
+                addresstype: 'country',
+              },
+            ],
+          }),
+      }),
+    );
+
+    render(<FindLocateBar onLocate={onLocate} />);
+    const input = screen.getByRole('textbox');
+
+    // Direct coordinates parse instantly
+    fireEvent.change(input, { target: { value: '48.85, 2.35' } });
+    const coordHit = await screen.findByText('48.8500, 2.3500');
+    fireEvent.click(coordHit);
+    expect(onLocate).toHaveBeenCalledWith(48.85, 2.35, expect.stringContaining('place-'), 'place', expect.any(Array));
+
+    // Country / address geocoding
+    fireEvent.change(input, { target: { value: 'Japan' } });
+    const countryHit = await screen.findByText('Japan', {}, { timeout: 2000 });
+    expect(screen.getByText('COUNTRY')).toBeTruthy();
+    fireEvent.click(countryHit);
+    expect(onLocate).toHaveBeenLastCalledWith(
+      36.2048,
+      138.2529,
+      expect.stringContaining('place-'),
+      'place',
+      [122.9, 24, 153.9, 45.5],
+    );
   });
 });

@@ -25,13 +25,6 @@
       "replace": ""
     },
     {
-      "why": "place-name search is off in the viewer; say so plainly",
-      "file": "src/app/LocateBar.tsx",
-      "find": "Place search unavailable — check backend connection",
-      "replace": "Place names are off in the public viewer. Enter coordinates, e.g. 48.85, 2.35",
-      "count": 2
-    },
-    {
       "why": "hide the AI Intelligence Brief button (runs the owner's AI on demand)",
       "file": "src/components/NewsFeed.tsx",
       "find": "                            title=\"AI Intelligence Brief\"",

@@ -167,7 +167,7 @@ export default function ViewerDashboard() {
   const [mouseCoords, setMouseCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [selectedEntity, setSelectedEntity] = useState<SelectedEntity | null>(null);
   // Right-click: latest satellite picture of that spot, asked for by the visitor's own browser.
-  const { regionDossier, regionDossierLoading, handleMapRightClick } = useRegionDossier(selectedEntity, setSelectedEntity);
+  const { regionDossier, regionDossierLoading, handleMapRightClick, queryRegionImagery } = useRegionDossier(selectedEntity, setSelectedEntity);
   const phone = usePhone();
   const [sideways, setSideways] = useState(false);
   useEffect(() => {
@@ -516,6 +516,7 @@ export default function ViewerDashboard() {
           onRightClick={handleMapRightClick}
           regionDossier={regionDossier}
           regionDossierLoading={regionDossierLoading}
+          onQueryRegionImagery={queryRegionImagery}
           onViewStateChange={setMapView}
           measureMode={measureMode}
           onMeasureClick={handleMeasureClick}
@@ -680,7 +681,9 @@ export default function ViewerDashboard() {
 
         <div className="flex-shrink-0">
           <FindLocateBar
-            onLocate={(lat, lng) => setFlyToLocation({ lat, lng, ts: Date.now() })}
+            onLocate={(lat, lng, _entityId, _entityType, bounds) =>
+              setFlyToLocation({ lat, lng, bounds, ts: Date.now() })
+            }
             onFilter={(filterKey, value) => {
               setActiveFilters((prev) => {
                 const current = prev[filterKey] || [];

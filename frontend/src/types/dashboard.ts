@@ -1421,6 +1421,17 @@ export interface MaplibreViewerProps {
   onRightClick: (coords: { lat: number; lng: number }) => void;
   regionDossier: RegionDossier | null;
   regionDossierLoading: boolean;
+  onQueryRegionImagery?: (
+    lat: number,
+    lng: number,
+    opts: {
+      collection?: 'sentinel-2-l2a' | 'landsat-c2-l2' | 'wayback' | 'naip';
+      date?: string;
+      maxCloud?: number;
+      radiusKm?: number;
+      limit?: number;
+    },
+  ) => void | Promise<void>;
   onViewStateChange?: (vs: { zoom: number; latitude: number }) => void;
   measureMode: boolean;
   onMeasureClick: (coords: { lat: number; lng: number }) => void;
