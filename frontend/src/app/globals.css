@@ -786,12 +786,18 @@ textarea:disabled {
 .sb-prose { line-height: 1.55; }
 
 /* HUD geometry: narrower columns on laptop widths, dock centred in the free map area */
-.sb-left-col { --sb-lw: 320px; }
-.sb-dock { --sb-shift: -40px; left: calc(50% + var(--sb-shift)) !important; }
+:root { --sb-lw: 320px; --sb-rw: 400px; }
+.sb-dock {
+  left: calc(var(--sb-lw) + 40px) !important;
+  right: calc(var(--sb-rw) + 40px) !important;
+  width: fit-content;
+  max-width: calc(100% - var(--sb-lw) - var(--sb-rw) - 80px);
+  margin-inline: auto;
+}
 @media (max-width: 1499px) {
+  :root { --sb-lw: 296px; --sb-rw: 344px; }
   .sb-left-col { width: 296px !important; }
   .sb-right-col { width: 344px !important; }
-  .sb-dock { --sb-shift: -24px; }
   .sb-statusbar { gap: 14px !important; padding-left: 16px !important; padding-right: 16px !important; }
   .sb-statusbar > div[class*='min-w-[140px]'] { min-width: 118px !important; }
   .sb-scalebar { left: 344px !important; }

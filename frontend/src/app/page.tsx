@@ -994,10 +994,10 @@ export default function Dashboard() {
                 onAnimationComplete={() => {
                   dockIntroDone.current = true;
                 }}
-                className="sb-dock absolute bottom-[60px] left-1/2 -translate-x-1/2 z-[200] pointer-events-auto flex flex-col items-center gap-2 hud-zone"
+                className="sb-dock absolute bottom-[60px] z-[200] pointer-events-auto flex flex-col items-center gap-2 hud-zone"
               >
                 {/* LOCATE BAR + VOICE MIC — flex row wrap (§5.1) */}
-                <div className="relative flex items-center gap-2">
+                <div className="relative flex max-w-full items-center gap-2">
                   <LocateBar
                     onLocate={(lat, lng, bounds) => setFlyToLocation({ lat, lng, bounds, ts: Date.now() })}
                     onOpenChange={setLocateBarOpen}
@@ -1013,7 +1013,7 @@ export default function Dashboard() {
                   )}
                 </div>
 
-                <div className="sb-panel sb-statusbar px-6 py-2 flex items-center gap-6">
+                <div className="sb-panel sb-statusbar px-6 py-2 flex max-w-full items-center gap-6">
                   {/* Coordinates */}
                   <div className="flex flex-col items-center min-w-[140px] sb-wide-only">
                     <div className="text-[11px] text-[var(--text-muted)] font-mono tracking-[0.14em]">
@@ -1048,7 +1048,7 @@ export default function Dashboard() {
                     onClick={cycleStyle}
                     title={`Switch basemap to ${activeStyle === 'DEFAULT' ? 'SATELLITE' : activeStyle === 'SATELLITE' ? 'OSM' : 'MAP'} (also under VIEW)`}
                     aria-label={`Basemap: ${activeStyle === 'DEFAULT' ? 'map' : activeStyle.toLowerCase()}. Click to switch.`}
-                    className="sb-style-cell group flex flex-col items-center w-[104px] -my-1 py-1 rounded-lg border border-transparent hover:border-cyan-500/40 hover:bg-cyan-500/10 transition-colors cursor-pointer"
+                    className="sb-style-cell group flex shrink-0 flex-col items-center w-[104px] -my-1 py-1 rounded-lg border border-transparent hover:border-cyan-500/40 hover:bg-cyan-500/10 transition-colors cursor-pointer"
                   >
                     <span className="text-[11px] text-[var(--text-muted)] font-mono tracking-[0.14em] group-hover:text-cyan-300">
                       {t('controls.style')} ⇄
@@ -1065,7 +1065,7 @@ export default function Dashboard() {
                     title={`Switch to ${mapProjection === 'GLOBE' ? 'the flat map' : 'the 3D globe'} (also under VIEW)`}
                     aria-label={`Map view: ${mapProjection === 'GLOBE' ? 'globe' : 'flat'}. Click to switch.`}
                     aria-pressed={mapProjection === 'GLOBE'}
-                    className="sb-style-cell group flex flex-col items-center w-[84px] -my-1 py-1 rounded-lg border border-transparent hover:border-cyan-500/40 hover:bg-cyan-500/10 transition-colors cursor-pointer"
+                    className="sb-style-cell group flex shrink-0 flex-col items-center w-[84px] -my-1 py-1 rounded-lg border border-transparent hover:border-cyan-500/40 hover:bg-cyan-500/10 transition-colors cursor-pointer"
                   >
                     <span className="text-[11px] text-[var(--text-muted)] font-mono tracking-[0.14em] group-hover:text-cyan-300">
                       {t('controls.projection')} ⇄
