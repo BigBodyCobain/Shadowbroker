@@ -87,12 +87,23 @@ def _default_radius_km(collection: str) -> float:
     return 8.0
 
 
-def _crop_bbox(lat: float, lng: float, radius_km: float) -> list[float]:
-    """Compute a square-aspect geographic bounding box [minx, miny, maxx, maxy] around (lat, lng)."""
+def _crop_bbox(
+    lat: float,
+    lng: float,
+    radius_km: float,
+    *,
+    aspect: float = 16.0 / 9.0,
+) -> list[float]:
+    """Compute a geographic bounding box [minx, miny, maxx, maxy] around (lat, lng).
+
+    ``radius_km`` is the vertical half-extent (north/south); horizontal half-extent
+    scales by ``aspect`` (default 16:9 widescreen) with cosine-latitude correction so
+    ground shapes render distortion-free across full-screen desktop displays.
+    """
     r_km = max(0.5, min(100.0, float(radius_km)))
     dlat = r_km / 111.32
     cos_lat = max(0.15, math.cos(math.radians(lat)))
-    dlng = r_km / (111.32 * cos_lat)
+    dlng = (r_km * max(0.5, min(3.0, float(aspect)))) / (111.32 * cos_lat)
     min_lng = max(-180.0, lng - dlng)
     max_lng = min(180.0, lng + dlng)
     min_lat = max(-85.0, lat - dlat)
@@ -104,7 +115,9 @@ def _build_pc_bbox_url(
     collection: str,
     item_id: str,
     bbox: list[float],
-    size: int = 1024,
+    width: int = 1280,
+    height: int = 720,
+    fmt: str = "jpg",
 ) -> str:
     """Build a keyless, CORS-open Planetary Computer TiTiler bbox render URL."""
     bbox_str = ",".join(f"{v:.5f}" for v in bbox)
@@ -128,7 +141,8 @@ def _build_pc_bbox_url(
     elif collection == "naip":
         params.extend([("assets", "image"), ("asset_bidx", "image|1,2,3")])
     qs = urlencode(params)
-    return f"{_PC_DATA_BBOX_BASE}/{bbox_str}/{size}x{size}.png?{qs}"
+    ext = "png" if fmt == "png" else "jpg"
+    return f"{_PC_DATA_BBOX_BASE}/{bbox_str}/{width}x{height}.{ext}?{qs}"
 
 
 def _collection_resolution_m(collection: str) -> float:
@@ -171,8 +185,8 @@ def _scene_from_stac_feature(
     crop = _crop_bbox(lat, lng, radius_km)
 
     if item_id and collection in ("sentinel-2-l2a", "landsat-c2-l2", "naip"):
-        thumb_href = _build_pc_bbox_url(collection, item_id, crop, size=512)
-        full_href = _build_pc_bbox_url(collection, item_id, crop, size=1024)
+        thumb_href = _build_pc_bbox_url(collection, item_id, crop, width=1280, height=720, fmt="jpg")
+        full_href = _build_pc_bbox_url(collection, item_id, crop, width=1920, height=1080, fmt="png")
     else:
         rendered = assets.get("rendered_preview") or {}
         thumbnail = assets.get("thumbnail") or {}
@@ -196,17 +210,17 @@ def _scene_from_stac_feature(
 def _esri_imagery_fallback(
     lat: float, lng: float, message: str = "Planetary Computer unavailable; using Esri World Imagery fallback"
 ) -> dict:
-    lat_span = 0.08
+    lat_span = 0.06
     cos_lat = max(0.15, math.cos(math.radians(lat)))
-    lng_span = 0.08 / cos_lat
+    lng_span = (lat_span * (16.0 / 9.0)) / cos_lat
     bbox = f"{lng - lng_span},{lat - lat_span},{lng + lng_span},{lat + lat_span}"
     fullres = (
         "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/"
-        f"export?bbox={bbox}&bboxSR=4326&imageSR=4326&size=1280,1280&format=png32&f=image"
+        f"export?bbox={bbox}&bboxSR=4326&imageSR=4326&size=1920,1080&format=png32&f=image"
     )
     thumbnail = (
         "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/"
-        f"export?bbox={bbox}&bboxSR=4326&imageSR=4326&size=640,640&format=png32&f=image"
+        f"export?bbox={bbox}&bboxSR=4326&imageSR=4326&size=1280,720&format=jpg&f=image"
     )
     return {
         "found": True,
@@ -312,9 +326,10 @@ def _build_wayback_scene(dt_str: str, release_id: int, lat: float, lng: float, z
     col, row = _lat_lng_to_tile(lat, lng, z)
     n = 1 << z
     tiles: list[str] = []
+    # Widescreen 5x3 tile grid (1280x768) fills desktop viewports cleanly without side letterboxing
     for dy in (-1, 0, 1):
         r = max(0, min(n - 1, row + dy))
-        for dx in (-1, 0, 1):
+        for dx in (-2, -1, 0, 1, 2):
             c = (col + dx) % n
             tiles.append(f"{_WAYBACK_TILE_BASE}/{release_id}/{z}/{r}/{c}")
     center_tile = f"{_WAYBACK_TILE_BASE}/{release_id}/{z}/{row}/{col}"
@@ -328,7 +343,7 @@ def _build_wayback_scene(dt_str: str, release_id: int, lat: float, lng: float, z
         "fullres_url": center_tile,
         "tile_grid": {
             "z": z,
-            "cols": 3,
+            "cols": 5,
             "rows": 3,
             "release_id": release_id,
             "tiles": tiles,

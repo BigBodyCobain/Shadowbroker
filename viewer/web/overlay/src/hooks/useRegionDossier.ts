@@ -40,11 +40,16 @@ function defaultRadiusKm(collection: SatelliteArchive): number {
   return 8;
 }
 
-function cropBbox(lat: number, lng: number, radiusKm: number): [number, number, number, number] {
+function cropBbox(
+  lat: number,
+  lng: number,
+  radiusKm: number,
+  aspect = 16 / 9,
+): [number, number, number, number] {
   const r = Math.max(0.5, Math.min(100, radiusKm));
   const dlat = r / 111.32;
   const cosLat = Math.max(0.15, Math.cos((lat * Math.PI) / 180));
-  const dlng = r / (111.32 * cosLat);
+  const dlng = (r * Math.max(0.5, Math.min(3, aspect))) / (111.32 * cosLat);
   return [
     Number(Math.max(-180, lng - dlng).toFixed(5)),
     Number(Math.max(-85, lat - dlat).toFixed(5)),
@@ -57,7 +62,9 @@ function buildPcBboxUrl(
   collection: 'sentinel-2-l2a' | 'landsat-c2-l2' | 'naip',
   itemId: string,
   bbox: [number, number, number, number],
-  size: number,
+  width: number,
+  height: number,
+  fmt: 'jpg' | 'png' = 'jpg',
 ): string {
   const params = new URLSearchParams();
   params.append('collection', collection);
@@ -75,7 +82,7 @@ function buildPcBboxUrl(
     params.append('assets', 'image');
     params.append('asset_bidx', 'image|1,2,3');
   }
-  return `${PC_DATA_BBOX}/${bbox.join(',')}/${size}x${size}.png?${params.toString()}`;
+  return `${PC_DATA_BBOX}/${bbox.join(',')}/${width}x${height}.${fmt}?${params.toString()}`;
 }
 
 function friendlyPlatform(collection: SatelliteArchive, raw: unknown): string {
@@ -122,9 +129,9 @@ async function fetchWithTimeout(
 }
 
 function esriFallback(lat: number, lng: number, message: string): Scene {
-  const latSpan = 0.08;
+  const latSpan = 0.06;
   const cosLat = Math.max(0.15, Math.cos((lat * Math.PI) / 180));
-  const lngSpan = 0.08 / cosLat;
+  const lngSpan = (latSpan * (16 / 9)) / cosLat;
   const bbox = `${lng - lngSpan},${lat - latSpan},${lng + lngSpan},${lat + latSpan}`;
   const base = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export';
   return {
@@ -133,8 +140,8 @@ function esriFallback(lat: number, lng: number, message: string): Scene {
     collection: 'esri-fallback',
     datetime: null,
     cloud_cover: null,
-    thumbnail_url: `${base}?bbox=${bbox}&bboxSR=4326&imageSR=4326&size=640,640&format=png32&f=image`,
-    fullres_url: `${base}?bbox=${bbox}&bboxSR=4326&imageSR=4326&size=1280,1280&format=png32&f=image`,
+    thumbnail_url: `${base}?bbox=${bbox}&bboxSR=4326&imageSR=4326&size=1280,720&format=jpg&f=image`,
+    fullres_url: `${base}?bbox=${bbox}&bboxSR=4326&imageSR=4326&size=1920,1080&format=png32&f=image`,
     bbox: [lng - lngSpan, lat - latSpan, lng + lngSpan, lat + latSpan],
     platform: 'Esri World Imagery',
     resolution_m: 0.5,
@@ -237,9 +244,10 @@ function buildWaybackScene(
   const { col, row } = latLngToTile(lat, lng, z);
   const n = 1 << z;
   const tiles: string[] = [];
+  // Widescreen 5x3 tile grid (1280x768) fills full-screen desktop displays seamlessly
   for (const dy of [-1, 0, 1]) {
     const r = Math.max(0, Math.min(n - 1, row + dy));
-    for (const dx of [-1, 0, 1]) {
+    for (const dx of [-2, -1, 0, 1, 2]) {
       const c = ((col + dx) % n + n) % n;
       tiles.push(`${WAYBACK_TILE_BASE}/${releaseId}/${z}/${r}/${c}`);
     }
@@ -253,7 +261,7 @@ function buildWaybackScene(
     cloud_cover: null,
     thumbnail_url: centerTile,
     fullres_url: centerTile,
-    tile_grid: { z, cols: 3, rows: 3, release_id: releaseId, tiles },
+    tile_grid: { z, cols: 5, rows: 3, release_id: releaseId, tiles },
     bbox: cropBbox(lat, lng, z >= 16 ? 2 : z === 15 ? 6 : 20),
     platform: 'Esri Wayback HD',
     resolution_m: 0.5,
@@ -508,8 +516,8 @@ async function fetchSatelliteArchive(
         collection,
         datetime: typeof props.datetime === 'string' ? props.datetime : null,
         cloud_cover: typeof props['eo:cloud_cover'] === 'number' ? props['eo:cloud_cover'] : null,
-        thumbnail_url: buildPcBboxUrl(collection, id, crop, 512),
-        fullres_url: buildPcBboxUrl(collection, id, crop, 1024),
+        thumbnail_url: buildPcBboxUrl(collection, id, crop, 1280, 720, 'jpg'),
+        fullres_url: buildPcBboxUrl(collection, id, crop, 1920, 1080, 'png'),
         bbox: crop,
         platform: friendlyPlatform(collection, props.platform),
         resolution_m: resolutionFor(collection),
