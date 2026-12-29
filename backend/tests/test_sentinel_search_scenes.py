@@ -55,8 +55,16 @@ def test_search_returns_cropped_pc_bbox_even_without_rendered_preview(mock_post)
     assert result["scenes"][0]["collection"] == "sentinel-2-l2a"
     assert result["scenes"][0]["resolution_m"] == 10.0
     assert "planetarycomputer.microsoft.com/api/data/v1/item/bbox/" in result["scenes"][0]["fullres_url"]
+    assert "/1280x720.jpg?" in result["scenes"][0]["thumbnail_url"]
+    assert "/1920x1080.png?" in result["scenes"][0]["fullres_url"]
     assert "assets=visual" in result["scenes"][0]["fullres_url"]
     assert "item=S2C_20261223" in result["scenes"][0]["fullres_url"]
+    # Verify distortion-free 16:9 cosine-corrected geographic aspect ratio
+    minx, miny, maxx, maxy = result["scenes"][0]["bbox"]
+    import math
+    cos_lat = math.cos(math.radians(33.9416))
+    ground_aspect = ((maxx - minx) * cos_lat) / (maxy - miny)
+    assert abs(ground_aspect - (16.0 / 9.0)) < 0.02
 
 
 @patch("services.sentinel_search.requests.post")
@@ -143,7 +151,7 @@ def test_wayback_local_change_jump_walk_and_tile_grid(mock_get):
     # Decoy layer id 99999 must never shift/corrupt real release IDs
     assert result["scenes"][0]["tile_grid"]["release_id"] == 12718
     grid = result["scenes"][0]["tile_grid"]
-    assert grid["cols"] == 3 and grid["rows"] == 3 and len(grid["tiles"]) == 9
+    assert grid["cols"] == 5 and grid["rows"] == 3 and len(grid["tiles"]) == 15
     assert all(t.startswith("https://wayback.maptiles.arcgis.com/") for t in grid["tiles"])
 
 
