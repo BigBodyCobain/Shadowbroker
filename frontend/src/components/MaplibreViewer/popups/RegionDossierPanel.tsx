@@ -357,7 +357,7 @@ export function RegionDossierPanel({
 }: RegionDossierPanelProps) {
   const maxYear = currentUtcYear();
 
-  const { chronologicalScenes, defaultIndex } = useMemo(() => {
+  const { orderedScenes, defaultIndex } = useMemo(() => {
     const raw = s2.scenes?.length ? s2.scenes : [s2];
     const primary = raw[0];
     const decorated = raw.map((item, origIdx) => ({
@@ -365,17 +365,18 @@ export function RegionDossierPanel({
       origIdx,
       ts: item.datetime ? Date.parse(item.datetime) : Number.NaN,
     }));
+    // Present -> Past (newest first on the left, stepping backward in time to the right)
     decorated.sort((a, b) => {
       const aValid = Number.isFinite(a.ts);
       const bValid = Number.isFinite(b.ts);
-      if (aValid && bValid && a.ts !== b.ts) return a.ts - b.ts;
-      return b.origIdx - a.origIdx;
+      if (aValid && bValid && a.ts !== b.ts) return b.ts - a.ts;
+      return a.origIdx - b.origIdx;
     });
     const sorted = decorated.map((d) => d.item);
     const matchIdx = sorted.findIndex((item) => item === primary);
     return {
-      chronologicalScenes: sorted,
-      defaultIndex: matchIdx >= 0 ? matchIdx : Math.max(0, sorted.length - 1),
+      orderedScenes: sorted,
+      defaultIndex: matchIdx >= 0 ? matchIdx : 0,
     };
   }, [s2]);
 
@@ -424,7 +425,7 @@ export function RegionDossierPanel({
     setScrubYear(null);
   }, [lat, lng]);
 
-  const sceneKey = `${s2.collection || ''}|${s2.scene_id || ''}|${chronologicalScenes.length}`;
+  const sceneKey = `${s2.collection || ''}|${s2.scene_id || ''}|${orderedScenes.length}`;
   useEffect(() => {
     setIdx(defaultIndex);
     setIsPlaying(false);
@@ -433,10 +434,10 @@ export function RegionDossierPanel({
     }
   }, [sceneKey, s2.collection, defaultIndex]);
 
-  const safeIdx = Math.min(idx, Math.max(0, chronologicalScenes.length - 1));
-  const scene = chronologicalScenes[safeIdx] || s2;
+  const safeIdx = Math.min(idx, Math.max(0, orderedScenes.length - 1));
+  const scene = orderedScenes[safeIdx] || s2;
   const imgUrl = scene.fullres_url || scene.thumbnail_url || undefined;
-  const hasMultiple = chronologicalScenes.length > 1;
+  const hasMultiple = orderedScenes.length > 1;
   const canQuery = typeof onQueryImagery === 'function';
 
   useEffect(() => {
@@ -449,13 +450,13 @@ export function RegionDossierPanel({
 
   useEffect(() => {
     if (!hasMultiple || typeof window === 'undefined') return;
-    const nextScene = chronologicalScenes[(safeIdx + 1) % chronologicalScenes.length];
+    const nextScene = orderedScenes[(safeIdx + 1) % orderedScenes.length];
     const nextUrl = nextScene?.thumbnail_url || nextScene?.fullres_url;
     if (nextUrl && !nextScene?.tile_grid) {
       const pre = new window.Image();
       pre.src = nextUrl;
     }
-  }, [safeIdx, chronologicalScenes, hasMultiple]);
+  }, [safeIdx, orderedScenes, hasMultiple]);
 
   const activeFrameKey = `${scene.scene_id || ''}|${scene.thumbnail_url || scene.fullres_url || ''}`;
   const isActiveFrameReady = readyFrameKey === activeFrameKey;
@@ -463,10 +464,10 @@ export function RegionDossierPanel({
     if (!isPlaying || !hasMultiple || s2.searching) return;
     const delayMs = isActiveFrameReady ? playSpeedMs : 4000;
     const timer = window.setTimeout(() => {
-      setIdx((prev) => (prev + 1) % chronologicalScenes.length);
+      setIdx((prev) => (prev + 1) % orderedScenes.length);
     }, delayMs);
     return () => window.clearTimeout(timer);
-  }, [isPlaying, hasMultiple, chronologicalScenes.length, playSpeedMs, s2.searching, isActiveFrameReady, activeFrameKey]);
+  }, [isPlaying, hasMultiple, orderedScenes.length, playSpeedMs, s2.searching, isActiveFrameReady, activeFrameKey]);
 
   const handleMainFrameReady = useCallback(() => {
     setReadyFrameKey(activeFrameKey);
@@ -603,12 +604,14 @@ export function RegionDossierPanel({
   const rightCompareScene = compareBefore ? (compareSwapped ? compareBefore : scene) : null;
 
   const timelineYears = useMemo(() => {
-    const marks = [1985, 1990, 1995, 2000, 2005, 2010, 2015, 2020];
+    const marks = [2020, 2015, 2010, 2005, 2000, 1995, 1990, 1985];
     return marks.filter((y) => y < maxYear);
   }, [maxYear]);
 
   const yearSpan = Math.max(1, maxYear - MIN_ARCHIVE_YEAR);
-  const pctForYear = (y: number) => clamp(((y - MIN_ARCHIVE_YEAR) / yearSpan) * 100, 0, 100);
+  // Left (0%) = Present (maxYear), Right (100%) = Past (1982)
+  const pctForYear = (y: number) => clamp(((maxYear - y) / yearSpan) * 100, 0, 100);
+  const yearFromOffset = (offset: number) => clamp(maxYear - offset, MIN_ARCHIVE_YEAR, maxYear);
 
   const humanDate = formatHumanDate(scene.datetime);
   const activeArchiveMeta = ARCHIVE_TABS.find((t) => t.id === archive) || ARCHIVE_TABS[0];
@@ -645,7 +648,7 @@ export function RegionDossierPanel({
         if (hasMultiple && e.key === 'ArrowLeft' && safeIdx > 0) {
           setIsPlaying(false);
           setIdx(safeIdx - 1);
-        } else if (hasMultiple && e.key === 'ArrowRight' && safeIdx < chronologicalScenes.length - 1) {
+        } else if (hasMultiple && e.key === 'ArrowRight' && safeIdx < orderedScenes.length - 1) {
           setIsPlaying(false);
           setIdx(safeIdx + 1);
         } else if (hasMultiple && e.key === ' ') {
@@ -902,7 +905,7 @@ export function RegionDossierPanel({
                   title="Click to copy exact coordinates"
                   className="bg-transparent border-0 p-0 font-mono text-[10.5px] tracking-[0.08em] text-[var(--text-muted)] hover:text-cyan-300 transition-colors"
                 >
-                  {copiedCoords ? 'COORDINATES COPIED' : `${formatCoords(lat, lng)} · 1982–PRESENT`}
+                  {copiedCoords ? 'COORDINATES COPIED' : `${formatCoords(lat, lng)} · PRESENT → 1982`}
                 </button>
               </div>
             </div>
@@ -1253,7 +1256,7 @@ export function RegionDossierPanel({
                   <>
                     <span className="text-[11px] text-[var(--text-muted)]">·</span>
                     <span className="text-[11px] font-bold text-cyan-400">
-                      Pass {safeIdx + 1} of {chronologicalScenes.length}
+                      Pass {safeIdx + 1} of {orderedScenes.length}
                     </span>
                   </>
                 )}
@@ -1351,7 +1354,7 @@ export function RegionDossierPanel({
             )}
           </div>
 
-          {/* ROW 2: PRECISION 44-YEAR INSTRUMENT TIMELINE SCRUBBER (SINGLE ACCENT, ZERO RAINBOW) */}
+          {/* ROW 2: PRECISION 44-YEAR INSTRUMENT TIMELINE SCRUBBER (PRESENT ON LEFT -> 1982 ON RIGHT) */}
           {canQuery && (
             <div className="flex flex-col gap-1">
               <div className="relative h-6 flex items-center">
@@ -1360,7 +1363,7 @@ export function RegionDossierPanel({
                   className="absolute left-0 right-0 h-[3px] pointer-events-none"
                   style={{ background: 'rgba(var(--sb-line-rgb, 64, 160, 255), 0.24)' }}
                 >
-                  {/* Active single-accent progress bar */}
+                  {/* Active single-accent progress bar (Present -> selected past year) */}
                   <div
                     className="absolute top-0 bottom-0 left-0"
                     style={{
@@ -1371,7 +1374,7 @@ export function RegionDossierPanel({
                   />
                   {/* Subtle vertical tick at 2015 Sentinel-2 launch boundary */}
                   <div
-                    title="2015 — Sentinel-2 high-res era begins"
+                    title="2015 — Sentinel-2 high-res era boundary"
                     className="absolute top-[-3px] bottom-[-3px] w-[1px]"
                     style={{
                       left: `${pctForYear(2015)}%`,
@@ -1393,13 +1396,14 @@ export function RegionDossierPanel({
                 <input
                   type="range"
                   className="sb-tm-range relative w-full h-6 m-0 z-[2]"
-                  aria-label="Time travel year scrubber (1982 to present)"
-                  min={MIN_ARCHIVE_YEAR}
-                  max={maxYear}
-                  value={clamp(activeYear, MIN_ARCHIVE_YEAR, maxYear)}
-                  onChange={(e) => setScrubYear(Number(e.target.value))}
-                  onMouseUp={(e) => jumpToYear(Number(e.currentTarget.value))}
-                  onTouchEnd={(e) => jumpToYear(Number(e.currentTarget.value))}
+                  aria-label="Time travel year scrubber (present back to 1982)"
+                  aria-valuetext={activeYear >= maxYear ? 'Latest (Present)' : String(activeYear)}
+                  min={0}
+                  max={yearSpan}
+                  value={clamp(maxYear - activeYear, 0, yearSpan)}
+                  onChange={(e) => setScrubYear(yearFromOffset(Number(e.target.value)))}
+                  onMouseUp={(e) => jumpToYear(yearFromOffset(Number(e.currentTarget.value)))}
+                  onTouchEnd={(e) => jumpToYear(yearFromOffset(Number(e.currentTarget.value)))}
                   onKeyUp={(e) => {
                     if (
                       e.key === 'ArrowLeft' ||
@@ -1408,22 +1412,24 @@ export function RegionDossierPanel({
                       e.key === 'End' ||
                       e.key === 'Enter'
                     ) {
-                      jumpToYear(Number(e.currentTarget.value));
+                      jumpToYear(yearFromOffset(Number(e.currentTarget.value)));
                     }
                   }}
                 />
               </div>
 
-              {/* Pixel-aligned linear decade markers */}
+              {/* Pixel-aligned linear decade markers: LATEST (Present) on left -> 1982 on right */}
               <div className="relative h-5 w-full font-mono">
                 <button
                   type="button"
-                  onClick={() => jumpToYear(1982)}
-                  className={`absolute left-0 top-0 px-1 text-[10px] tracking-[0.08em] bg-transparent border-0 ${
-                    activeYear <= 1984 ? 'text-cyan-300 font-bold' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  onClick={() => runQuery({ clearDate: true })}
+                  className={`absolute left-0 top-0 px-2 text-[10px] font-bold uppercase tracking-[0.1em] border ${
+                    !dateInput
+                      ? 'text-cyan-200 border-cyan-500/50 bg-cyan-500/15'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] border-[var(--border-primary)] bg-transparent'
                   }`}
                 >
-                  1982
+                  Latest
                 </button>
                 {timelineYears.map((yr) => {
                   const isNear = Math.abs(activeYear - yr) <= 1;
@@ -1446,20 +1452,18 @@ export function RegionDossierPanel({
                 })}
                 <button
                   type="button"
-                  onClick={() => runQuery({ clearDate: true })}
-                  className={`absolute right-0 top-0 px-2 text-[10px] font-bold uppercase tracking-[0.1em] border ${
-                    !dateInput
-                      ? 'text-cyan-200 border-cyan-500/50 bg-cyan-500/15'
-                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] border-[var(--border-primary)] bg-transparent'
+                  onClick={() => jumpToYear(1982)}
+                  className={`absolute right-0 top-0 px-1 text-[10px] tracking-[0.08em] bg-transparent border-0 ${
+                    activeYear <= 1984 ? 'text-cyan-300 font-bold' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  Latest
+                  1982
                 </button>
               </div>
             </div>
           )}
 
-          {/* ROW 3: CHRONOLOGICAL PASS FILMSTRIP (NATIVE RECESSED BAR, ZERO WHITE SCROLLBAR) */}
+          {/* ROW 3: PASS FILMSTRIP (PRESENT ON LEFT -> PAST ON RIGHT, ZERO WHITE SCROLLBAR) */}
           {hasMultiple && (
             <div className="flex items-center gap-1.5">
               <button
@@ -1471,15 +1475,15 @@ export function RegionDossierPanel({
                   }
                 }}
                 disabled={safeIdx === 0}
-                aria-label="Previous older pass"
-                title="Older pass (←)"
+                aria-label="Newer pass"
+                title="Newer pass (←)"
                 className="sb-icon-btn border w-7 h-7 shrink-0 flex items-center justify-center text-[var(--text-primary)] hover:text-cyan-300 disabled:opacity-30"
               >
                 <ChevronLeft size={14} aria-hidden="true" />
               </button>
 
               <div ref={stripRef} className="sb-tm-strip flex-1 flex items-center gap-1.5 overflow-x-auto py-0.5">
-                {chronologicalScenes.map((item, i) => {
+                {orderedScenes.map((item, i) => {
                   const active = i === safeIdx;
                   const shortLabel = formatHumanDate(item.datetime, true);
                   const isoLabel = item.datetime?.slice(0, 10) || `#${i + 1}`;
@@ -1508,14 +1512,14 @@ export function RegionDossierPanel({
               <button
                 type="button"
                 onClick={() => {
-                  if (safeIdx < chronologicalScenes.length - 1) {
+                  if (safeIdx < orderedScenes.length - 1) {
                     setIsPlaying(false);
                     setIdx(safeIdx + 1);
                   }
                 }}
-                disabled={safeIdx === chronologicalScenes.length - 1}
-                aria-label="Next newer pass"
-                title="Newer pass (→)"
+                disabled={safeIdx === orderedScenes.length - 1}
+                aria-label="Older pass"
+                title="Older pass (→)"
                 className="sb-icon-btn border w-7 h-7 shrink-0 flex items-center justify-center text-[var(--text-primary)] hover:text-cyan-300 disabled:opacity-30"
               >
                 <ChevronRight size={14} aria-hidden="true" />

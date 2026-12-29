@@ -49,7 +49,7 @@ const SAMPLE_SCENES: Sentinel2Data = {
 };
 
 describe('RegionDossierPanel — Native ShadowBroker Satellite Time Machine', () => {
-  it('renders native ShadowBroker archive tabs, chronological pass filmstrip, and switches passes cleanly', () => {
+  it('renders native ShadowBroker archive tabs, present-to-past pass filmstrip, and switches passes cleanly', () => {
     const onQuery = vi.fn();
     render(
       <RegionDossierPanel
@@ -68,12 +68,17 @@ describe('RegionDossierPanel — Native ShadowBroker Satellite Time Machine', ()
     expect(screen.getByRole('tab', { name: /WAYBACK HD/i })).toBeTruthy();
     expect(screen.getByRole('tab', { name: /US AERIAL/i })).toBeTruthy();
 
-    expect(screen.getByText('Pass 2 of 2')).toBeTruthy();
+    // Present (newest) is Pass 1 of 2 on the left; stepping right goes back into the past
+    expect(screen.getByText('Pass 1 of 2')).toBeTruthy();
     expect(screen.getByText('Dec 23, 2026')).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: /Previous older pass/i }));
-    expect(screen.getByText('Pass 1 of 2')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Older pass/i }));
+    expect(screen.getByText('Pass 2 of 2')).toBeTruthy();
     expect(screen.getByText('Dec 18, 2026')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Newer pass/i }));
+    expect(screen.getByText('Pass 1 of 2')).toBeTruthy();
+    expect(screen.getByText('Dec 23, 2026')).toBeTruthy();
   });
 
   it('auto-routes pre-2015 calendar & year-scrubber jumps to Landsat and clears stale date on explicit tab switch', () => {
@@ -121,6 +126,19 @@ describe('RegionDossierPanel — Native ShadowBroker Satellite Time Machine', ()
       expect.objectContaining({
         collection: 'landsat-c2-l2',
         date: '1995-07-01',
+      }),
+    );
+
+    // Scrubber goes Present (left, 0) -> Past (right, max = 1982)
+    const scrubber = screen.getByRole('slider', { name: /present back to 1982/i }) as HTMLInputElement;
+    expect(scrubber.min).toBe('0');
+    fireEvent.mouseUp(scrubber, { target: { value: scrubber.max } });
+    expect(onQuery).toHaveBeenLastCalledWith(
+      33.9416,
+      -118.4085,
+      expect.objectContaining({
+        collection: 'landsat-c2-l2',
+        date: '1982-07-01',
       }),
     );
 
@@ -248,7 +266,7 @@ describe('RegionDossierPanel — Native ShadowBroker Satellite Time Machine', ()
     expect(screen.getByText(/Right · Dec 23, 2026 \(Sentinel-2C\)/i)).toBeTruthy();
   });
 
-  it('plays and pauses chronological time-lapse once frame loads', () => {
+  it('plays and pauses present-to-past time-lapse once frame loads', () => {
     vi.useFakeTimers();
     try {
       render(
@@ -260,7 +278,8 @@ describe('RegionDossierPanel — Native ShadowBroker Satellite Time Machine', ()
           onQueryImagery={vi.fn()}
         />,
       );
-      expect(screen.getByText('Pass 2 of 2')).toBeTruthy();
+      expect(screen.getByText('Pass 1 of 2')).toBeTruthy();
+      expect(screen.getByText('Dec 23, 2026')).toBeTruthy();
       fireEvent.load(screen.getByRole('img'));
 
       fireEvent.click(screen.getByRole('button', { name: /Play time-lapse/i }));
@@ -269,7 +288,8 @@ describe('RegionDossierPanel — Native ShadowBroker Satellite Time Machine', ()
       act(() => {
         vi.advanceTimersByTime(1500);
       });
-      expect(screen.getByText('Pass 1 of 2')).toBeTruthy();
+      expect(screen.getByText('Pass 2 of 2')).toBeTruthy();
+      expect(screen.getByText('Dec 18, 2026')).toBeTruthy();
 
       fireEvent.click(screen.getByRole('button', { name: /Pause time-lapse/i }));
       expect(screen.getByRole('button', { name: /Play time-lapse/i })).toBeTruthy();
