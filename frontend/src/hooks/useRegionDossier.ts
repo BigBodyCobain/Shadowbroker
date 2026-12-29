@@ -1,5 +1,6 @@
 import { useCallback, useState, useEffect, useRef } from 'react';
 import type { RegionDossier, SelectedEntity } from '@/types/dashboard';
+import type { SatelliteQueryOptions } from '@/components/MaplibreViewer/popups/RegionDossierPanel';
 import { API_BASE } from '@/lib/api';
 
 // ─── CACHE ─────────────────────────────────────────────────────────────────
@@ -7,7 +8,7 @@ const _dossierCache = new Map<string, { data: RegionDossier; ts: number }>();
 const CACHE_TTL = 86400_000;
 
 function getCached(lat: number, lng: number): RegionDossier | null {
-  const key = `${Math.round(lat * 10) / 10}_${Math.round(lng * 10) / 10}`;
+  const key = `${lat.toFixed(3)}_${lng.toFixed(3)}`;
   const entry = _dossierCache.get(key);
   if (entry && Date.now() - entry.ts < CACHE_TTL) return entry.data;
   if (entry) _dossierCache.delete(key);
@@ -15,7 +16,7 @@ function getCached(lat: number, lng: number): RegionDossier | null {
 }
 
 function setCache(lat: number, lng: number, data: RegionDossier) {
-  const key = `${Math.round(lat * 10) / 10}_${Math.round(lng * 10) / 10}`;
+  const key = `${lat.toFixed(3)}_${lng.toFixed(3)}`;
   _dossierCache.set(key, { data, ts: Date.now() });
   if (_dossierCache.size > 500) {
     const oldest = _dossierCache.keys().next().value;
@@ -85,18 +86,32 @@ function buildLimitedDossier(lat: number, lng: number, error?: string): RegionDo
 const SEARCHING_SENTINEL = { found: false, searching: true };
 
 /** Self-hosted backend routes (#351) — no browser-direct third-party dossier calls. */
-async function fetchSentinelScenes(lat: number, lng: number): Promise<Record<string, unknown>> {
-  const qs = `lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`;
+async function fetchSentinelScenes(
+  lat: number,
+  lng: number,
+  opts?: SatelliteQueryOptions,
+  signal?: AbortSignal,
+): Promise<Record<string, unknown> | null> {
+  const params = new URLSearchParams({
+    lat: String(lat),
+    lng: String(lng),
+  });
+  if (opts?.collection) params.set('collection', opts.collection);
+  if (opts?.date) params.set('date', opts.date);
+  if (typeof opts?.maxCloud === 'number') params.set('max_cloud', String(opts.maxCloud));
+  if (typeof opts?.radiusKm === 'number') params.set('radius_km', String(opts.radiusKm));
+  if (typeof opts?.limit === 'number') params.set('limit', String(opts.limit));
   try {
-    const res = await fetch(`${API_BASE}/api/sentinel2/search?${qs}`);
+    const res = await fetch(`${API_BASE}/api/sentinel2/search?${params.toString()}`, { signal });
     if (res.ok) return await res.json();
     console.warn('[Dossier] Backend sentinel2/search HTTP', res.status);
   } catch (e) {
+    if ((e as Error)?.name === 'AbortError' || signal?.aborted) return null;
     console.warn('[Dossier] Backend sentinel2/search failed:', e);
   }
   return {
     ...buildLocalSentinelFallback(lat, lng),
-    message: 'Live Sentinel-2 search failed; showing Esri World Imagery instead.',
+    message: 'Live satellite search failed; showing Esri World Imagery instead.',
   };
 }
 
@@ -139,12 +154,19 @@ export function useRegionDossier(
   const [regionDossier, setRegionDossier] = useState<RegionDossier | null>(null);
   const [regionDossierLoading, setRegionDossierLoading] = useState(false);
   const requestRef = useRef(0);
+  const imageryRequestRef = useRef(0);
+  const imageryAbortRef = useRef<AbortController | null>(null);
 
   const handleMapRightClick = useCallback(
     async (coords: { lat: number; lng: number }) => {
       const { lat, lng } = coords;
       const request = ++requestRef.current;
+      const imgReq = ++imageryRequestRef.current;
+      imageryAbortRef.current?.abort();
+      const abort = new AbortController();
+      imageryAbortRef.current = abort;
       const isCurrent = () => requestRef.current === request;
+      const isCurrentImagery = () => isCurrent() && imageryRequestRef.current === imgReq;
 
       setSelectedEntity({
         type: 'region_dossier',
@@ -164,8 +186,10 @@ export function useRegionDossier(
 
       // The imagery and the place lookup are independent: show Sentinel-2 scenes the
       // moment they arrive instead of waiting for the (often slower) region dossier.
-      const sentinelPromise = fetchSentinelScenes(lat, lng).then((sentinel2) => {
-        if (isCurrent()) setRegionDossier((prev) => (prev ? { ...prev, sentinel2 } : prev));
+      const sentinelPromise = fetchSentinelScenes(lat, lng, undefined, abort.signal).then((sentinel2) => {
+        if (sentinel2 && isCurrentImagery()) {
+          setRegionDossier((prev) => (prev ? { ...prev, sentinel2 } : prev));
+        }
         return sentinel2;
       });
       const dossierPromise = fetchRegionDossier(lat, lng).then((dossier) => {
@@ -185,7 +209,9 @@ export function useRegionDossier(
 
       try {
         const [sentinel2, dossier] = await Promise.all([sentinelPromise, dossierPromise]);
-        if (dossier && !sentinel2.fallback) setCache(lat, lng, dossierFromBackend(lat, lng, dossier, sentinel2));
+        if (dossier && sentinel2 && !sentinel2.fallback && isCurrentImagery()) {
+          setCache(lat, lng, dossierFromBackend(lat, lng, dossier, sentinel2));
+        }
       } catch (e) {
         console.error('[Dossier] Unexpected error:', e);
       } finally {
@@ -195,12 +221,33 @@ export function useRegionDossier(
     [setSelectedEntity],
   );
 
+  const queryRegionImagery = useCallback(
+    async (lat: number, lng: number, opts: SatelliteQueryOptions = {}) => {
+      const req = ++imageryRequestRef.current;
+      imageryAbortRef.current?.abort();
+      const abort = new AbortController();
+      imageryAbortRef.current = abort;
+      setRegionDossier((prev) =>
+        prev
+          ? ({ ...prev, sentinel2: { ...(prev.sentinel2 || {}), searching: true } } as RegionDossier)
+          : ({ ...buildLimitedDossier(lat, lng), sentinel2: SEARCHING_SENTINEL } as RegionDossier),
+      );
+      const sentinel2 = await fetchSentinelScenes(lat, lng, opts, abort.signal);
+      if (!sentinel2 || imageryRequestRef.current !== req) return;
+      setRegionDossier((prev) => (prev ? { ...prev, sentinel2 } : prev));
+    },
+    [],
+  );
+
   useEffect(() => {
     if (selectedEntity?.type !== 'region_dossier') {
+      ++requestRef.current;
+      ++imageryRequestRef.current;
+      imageryAbortRef.current?.abort();
       setRegionDossier(null);
       setRegionDossierLoading(false);
     }
   }, [selectedEntity]);
 
-  return { regionDossier, regionDossierLoading, handleMapRightClick };
+  return { regionDossier, regionDossierLoading, handleMapRightClick, queryRegionImagery };
 }

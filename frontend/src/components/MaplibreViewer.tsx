@@ -34,6 +34,7 @@ import {
   CARTO_ATTRIBUTION_HTML,
   OPENFREEMAP_ATTRIBUTION_HTML,
   OSM_ATTRIBUTION_HTML,
+  recoverMapWebglContext,
   syncGlobeSky,
 } from '@/components/map/styles/mapStyles';
 import {
@@ -221,6 +222,7 @@ import { MediaWindows, openLiveTvWindow, openRadioWindow } from '@/components/Me
 import { openMediaWindow } from '@/lib/mediaWindows';
 import { getLiveDataBounds } from '@/lib/liveDataViewport';
 import { MeasurementLayers } from '@/components/map/layers/MeasurementLayers';
+import { SantaSeason } from '@/components/map/santa/SantaSeason';
 import { sameEntityId } from '@/components/map/featureIds';
 import { buildCctvProxyUrl } from '@/lib/cctvProxy';
 import { sanitizeSubmarineCables } from '@/lib/submarineCables';
@@ -483,7 +485,7 @@ function useFeedIds(fc: GeoJSON.FeatureCollection | null, enabled: boolean, abov
 const MaplibreViewer = ({
   activeLayers,
   activeStyle,
-  projection = 'FLAT',
+  projection = 'GLOBE',
   activeFilters,
   onEntityClick,
   flyToLocation,
@@ -492,6 +494,7 @@ const MaplibreViewer = ({
   onRightClick,
   regionDossier,
   regionDossierLoading,
+  onQueryRegionImagery,
   onViewStateChange,
   measureMode,
   onMeasureClick,
@@ -1296,6 +1299,7 @@ const MaplibreViewer = ({
     if (theme !== 'light') applyBasemapPalette(e.target, basemapPalette);
     initializeMap(e.target);
     syncGlobeSky(e.target, isGlobe);
+    ensureAltitudeLayerRef.current?.(e.target);
     setMapReady(true);
   }, [initializeMap, theme, basemapPalette, isGlobe]);
 
@@ -1315,6 +1319,39 @@ const MaplibreViewer = ({
     if (theme !== 'light') applyBasemapPalette(map, basemapPalette);
     syncGlobeSky(map, isGlobe);
   }, [isGlobe, theme, basemapPalette]);
+
+  // Recover cleanly from GPU / WebGL context loss (e.g. Edge/Windows GPU sleep or driver reset)
+  // instead of leaving the 3D globe canvas stranded as a blank starry sky.
+  const webglRecoveryOptsRef = useRef({ isGlobe, theme, basemapPalette });
+  useEffect(() => {
+    webglRecoveryOptsRef.current = { isGlobe, theme, basemapPalette };
+  }, [isGlobe, theme, basemapPalette]);
+
+  useEffect(() => {
+    if (!mapReady) return;
+    const map = mapRef.current?.getMap();
+    const canvas = map?.getCanvas?.();
+    if (!map || !canvas) return;
+    const onLost = (evt: Event) => {
+      evt.preventDefault();
+    };
+    const onRestored = () => {
+      const opts = webglRecoveryOptsRef.current;
+      recoverMapWebglContext(map, {
+        isGlobe: opts.isGlobe,
+        theme: opts.theme,
+        basemapPalette: opts.basemapPalette,
+        customLayerIds: [ALTITUDE_LAYER_ID, GLOBE_NIGHT_LAYER_ID],
+        ensureCustomLayers: (m) => ensureAltitudeLayerRef.current?.(m),
+      });
+    };
+    canvas.addEventListener('webglcontextlost', onLost, false);
+    canvas.addEventListener('webglcontextrestored', onRestored, false);
+    return () => {
+      canvas.removeEventListener('webglcontextlost', onLost, false);
+      canvas.removeEventListener('webglcontextrestored', onRestored, false);
+    };
+  }, [mapReady]);
 
 
 
@@ -2030,7 +2067,7 @@ const MaplibreViewer = ({
     trackedFlightsGeoJSON && 'tracked-flights-layer',
     uavGeoJSON && 'uav-layer',
     newsGroundGeoJSON && 'news-ground-layer',
-    isGlobe && telegramOsintGeoJSON && 'telegram-osint-layer',
+    (isGlobe ? telegramOsintGeoJSON : telegramOsintGeoJSONPlaced) && 'telegram-osint-layer',
     gdeltGeoJSON && 'gdelt-layer',
     liveuaGeoJSON && 'liveuamap-layer',
     frontlineGeoJSON && 'ukraine-frontline-layer',
@@ -3008,6 +3045,10 @@ const MaplibreViewer = ({
             cartoApiKey ? CARTO_ATTRIBUTION_HTML : OPENFREEMAP_ATTRIBUTION_HTML,
             '<a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol (ODbL)</a>',
             '<a href="https://opensky-network.org" target="_blank" rel="noopener">OpenSky</a>',
+            '<a href="https://avioadsb.org" target="_blank" rel="noopener">Data: AvioADSB (CC BY-NC 4.0)</a>',
+            '<a href="https://adsb.fi" target="_blank" rel="noopener">adsb.fi</a>',
+            '<a href="https://airframes.io" target="_blank" rel="noopener">Airframes.io</a>',
+            '<a href="https://portal.swim.faa.gov" target="_blank" rel="noopener">FAA SWIM SCDS (non-operational)</a>',
             '<a href="https://celestrak.org" target="_blank" rel="noopener">CelesTrak</a>',
             '<a href="https://aisstream.io" target="_blank" rel="noopener">aisstream.io</a>',
             '<a href="https://meshtastic.liamcottle.net" target="_blank" rel="noopener">Meshtastic map by Liam Cottle</a>',
@@ -7124,6 +7165,7 @@ const MaplibreViewer = ({
               posts={clusterPosts}
               lat={pinLat}
               lng={pinLng}
+              fetchedAt={data.telegram_osint.timestamp}
               onClose={() => onEntityClick?.(null)}
               fitToScreen={isGlobe}
             />
@@ -7685,6 +7727,8 @@ const MaplibreViewer = ({
               lat={selectedEntity.extra.lat}
               lng={selectedEntity.extra.lng}
               onClose={() => onEntityClick(null)}
+              placeName={regionDossier.local?.name || regionDossier.location?.display_name}
+              onQueryImagery={onQueryRegionImagery}
             />
           )}
 
@@ -7934,6 +7978,7 @@ const MaplibreViewer = ({
         )}
 
         <MeasurementLayers measurePoints={measurePoints} />
+        <SantaSeason map={mapForHook?.getMap() ?? null} clicksPassThrough={Boolean(measureMode || sarAoiDropMode || pinPlacementMode)} />
       </Map>
       )}
     </div>

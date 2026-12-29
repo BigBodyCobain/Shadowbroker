@@ -27,10 +27,11 @@ export const VIEWER_CONNECT_HOSTS = [
   'tiles.openfreemap.org', // basemap style, tiles, fonts
   'gibs.earthdata.nasa.gov', // NASA imagery overlays
   'server.arcgisonline.com', // satellite basemap
+  'wayback.maptiles.arcgis.com', // right-click: Esri World Imagery Wayback HD (2014-present), no key
   'en.wikipedia.org', // summaries, straight from the visitor's browser
-  'planetarycomputer.microsoft.com', // right-click: open Sentinel-2 satellite scenes, no key
+  'planetarycomputer.microsoft.com', // right-click: open Sentinel-2 (2015+), Landsat (1982+), NAIP (2010+), no key
   'api.geckoterminal.com', // token card: public price figures, no key
-  'photon.komoot.io', // route report: place-name lookup, no key
+  'photon.komoot.io', // place, address & country search (LOCATE / search bar / route report), no key
   'valhalla1.openstreetmap.de', // route report: driving directions (FOSSGIS), no key
   'router.project-osrm.org', // route report: fallback directions, no key
 ] as const;

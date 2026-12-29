@@ -23,8 +23,9 @@ derivative must also be offered under ODbL and must preserve attribution.
 | OpenStreetMap contributors | https://www.openstreetmap.org/copyright | Nominatim geocoding (LOCATE bar), OpenFreeMap/CARTO basemap data (OSM-derived) |
 
 **Attribution requirement:** the ShadowBroker map UI displays
-"© OpenStreetMap contributors" and "adsb.lol (ODbL)" in the map attribution
-control. Do not remove this attribution if you fork or redistribute the app.
+"© OpenStreetMap contributors", "adsb.lol (ODbL)", and
+"Data: AvioADSB (CC BY-NC 4.0)" in the map attribution control.
+Do not remove these attributions if you fork or redistribute the app.
 
 ---
 
@@ -35,7 +36,11 @@ These sources have their own terms; consult each link before redistributing.
 | Source | URL | License / Terms | Notes |
 |---|---|---|---|
 | OpenSky Network | https://opensky-network.org | OpenSky API terms | Commercial and private aircraft tracking |
-| Airframes.io | https://airframes.io | Airframes API terms | Optional ACARS/VDL datalink messages in aircraft dossiers |
+| AvioADSB | https://avioadsb.org | CC BY-NC 4.0 (non-commercial; required attribution: `Data: AvioADSB (CC BY-NC 4.0)` with link) | Oceanic & remote ADS-C aircraft position reports (polled <=80 req/day anonymous or <=10k/mo keyed) |
+| adsb.fi | https://adsb.fi | Community open data (non-commercial) | Supplemental remote-region (Africa, Eurasia) and oceanic-island 250 NM ADS-B gap-fill |
+| Airplanes.live | https://airplanes.live | Operator-supplied API key, Airplanes.live API terms | Optional supplemental military & remote blind-spot ADS-B (disabled unless `AIRPLANES_LIVE_API_KEY` is set) |
+| Airframes.io | https://airframes.io | Airframes API terms | Optional ACARS/VDL/HFDL/SATCOM datalink messages in aircraft dossiers and oceanic/remote position enrichment (450 req/day safe-zone budget) |
+| FAA SWIM (SCDS / TFMS) | https://portal.swim.faa.gov | US Federal public release (NDRB); strictly non-operational use | Optional real-time Atlantic, Pacific, Arctic/Alaska & US oceanic flight tracks via Solace TLS (`SWIM_*` credentials) |
 | CelesTrak | https://celestrak.org | Public domain / no restrictions | Satellite TLE data |
 | USGS Earthquake Hazards | https://earthquake.usgs.gov | Public domain (US Federal) | Seismic events |
 | NASA FIRMS | https://firms.modaps.eosdis.nasa.gov | NASA Open Data | Fire/thermal anomalies (VIIRS) |
@@ -45,7 +50,9 @@ These sources have their own terms; consult each link before redistributing.
 | DeepState Map | https://deepstatemap.live | Per-site terms | Ukraine frontline GeoJSON |
 | aisstream.io | https://aisstream.io | Free-tier API terms (attribution required) | AIS vessel positions |
 | Global Fishing Watch | https://globalfishingwatch.org | CC BY 4.0 (for public data) | Fishing activity events |
-| Microsoft Planetary Computer | https://planetarycomputer.microsoft.com | Sentinel-2 / ESA Copernicus terms | Sentinel-2 imagery |
+| Microsoft Planetary Computer | https://planetarycomputer.microsoft.com | Copernicus Sentinel-2, USGS/NASA Landsat C2 L2 (1982–present), USDA NAIP | Right-click multi-decade satellite Time Machine imagery (keyless TiTiler Data API) |
+| Esri World Imagery Wayback | https://livingatlas.arcgis.com/wayback/ | Esri Living Atlas terms | Right-click historical sub-meter satellite imagery snapshots (2014–present) |
+| Photon (komoot) | https://photon.komoot.io | OpenStreetMap ODbL / Photon open geocoder | Address, city, landmark, and country geocoding in the public viewer and backend fallback |
 | Copernicus CDSE (Sentinel Hub) | https://dataspace.copernicus.eu | ESA Copernicus open data terms | SAR + optical imagery, optional road-corridor truck trends |
 | DrishX / Fisser et al. 2022 | https://github.com/sparkyniner/DRISH-X-Satellite-powered-freight-intelligence- | MIT (engine); research methodology attribution | Sentinel-2 motion-smear truck detection on major roads (opt-in) |
 | Shodan | https://www.shodan.io | Operator-supplied API key, Shodan ToS | Internet device search |
