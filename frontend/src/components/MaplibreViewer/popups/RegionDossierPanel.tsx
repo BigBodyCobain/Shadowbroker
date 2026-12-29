@@ -13,7 +13,6 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
-  Globe,
   Pause,
   Play,
   RotateCcw,
@@ -79,44 +78,44 @@ const ARCHIVE_TABS: Array<{
 }> = [
   {
     id: 'sentinel-2-l2a',
-    label: 'Recent Satellite',
-    sub: '10m · 2015–Now',
-    tooltip: 'Copernicus Sentinel-2 — sharp global updates every 5 days (2015–present)',
+    label: 'RECENT',
+    sub: 'S2 · 10M · 2015+',
+    tooltip: 'Copernicus Sentinel-2 — 10m global imagery every 5 days (2015–present)',
     minYear: 2015,
   },
   {
     id: 'landsat-c2-l2',
-    label: '44-Year History',
-    sub: '30m · 1982–Now',
-    tooltip: 'NASA/USGS Landsat 4–9 — continuous global Earth archive back to August 1982',
+    label: '44-YEAR',
+    sub: 'LANDSAT · 1982+',
+    tooltip: 'NASA/USGS Landsat 4–9 — 30m global archive back to August 1982',
     minYear: 1982,
   },
   {
     id: 'wayback',
-    label: 'Ultra-HD Aerial',
-    sub: '0.5m · 2014–Now',
-    tooltip: 'Esri World Imagery Wayback — sub-meter historical snapshots where imagery changed',
+    label: 'WAYBACK HD',
+    sub: 'AERIAL · 2014+',
+    tooltip: 'Esri World Imagery Wayback — 0.5m sub-meter snapshots (2014–present)',
     minYear: 2014,
   },
   {
     id: 'naip',
-    label: 'US Street-Level',
-    sub: '0.6m · US 2010+',
-    tooltip: 'USDA NAIP Aerial Photography — crisp building-level imagery across the United States',
+    label: 'US AERIAL',
+    sub: 'NAIP · 0.6M',
+    tooltip: 'USDA NAIP Aerial Photography — 0.6m building-level US imagery (2010–present)',
     minYear: 2010,
   },
 ];
 
 const RADIUS_OPTIONS = [
-  { label: 'Close', detail: '2 km', value: 2 },
-  { label: 'City', detail: '8 km', value: 8 },
-  { label: 'Region', detail: '25 km', value: 25 },
+  { label: '2 KM', value: 2 },
+  { label: '8 KM', value: 8 },
+  { label: '25 KM', value: 25 },
 ];
 
 const CLOUD_OPTIONS = [
-  { label: 'Clear', detail: '≤30%', value: 30 },
-  { label: 'Mixed', detail: '≤60%', value: 60 },
-  { label: 'All Skies', detail: 'Any', value: 100 },
+  { label: '≤30%', value: 30 },
+  { label: '≤60%', value: 60 },
+  { label: 'ANY', value: 100 },
 ];
 
 function defaultRadiusForArchive(col: SatelliteArchive): number {
@@ -158,13 +157,6 @@ function extractYear(iso?: string | null): number | null {
   if (!iso) return null;
   const y = Number(iso.slice(0, 4));
   return Number.isFinite(y) && y >= MIN_ARCHIVE_YEAR && y <= 2100 ? y : null;
-}
-
-function cloudColor(cloud?: number | null): string {
-  if (cloud == null) return '#2cf5a0';
-  if (cloud <= 15) return '#2cf5a0';
-  if (cloud <= 40) return '#45d8ff';
-  return '#ffb020';
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -251,7 +243,7 @@ function SceneVisual({ scene, alt, fitMode, onFrameReady }: SceneVisualProps) {
             width: `max(100%, calc(100vh * ${cols} / ${rows}))`,
             aspectRatio: `${cols} / ${rows}`,
             flexShrink: 0,
-            background: '#03060c',
+            background: 'var(--background, #03060c)',
             lineHeight: 0,
           }
         : {
@@ -263,21 +255,13 @@ function SceneVisual({ scene, alt, fitMode, onFrameReady }: SceneVisualProps) {
             height: '100%',
             aspectRatio: `${cols} / ${rows}`,
             flexShrink: 0,
-            background: '#03060c',
+            background: 'var(--background, #03060c)',
             lineHeight: 0,
           };
     return (
       <div
         data-testid="wayback-mosaic-wrapper"
-        style={{
-          width: '100%',
-          height: '100%',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          overflow: 'hidden',
-          background: '#03060c',
-        }}
+        className="w-full h-full flex items-center justify-center overflow-hidden bg-[var(--background)]"
       >
         <div data-testid="wayback-mosaic-grid" style={gridStyle}>
           {tiles.map((tileUrl, i) => (
@@ -291,13 +275,7 @@ function SceneVisual({ scene, alt, fitMode, onFrameReady }: SceneVisualProps) {
               onLoad={() => {
                 if (i === Math.floor(tiles.length / 2)) onFrameReady?.(tileUrl);
               }}
-              style={{
-                width: '100%',
-                height: '100%',
-                objectFit: 'fill',
-                display: 'block',
-                userSelect: 'none',
-              }}
+              className="w-full h-full object-fill block select-none"
             />
           ))}
         </div>
@@ -310,8 +288,7 @@ function SceneVisual({ scene, alt, fitMode, onFrameReady }: SceneVisualProps) {
   const failed = failedUrl === displayUrl;
 
   return (
-    <div style={{ position: 'relative', width: '100%', height: '100%', background: '#03060c' }}>
-      {/* Keep previous loaded frame visible beneath while the next date crossfades in */}
+    <div className="relative w-full h-full bg-[var(--background)]">
       {prevLoadedUrl && prevLoadedUrl !== displayUrl && !failed && (
         // eslint-disable-next-line @next/next/no-img-element
         <img
@@ -319,78 +296,28 @@ function SceneVisual({ scene, alt, fitMode, onFrameReady }: SceneVisualProps) {
           alt=""
           aria-hidden="true"
           draggable={false}
-          style={{
-            position: 'absolute',
-            inset: 0,
-            width: '100%',
-            height: '100%',
-            objectFit: fitMode,
-            display: 'block',
-            filter: 'brightness(0.85)',
-            userSelect: 'none',
-          }}
+          className="absolute inset-0 w-full h-full block select-none brightness-85"
+          style={{ objectFit: fitMode }}
         />
       )}
 
       {failed ? (
-        <div
-          style={{
-            position: 'absolute',
-            inset: 0,
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 8,
-            padding: 24,
-            textAlign: 'center',
-            color: '#ffd27d',
-            fontFamily: 'var(--font-sans), system-ui, sans-serif',
-            fontSize: 14,
-          }}
-        >
-          <span style={{ fontWeight: 600 }}>Frame could not be loaded</span>
-          <span style={{ fontSize: 12, color: '#8ea3bf' }}>
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-6 text-center">
+          <span className="font-mono text-xs uppercase tracking-[0.14em] text-amber-300 font-bold">
+            Frame could not be loaded
+          </span>
+          <span className="sb-prose text-xs text-[var(--text-muted)]">
             Try another pass in the timeline below or open the full-resolution image directly.
           </span>
         </div>
       ) : (
         <>
           {!loaded && (
-            <div
-              style={{
-                position: 'absolute',
-                top: '50%',
-                left: '50%',
-                transform: 'translate(-50%, -50%)',
-                zIndex: 5,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 10,
-                padding: '10px 18px',
-                borderRadius: 999,
-                background: 'rgba(5, 11, 22, 0.86)',
-                border: '1px solid rgba(69, 216, 255, 0.35)',
-                backdropFilter: 'blur(14px)',
-                color: '#cfe9ff',
-                fontSize: 12,
-                fontWeight: 500,
-                letterSpacing: '0.04em',
-                boxShadow: '0 10px 30px rgba(0,0,0,0.45)',
-                pointerEvents: 'none',
-              }}
-            >
-              <span
-                style={{
-                  width: 14,
-                  height: 14,
-                  borderRadius: '50%',
-                  border: '2px solid rgba(69, 216, 255, 0.25)',
-                  borderTopColor: '#45d8ff',
-                  animation: 'spin 0.85s linear infinite',
-                }}
-              />
-              Rendering high-resolution satellite view…
+            <div className="sb-chip absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-[5] inline-flex items-center gap-2.5 px-4 py-2 pointer-events-none">
+              <span className="w-3.5 h-3.5 rounded-full border-2 border-cyan-500/25 border-t-cyan-400 animate-spin" />
+              <span className="font-mono text-[11px] uppercase tracking-[0.12em] text-[var(--text-primary)]">
+                Rendering satellite frame…
+              </span>
             </div>
           )}
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -408,29 +335,17 @@ function SceneVisual({ scene, alt, fitMode, onFrameReady }: SceneVisualProps) {
             }}
             onError={() => setFailedUrl(displayUrl)}
             style={{
-              position: 'relative',
-              width: '100%',
-              height: '100%',
               objectFit: fitMode,
-              display: 'block',
               opacity: loaded ? 1 : 0,
-              transition: 'opacity 240ms ease-out',
-              userSelect: 'none',
+              transition: 'opacity 220ms ease-out',
             }}
+            className="relative w-full h-full block select-none"
           />
         </>
       )}
     </div>
   );
 }
-
-const GLASS_BAR: React.CSSProperties = {
-  background: 'rgba(5, 11, 22, 0.84)',
-  backdropFilter: 'blur(18px)',
-  WebkitBackdropFilter: 'blur(18px)',
-  border: '1px solid rgba(64, 160, 255, 0.22)',
-  boxShadow: '0 16px 48px rgba(0, 0, 0, 0.55)',
-};
 
 export function RegionDossierPanel({
   sentinel2: s2,
@@ -442,9 +357,7 @@ export function RegionDossierPanel({
 }: RegionDossierPanelProps) {
   const maxYear = currentUtcYear();
 
-  // Sort scenes chronologically (oldest -> newest left-to-right) for intuitive civilian time travel,
-  // while preserving which scene the backend ranked #1 (newest for Latest, closest for a date jump).
-  const { chronologicalScenes, defaultIndex } = useMemo(() => {
+  const { orderedScenes, defaultIndex } = useMemo(() => {
     const raw = s2.scenes?.length ? s2.scenes : [s2];
     const primary = raw[0];
     const decorated = raw.map((item, origIdx) => ({
@@ -452,17 +365,18 @@ export function RegionDossierPanel({
       origIdx,
       ts: item.datetime ? Date.parse(item.datetime) : Number.NaN,
     }));
+    // Present -> Past (newest first on the left, stepping backward in time to the right)
     decorated.sort((a, b) => {
       const aValid = Number.isFinite(a.ts);
       const bValid = Number.isFinite(b.ts);
-      if (aValid && bValid && a.ts !== b.ts) return a.ts - b.ts;
-      return b.origIdx - a.origIdx;
+      if (aValid && bValid && a.ts !== b.ts) return b.ts - a.ts;
+      return a.origIdx - b.origIdx;
     });
     const sorted = decorated.map((d) => d.item);
     const matchIdx = sorted.findIndex((item) => item === primary);
     return {
-      chronologicalScenes: sorted,
-      defaultIndex: matchIdx >= 0 ? matchIdx : Math.max(0, sorted.length - 1),
+      orderedScenes: sorted,
+      defaultIndex: matchIdx >= 0 ? matchIdx : 0,
     };
   }, [s2]);
 
@@ -501,7 +415,6 @@ export function RegionDossierPanel({
     backdropRef.current?.focus();
   }, []);
 
-  // Reset per-location state if coordinates change while mounted
   useEffect(() => {
     setCompareBefore(null);
     setCompareSwapped(false);
@@ -512,8 +425,7 @@ export function RegionDossierPanel({
     setScrubYear(null);
   }, [lat, lng]);
 
-  // Sync active archive tab & highlight the primary pass when fresh query results arrive
-  const sceneKey = `${s2.collection || ''}|${s2.scene_id || ''}|${chronologicalScenes.length}`;
+  const sceneKey = `${s2.collection || ''}|${s2.scene_id || ''}|${orderedScenes.length}`;
   useEffect(() => {
     setIdx(defaultIndex);
     setIsPlaying(false);
@@ -522,13 +434,12 @@ export function RegionDossierPanel({
     }
   }, [sceneKey, s2.collection, defaultIndex]);
 
-  const safeIdx = Math.min(idx, Math.max(0, chronologicalScenes.length - 1));
-  const scene = chronologicalScenes[safeIdx] || s2;
+  const safeIdx = Math.min(idx, Math.max(0, orderedScenes.length - 1));
+  const scene = orderedScenes[safeIdx] || s2;
   const imgUrl = scene.fullres_url || scene.thumbnail_url || undefined;
-  const hasMultiple = chronologicalScenes.length > 1;
+  const hasMultiple = orderedScenes.length > 1;
   const canQuery = typeof onQueryImagery === 'function';
 
-  // Auto-scroll active pass pill smoothly into center of the filmstrip
   useEffect(() => {
     activePassBtnRef.current?.scrollIntoView?.({
       behavior: 'smooth',
@@ -537,29 +448,26 @@ export function RegionDossierPanel({
     });
   }, [safeIdx, sceneKey]);
 
-  // Preload adjacent pass in the background so stepping and time-lapse playback feel instant
   useEffect(() => {
     if (!hasMultiple || typeof window === 'undefined') return;
-    const nextScene = chronologicalScenes[(safeIdx + 1) % chronologicalScenes.length];
+    const nextScene = orderedScenes[(safeIdx + 1) % orderedScenes.length];
     const nextUrl = nextScene?.thumbnail_url || nextScene?.fullres_url;
     if (nextUrl && !nextScene?.tile_grid) {
       const pre = new window.Image();
       pre.src = nextUrl;
     }
-  }, [safeIdx, chronologicalScenes, hasMultiple]);
+  }, [safeIdx, orderedScenes, hasMultiple]);
 
-  // Frame-aware time-lapse autoplay: wait for the active frame to finish loading
-  // (with a 4s max fallback) so playback never races ahead of slow satellite renders.
   const activeFrameKey = `${scene.scene_id || ''}|${scene.thumbnail_url || scene.fullres_url || ''}`;
   const isActiveFrameReady = readyFrameKey === activeFrameKey;
   useEffect(() => {
     if (!isPlaying || !hasMultiple || s2.searching) return;
     const delayMs = isActiveFrameReady ? playSpeedMs : 4000;
     const timer = window.setTimeout(() => {
-      setIdx((prev) => (prev + 1) % chronologicalScenes.length);
+      setIdx((prev) => (prev + 1) % orderedScenes.length);
     }, delayMs);
     return () => window.clearTimeout(timer);
-  }, [isPlaying, hasMultiple, chronologicalScenes.length, playSpeedMs, s2.searching, isActiveFrameReady, activeFrameKey]);
+  }, [isPlaying, hasMultiple, orderedScenes.length, playSpeedMs, s2.searching, isActiveFrameReady, activeFrameKey]);
 
   const handleMainFrameReady = useCallback(() => {
     setReadyFrameKey(activeFrameKey);
@@ -620,8 +528,7 @@ export function RegionDossierPanel({
         runQuery({ clearDate: true });
         return;
       }
-      const targetIso = `${year}-07-01`;
-      runQuery({ date: targetIso });
+      runQuery({ date: `${year}-07-01` });
     },
     [maxYear, runQuery],
   );
@@ -639,7 +546,6 @@ export function RegionDossierPanel({
     setPan({ x: 0, y: 0 });
   }, []);
 
-  // Native non-passive wheel listener so zoom never triggers Chrome's passive-listener warning
   useEffect(() => {
     const el = stageRef.current;
     if (!el) return;
@@ -659,7 +565,7 @@ export function RegionDossierPanel({
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
-      /* synthetic events in jsdom may not have active pointers */
+      /* ignore in jsdom */
     }
   };
 
@@ -698,13 +604,14 @@ export function RegionDossierPanel({
   const rightCompareScene = compareBefore ? (compareSwapped ? compareBefore : scene) : null;
 
   const timelineYears = useMemo(() => {
-    // Keep clean 5-year spacing ending at 2020 so ticks never collide with the right-anchored Latest pill
-    const marks = [1985, 1990, 1995, 2000, 2005, 2010, 2015, 2020];
+    const marks = [2020, 2015, 2010, 2005, 2000, 1995, 1990, 1985];
     return marks.filter((y) => y < maxYear);
   }, [maxYear]);
 
   const yearSpan = Math.max(1, maxYear - MIN_ARCHIVE_YEAR);
-  const pctForYear = (y: number) => clamp(((y - MIN_ARCHIVE_YEAR) / yearSpan) * 100, 0, 100);
+  // Left (0%) = Present (maxYear), Right (100%) = Past (1982)
+  const pctForYear = (y: number) => clamp(((maxYear - y) / yearSpan) * 100, 0, 100);
+  const yearFromOffset = (offset: number) => clamp(maxYear - offset, MIN_ARCHIVE_YEAR, maxYear);
 
   const humanDate = formatHumanDate(scene.datetime);
   const activeArchiveMeta = ARCHIVE_TABS.find((t) => t.id === archive) || ARCHIVE_TABS[0];
@@ -718,7 +625,8 @@ export function RegionDossierPanel({
   const modalContent = (
     <div
       ref={backdropRef}
-      className="sb-tm-root"
+      className="sb-tm-root hud-zone bg-[var(--background)] text-[var(--text-primary)] overflow-hidden outline-none"
+      style={{ position: 'fixed', inset: 0, zIndex: 10050 }}
       role="dialog"
       aria-modal="true"
       aria-label="Satellite Time Machine"
@@ -740,7 +648,7 @@ export function RegionDossierPanel({
         if (hasMultiple && e.key === 'ArrowLeft' && safeIdx > 0) {
           setIsPlaying(false);
           setIdx(safeIdx - 1);
-        } else if (hasMultiple && e.key === 'ArrowRight' && safeIdx < chronologicalScenes.length - 1) {
+        } else if (hasMultiple && e.key === 'ArrowRight' && safeIdx < orderedScenes.length - 1) {
           setIsPlaying(false);
           setIdx(safeIdx + 1);
         } else if (hasMultiple && e.key === ' ') {
@@ -756,16 +664,6 @@ export function RegionDossierPanel({
           setTheaterMode((m) => !m);
         }
       }}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 10050,
-        background: '#03060c',
-        color: '#e8f1ff',
-        fontFamily: 'var(--font-sans), system-ui, -apple-system, sans-serif',
-        overflow: 'hidden',
-        outline: 'none',
-      }}
     >
       <style>{`
         .sb-tm-strip {
@@ -778,7 +676,7 @@ export function RegionDossierPanel({
         .sb-tm-root button:focus-visible,
         .sb-tm-root a:focus-visible,
         .sb-tm-root input:focus-visible {
-          outline: 2px solid #45d8ff;
+          outline: 2px solid var(--sb-accent, #45d8ff);
           outline-offset: 2px;
         }
         .sb-tm-range {
@@ -790,27 +688,37 @@ export function RegionDossierPanel({
         .sb-tm-range::-webkit-slider-thumb {
           -webkit-appearance: none;
           appearance: none;
-          width: 18px;
+          width: 10px;
           height: 18px;
-          border-radius: 9999px;
-          background: #45d8ff;
-          border: 2px solid #03060c;
-          box-shadow: 0 0 0 3px rgba(69, 216, 255, 0.35), 0 4px 12px rgba(0, 0, 0, 0.6);
+          border-radius: 2px;
+          background: var(--sb-accent, #45d8ff);
+          border: 1px solid rgba(var(--sb-bg-rgb, 3, 6, 12), 0.9);
+          box-shadow: 0 2px 8px rgba(0, 0, 0, 0.7);
         }
         .sb-tm-range::-moz-range-thumb {
-          width: 18px;
+          width: 10px;
           height: 18px;
-          border-radius: 9999px;
-          background: #45d8ff;
-          border: 2px solid #03060c;
-          box-shadow: 0 0 0 3px rgba(69, 216, 255, 0.35), 0 4px 12px rgba(0, 0, 0, 0.6);
+          border-radius: 2px;
+          background: var(--sb-accent, #45d8ff);
+          border: 1px solid rgba(var(--sb-bg-rgb, 3, 6, 12), 0.9);
+          box-shadow: 0 2px 8px rgba(0, 0, 0, 0.7);
+        }
+        .sb-tm-dock::after {
+          content: '';
+          position: absolute;
+          left: 18px;
+          right: 18px;
+          bottom: -1px;
+          height: 1px;
+          background: linear-gradient(90deg, transparent, rgba(var(--sb-accent-rgb, 69, 216, 255), 0.7), transparent);
+          pointer-events: none;
         }
         @media (max-width: 1320px) {
-          .sb-tm-header-bar { padding: 6px 10px !important; gap: 6px !important; }
+          .sb-tm-header-bar { padding: 6px 10px !important; gap: 8px !important; }
           .sb-tm-dock { padding: 8px 12px !important; gap: 6px !important; }
           .sb-tm-dock-row1 { gap: 8px !important; }
           .sb-tm-tab-sub, .sb-tm-date-label-text { display: none !important; }
-          .sb-tm-date-hero { font-size: 15px !important; }
+          .sb-tm-date-hero { font-size: 14px !important; }
         }
         @media (max-width: 768px) {
           .sb-tm-tick-minor { display: none !important; }
@@ -820,7 +728,7 @@ export function RegionDossierPanel({
         }
       `}</style>
 
-      {/* FULL-VIEWPORT HERO SATELLITE CANVAS (100vw x 100vh edge-to-edge) */}
+      {/* FULL-VIEWPORT HERO SATELLITE STAGE */}
       <div
         ref={stageRef}
         onPointerDown={handleStagePointerDown}
@@ -832,65 +740,36 @@ export function RegionDossierPanel({
           if (zoom > 1.05) resetView();
           else setZoom(2.2);
         }}
+        className="absolute inset-0 overflow-hidden bg-[var(--background)]"
         style={{
-          position: 'absolute',
-          inset: 0,
-          overflow: 'hidden',
-          background: '#03060c',
           touchAction: compareBefore || zoom > 1 ? 'none' : 'auto',
           cursor: compareBefore ? 'ew-resize' : zoom > 1 ? (isPanning ? 'grabbing' : 'grab') : 'default',
         }}
       >
         {s2.searching ? (
-          <div
-            style={{
-              position: 'absolute',
-              inset: 0,
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 14,
-              background:
-                'radial-gradient(circle at 50% 45%, rgba(18, 52, 86, 0.35) 0%, #03060c 68%)',
-            }}
-          >
-            <div
-              style={{
-                width: 34,
-                height: 34,
-                borderRadius: '50%',
-                border: '2.5px solid rgba(69, 216, 255, 0.22)',
-                borderTopColor: '#45d8ff',
-                animation: 'spin 0.85s linear infinite',
-              }}
-            />
-            <div style={{ fontSize: 15, fontWeight: 600, color: '#e8f1ff' }}>
-              Searching {activeArchiveMeta.label}…
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[var(--background)]">
+            <div className="w-6 h-6 rounded-full border-2 border-cyan-500/25 border-t-cyan-400 animate-spin" />
+            <div className="font-mono text-xs font-bold uppercase tracking-[0.16em] text-cyan-300">
+              Querying {activeArchiveMeta.label} Archive…
             </div>
-            <div style={{ fontSize: 12, color: '#8ea3bf' }}>
-              Finding clear historical passes for {formatCoords(lat, lng)}
+            <div className="font-mono text-[11px] text-[var(--text-muted)]">
+              {formatCoords(lat, lng)}
             </div>
           </div>
         ) : s2.found && (imgUrl || scene.tile_grid) ? (
           leftCompareScene && rightCompareScene ? (
-            /* FULL-SCREEN BEFORE / AFTER SPLIT COMPARE */
-            <div style={{ position: 'absolute', inset: 0, userSelect: 'none' }}>
-              {/* Right layer */}
-              <div style={{ position: 'absolute', inset: 0 }}>
+            /* FULL-SCREEN SPLIT COMPARE */
+            <div className="absolute inset-0 select-none">
+              <div className="absolute inset-0">
                 <SceneVisual
                   scene={rightCompareScene}
                   alt={`Right view ${formatHumanDate(rightCompareScene.datetime)}`}
                   fitMode={fitMode}
                 />
               </div>
-              {/* Left layer clipped by comparePct */}
               <div
-                style={{
-                  position: 'absolute',
-                  inset: 0,
-                  clipPath: `inset(0 ${100 - comparePct}% 0 0)`,
-                }}
+                className="absolute inset-0"
+                style={{ clipPath: `inset(0 ${100 - comparePct}% 0 0)` }}
               >
                 <SceneVisual
                   scene={leftCompareScene}
@@ -898,42 +777,22 @@ export function RegionDossierPanel({
                   fitMode={fitMode}
                 />
               </div>
-              {/* Glowing vertical divider + generous 44px tactile drag handle */}
+              {/* Crisp hairline vertical divider + native instrument drag handle */}
               <div
+                className="absolute top-0 bottom-0 w-[2px] pointer-events-none z-[8]"
                 style={{
-                  position: 'absolute',
-                  top: 0,
-                  bottom: 0,
                   left: `${comparePct}%`,
-                  width: 2,
-                  background: '#45d8ff',
-                  boxShadow: '0 0 18px rgba(69, 216, 255, 0.95)',
-                  pointerEvents: 'none',
-                  zIndex: 8,
+                  background: 'var(--sb-accent, #45d8ff)',
+                  boxShadow: '0 0 10px rgba(0, 0, 0, 0.85)',
                 }}
               >
                 <div
-                  style={{
-                    position: 'absolute',
-                    top: '50%',
-                    left: '50%',
-                    transform: 'translate(-50%, -50%)',
-                    width: 44,
-                    height: 44,
-                    borderRadius: '50%',
-                    background: 'rgba(5, 11, 22, 0.92)',
-                    border: '2px solid #45d8ff',
-                    color: '#e8f1ff',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    boxShadow: '0 6px 24px rgba(0, 0, 0, 0.7), 0 0 20px rgba(69, 216, 255, 0.45)',
-                  }}
+                  className="sb-chip absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-10 h-10 flex items-center justify-center text-cyan-300 border-cyan-400/70"
+                  style={{ borderRadius: 8 }}
                 >
-                  <ArrowLeftRight size={18} aria-hidden="true" />
+                  <ArrowLeftRight size={16} aria-hidden="true" />
                 </div>
               </div>
-              {/* Full-canvas accessible swipe range slider */}
               <input
                 type="range"
                 aria-label="Compare before and after satellite imagery"
@@ -941,24 +800,14 @@ export function RegionDossierPanel({
                 max={100}
                 value={comparePct}
                 onChange={(e) => setComparePct(Number(e.target.value))}
-                style={{
-                  position: 'absolute',
-                  inset: 0,
-                  width: '100%',
-                  height: '100%',
-                  opacity: 0,
-                  cursor: 'ew-resize',
-                  touchAction: 'none',
-                  zIndex: 9,
-                }}
+                className="absolute inset-0 w-full h-full opacity-0 cursor-ew-resize z-[9]"
+                style={{ touchAction: 'none' }}
               />
             </div>
           ) : (
-            /* FULL-SCREEN SINGLE SCENE WITH SMOOTH PAN & ZOOM */
             <div
+              className="absolute inset-0"
               style={{
-                position: 'absolute',
-                inset: 0,
                 transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
                 transformOrigin: 'center center',
                 transition: isPanning ? 'none' : 'transform 140ms ease-out',
@@ -973,40 +822,18 @@ export function RegionDossierPanel({
             </div>
           )
         ) : (
-          <div
-            style={{
-              position: 'absolute',
-              inset: 0,
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 10,
-              padding: 24,
-              textAlign: 'center',
-            }}
-          >
-            <div style={{ fontSize: 16, fontWeight: 600, color: '#e8f1ff' }}>
-              No clear satellite imagery found for this window
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
+            <div className="font-mono text-xs uppercase tracking-[0.16em] font-bold text-[var(--text-primary)]">
+              No imagery found for this window
             </div>
-            <div style={{ fontSize: 13, color: '#8ea3bf', maxWidth: 460 }}>
-              Try choosing another archive above (like 44-Year History or Ultra-HD Aerial) or set Sky Filter to All Skies.
+            <div className="sb-prose text-xs text-[var(--text-muted)] max-w-md">
+              Select another archive above (44-Year Landsat or Wayback HD) or switch Sky filter to ANY.
             </div>
             {canQuery && (
               <button
                 type="button"
                 onClick={() => runQuery({ maxCloud: 100 })}
-                style={{
-                  marginTop: 6,
-                  padding: '8px 16px',
-                  borderRadius: 999,
-                  background: 'rgba(69, 216, 255, 0.16)',
-                  border: '1px solid rgba(69, 216, 255, 0.5)',
-                  color: '#e8f1ff',
-                  fontSize: 12,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
+                className="sb-chip mt-1 px-4 py-1.5 font-mono text-[11px] font-bold uppercase tracking-[0.12em] text-cyan-300"
               >
                 Show All Skies
               </button>
@@ -1014,150 +841,54 @@ export function RegionDossierPanel({
           </div>
         )}
 
-        {/* Subtle top & bottom readability vignettes (pointer-events none so imagery stays interactive) */}
+        {/* Minimal edge scrims for instrument legibility over bright clouds */}
         {!theaterMode && (
           <>
             <div
-              style={{
-                position: 'absolute',
-                top: 0,
-                left: 0,
-                right: 0,
-                height: 112,
-                background: 'linear-gradient(180deg, rgba(3,6,12,0.72) 0%, rgba(3,6,12,0) 100%)',
-                pointerEvents: 'none',
-                zIndex: 10,
-              }}
+              className="absolute top-0 left-0 right-0 h-20 pointer-events-none z-10"
+              style={{ background: 'linear-gradient(180deg, rgba(3,6,12,0.58) 0%, rgba(3,6,12,0) 100%)' }}
             />
             <div
-              style={{
-                position: 'absolute',
-                bottom: 0,
-                left: 0,
-                right: 0,
-                height: 196,
-                background: 'linear-gradient(0deg, rgba(3,6,12,0.82) 0%, rgba(3,6,12,0) 100%)',
-                pointerEvents: 'none',
-                zIndex: 10,
-              }}
+              className="absolute bottom-0 left-0 right-0 h-36 pointer-events-none z-10"
+              style={{ background: 'linear-gradient(0deg, rgba(3,6,12,0.68) 0%, rgba(3,6,12,0) 100%)' }}
             />
           </>
         )}
       </div>
 
-      {/* THEATER MODE FLOATING RETURN PILL */}
+      {/* THEATER MODE FLOATING RETURN CONTROLS */}
       {theaterMode && (
-        <div
-          style={{
-            position: 'absolute',
-            top: 16,
-            right: 16,
-            zIndex: 30,
-            display: 'flex',
-            gap: 8,
-          }}
-        >
+        <div className="absolute top-4 right-4 z-30 flex items-center gap-2">
           <button
             type="button"
             onClick={() => setTheaterMode(false)}
-            style={{
-              ...GLASS_BAR,
-              borderRadius: 999,
-              padding: '8px 14px',
-              color: '#e8f1ff',
-              fontSize: 12,
-              fontWeight: 600,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-              cursor: 'pointer',
-            }}
+            className="sb-chip px-3 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--text-primary)] hover:text-cyan-300 inline-flex items-center gap-1.5"
           >
-            <Eye size={14} aria-hidden="true" />
+            <Eye size={13} aria-hidden="true" />
             Show Controls
           </button>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close Satellite Time Machine"
-            style={{
-              ...GLASS_BAR,
-              borderRadius: 999,
-              width: 36,
-              height: 36,
-              color: '#ff96a8',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              cursor: 'pointer',
-            }}
+            className="sb-icon-btn border w-9 h-9 inline-flex items-center justify-center text-red-400 hover:text-red-300"
           >
-            <X size={16} aria-hidden="true" />
+            <X size={15} aria-hidden="true" />
           </button>
         </div>
       )}
 
-      {/* FLOATING TOP GLASS HEADER BAR */}
+      {/* NATIVE SHADOWBROKER TOP INSTRUMENT BAR */}
       {!theaterMode && (
         <header
-          className="sb-tm-header-wrap"
-          style={{
-            position: 'absolute',
-            top: 14,
-            left: 16,
-            right: 16,
-            zIndex: 25,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 8,
-            pointerEvents: 'none',
-          }}
+          className="sb-tm-header-wrap flex flex-col gap-2 pointer-events-none"
+          style={{ position: 'absolute', top: 12, left: 16, right: 16, zIndex: 25 }}
         >
-          <div
-            className="sb-tm-header-bar"
-            style={{
-              ...GLASS_BAR,
-              borderRadius: 14,
-              padding: '8px 12px',
-              display: 'flex',
-              flexWrap: 'wrap',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 10,
-              pointerEvents: 'auto',
-            }}
-          >
-            {/* Brand + Location */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-              <div
-                style={{
-                  width: 34,
-                  height: 34,
-                  borderRadius: 10,
-                  background: 'linear-gradient(135deg, rgba(69,216,255,0.22), rgba(44,245,160,0.14))',
-                  border: '1px solid rgba(69,216,255,0.35)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#45d8ff',
-                  flexShrink: 0,
-                }}
-              >
-                <Globe size={17} aria-hidden="true" />
-              </div>
-              <div style={{ minWidth: 0 }}>
-                <div
-                  style={{
-                    fontSize: 13,
-                    fontWeight: 700,
-                    color: '#e8f1ff',
-                    letterSpacing: '0.01em',
-                    whiteSpace: 'nowrap',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    maxWidth: 260,
-                  }}
-                >
+          <div className="sb-panel sb-tm-header-bar px-3.5 py-2 flex flex-wrap items-center justify-between gap-3 pointer-events-auto">
+            {/* Left: Native ShadowBroker .sb-title + mono coordinates */}
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="min-w-0">
+                <div className="sb-title text-cyan-300 truncate max-w-[260px]">
                   {cleanPlaceName ? cleanPlaceName : 'Satellite Time Machine'}
                 </div>
                 <button
@@ -1172,30 +903,19 @@ export function RegionDossierPanel({
                     }
                   }}
                   title="Click to copy exact coordinates"
-                  style={{
-                    background: 'transparent',
-                    border: 'none',
-                    padding: 0,
-                    color: copiedCoords ? '#2cf5a0' : '#8ea3bf',
-                    fontSize: 11,
-                    fontFamily: 'var(--font-roboto-mono), monospace',
-                    cursor: 'pointer',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 4,
-                  }}
+                  className="bg-transparent border-0 p-0 font-mono text-[10.5px] tracking-[0.08em] text-[var(--text-muted)] hover:text-cyan-300 transition-colors"
                 >
-                  {copiedCoords ? 'Coordinates copied!' : `${formatCoords(lat, lng)} · 1982–Present`}
+                  {copiedCoords ? 'COORDINATES COPIED' : `${formatCoords(lat, lng)} · PRESENT → 1982`}
                 </button>
               </div>
             </div>
 
-            {/* Archive Source Tabs */}
+            {/* Center: Native ShadowBroker .sb-seg Segmented Archive Switcher */}
             {canQuery && (
               <div
                 role="tablist"
                 aria-label="Satellite imagery archives"
-                style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}
+                className="sb-seg !m-0 flex flex-wrap items-center gap-1"
               >
                 {ARCHIVE_TABS.map((tab) => {
                   const active = archive === tab.id;
@@ -1207,37 +927,16 @@ export function RegionDossierPanel({
                       type="button"
                       title={tab.tooltip}
                       onClick={() => runQuery({ collection: tab.id, userPickedArchive: true })}
-                      style={{
-                        background: active
-                          ? 'linear-gradient(135deg, rgba(69,216,255,0.22), rgba(30,155,255,0.16))'
-                          : 'rgba(255,255,255,0.03)',
-                        border: `1px solid ${active ? 'rgba(69,216,255,0.72)' : 'rgba(142,163,191,0.2)'}`,
-                        borderRadius: 10,
-                        padding: '5px 11px',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        alignItems: 'flex-start',
-                        lineHeight: 1.2,
-                        transition: 'border-color 140ms ease, background 140ms ease',
-                      }}
+                      className={`sb-seg-btn !h-auto px-2.5 py-1 flex flex-col items-start text-left transition-colors ${
+                        active
+                          ? 'is-active text-cyan-200'
+                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                      }`}
                     >
-                      <span
-                        style={{
-                          fontSize: 11.5,
-                          fontWeight: 600,
-                          color: active ? '#ffffff' : '#cfdcee',
-                        }}
-                      >
+                      <span className="font-mono text-[10.5px] font-bold tracking-[0.12em] leading-tight">
                         {tab.label}
                       </span>
-                      <span
-                        className="sb-tm-tab-sub"
-                        style={{
-                          fontSize: 9.5,
-                          color: active ? '#7fe0ff' : '#8ea3bf',
-                        }}
-                      >
+                      <span className="sb-tm-tab-sub font-mono text-[9px] tracking-[0.06em] opacity-75 leading-tight">
                         {tab.sub}
                       </span>
                     </button>
@@ -1246,8 +945,8 @@ export function RegionDossierPanel({
               </div>
             )}
 
-            {/* Right Utility Controls */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            {/* Right: Native ShadowBroker .sb-chip & .sb-icon-btn Action Row */}
+            <div className="flex items-center gap-1.5 flex-wrap">
               {s2.found && (imgUrl || scene.tile_grid) && (
                 <>
                   {compareBefore ? (
@@ -1257,21 +956,9 @@ export function RegionDossierPanel({
                         setCompareBefore(null);
                         setCompareSwapped(false);
                       }}
-                      style={{
-                        background: 'rgba(255, 176, 32, 0.2)',
-                        border: '1px solid rgba(255, 194, 74, 0.65)',
-                        borderRadius: 9,
-                        color: '#ffe099',
-                        fontSize: 11.5,
-                        fontWeight: 600,
-                        padding: '7px 11px',
-                        cursor: 'pointer',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 6,
-                      }}
+                      className="sb-chip px-2.5 py-1.5 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] text-amber-300 border-amber-500/50 bg-amber-500/10 inline-flex items-center gap-1.5"
                     >
-                      <X size={13} aria-hidden="true" />
+                      <X size={12} aria-hidden="true" />
                       Exit Compare
                     </button>
                   ) : (
@@ -1284,22 +971,10 @@ export function RegionDossierPanel({
                         setCompareSwapped(false);
                         setComparePct(50);
                       }}
-                      title="Pin this date as BEFORE and pick another date below to compare side-by-side"
-                      style={{
-                        background: 'rgba(69, 216, 255, 0.12)',
-                        border: '1px solid rgba(69, 216, 255, 0.35)',
-                        borderRadius: 9,
-                        color: '#cfe9ff',
-                        fontSize: 11.5,
-                        fontWeight: 600,
-                        padding: '7px 11px',
-                        cursor: 'pointer',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 6,
-                      }}
+                      title="Pin this pass as LEFT and pick another date below to compare"
+                      className="sb-chip px-2.5 py-1.5 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] text-[var(--text-primary)] hover:text-cyan-300 inline-flex items-center gap-1.5"
                     >
-                      <SplitSquareHorizontal size={14} aria-hidden="true" />
+                      <SplitSquareHorizontal size={12} aria-hidden="true" />
                       Compare
                     </button>
                   )}
@@ -1329,29 +1004,17 @@ export function RegionDossierPanel({
                         setSavingState('idle');
                       }
                     }}
-                    title={scene.tile_grid ? 'Download full stitched widescreen mosaic (PNG)' : 'Download high-resolution satellite PNG'}
-                    style={{
-                      background:
-                        savingState === 'saved'
-                          ? 'rgba(44, 245, 160, 0.18)'
-                          : 'rgba(255,255,255,0.05)',
-                      border: `1px solid ${savingState === 'saved' ? 'rgba(44, 245, 160, 0.5)' : 'rgba(142,163,191,0.24)'}`,
-                      borderRadius: 9,
-                      color: savingState === 'saved' ? '#2cf5a0' : '#dbe7f7',
-                      fontSize: 11.5,
-                      fontWeight: 600,
-                      padding: '7px 10px',
-                      cursor: savingState === 'saving' ? 'wait' : 'pointer',
-                      opacity: savingState === 'saving' ? 0.7 : 1,
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 5,
-                    }}
+                    title={scene.tile_grid ? 'Download stitched widescreen mosaic (PNG)' : 'Download high-resolution PNG'}
+                    className={`sb-chip px-2.5 py-1.5 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] inline-flex items-center gap-1.5 ${
+                      savingState === 'saved'
+                        ? 'text-emerald-400 border-emerald-400/50'
+                        : 'text-[var(--text-primary)] hover:text-cyan-300'
+                    }`}
                   >
                     {savingState === 'saved' ? (
-                      <Check size={13} aria-hidden="true" />
+                      <Check size={12} aria-hidden="true" />
                     ) : (
-                      <Download size={13} aria-hidden="true" />
+                      <Download size={12} aria-hidden="true" />
                     )}
                     {savingState === 'saving'
                       ? 'Saving…'
@@ -1390,21 +1053,13 @@ export function RegionDossierPanel({
                     }}
                     aria-label="Copy satellite image"
                     title="Copy image to clipboard"
-                    style={{
-                      background: copiedNotice ? 'rgba(44, 245, 160, 0.18)' : 'rgba(255,255,255,0.05)',
-                      border: `1px solid ${copiedNotice ? 'rgba(44, 245, 160, 0.5)' : 'rgba(142,163,191,0.24)'}`,
-                      borderRadius: 9,
-                      color: copiedNotice ? '#2cf5a0' : '#dbe7f7',
-                      fontSize: 11.5,
-                      fontWeight: 600,
-                      padding: '7px 10px',
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 5,
-                    }}
+                    className={`sb-chip px-2.5 py-1.5 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] inline-flex items-center gap-1.5 ${
+                      copiedNotice
+                        ? 'text-emerald-400 border-emerald-400/50'
+                        : 'text-[var(--text-primary)] hover:text-cyan-300'
+                    }`}
                   >
-                    {copiedNotice ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                    {copiedNotice ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
                     {copiedNotice ? 'Copied' : 'Copy'}
                   </button>
 
@@ -1415,20 +1070,9 @@ export function RegionDossierPanel({
                       rel="noopener noreferrer"
                       aria-label="Open full resolution image in new tab"
                       title="Open full-resolution image in new tab"
-                      style={{
-                        background: 'rgba(255,255,255,0.05)',
-                        border: '1px solid rgba(142,163,191,0.24)',
-                        borderRadius: 9,
-                        color: '#dbe7f7',
-                        width: 34,
-                        height: 34,
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        textDecoration: 'none',
-                      }}
+                      className="sb-icon-btn border w-8 h-8 inline-flex items-center justify-center text-[var(--text-primary)] hover:text-cyan-300"
                     >
-                      <ExternalLink size={14} aria-hidden="true" />
+                      <ExternalLink size={13} aria-hidden="true" />
                     </a>
                   )}
                 </>
@@ -1438,21 +1082,10 @@ export function RegionDossierPanel({
                 type="button"
                 onClick={() => setTheaterMode(true)}
                 aria-label="Hide controls (Theater mode)"
-                title="Hide controls for unobstructed view (H)"
-                style={{
-                  background: 'rgba(255,255,255,0.05)',
-                  border: '1px solid rgba(142,163,191,0.24)',
-                  borderRadius: 9,
-                  color: '#dbe7f7',
-                  width: 34,
-                  height: 34,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: 'pointer',
-                }}
+                title="Hide HUD controls (H)"
+                className="sb-icon-btn border w-8 h-8 inline-flex items-center justify-center text-[var(--text-muted)] hover:text-cyan-300"
               >
-                <EyeOff size={14} aria-hidden="true" />
+                <EyeOff size={13} aria-hidden="true" />
               </button>
 
               <button
@@ -1460,103 +1093,43 @@ export function RegionDossierPanel({
                 onClick={onClose}
                 aria-label="Close Satellite Time Machine"
                 title="Close (Esc)"
-                style={{
-                  background: 'rgba(255, 59, 92, 0.16)',
-                  border: '1px solid rgba(255, 102, 128, 0.45)',
-                  borderRadius: 9,
-                  color: '#ff9eb0',
-                  width: 34,
-                  height: 34,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: 'pointer',
-                }}
+                className="sb-icon-btn border w-8 h-8 inline-flex items-center justify-center text-red-400 hover:text-red-300"
               >
-                <X size={16} aria-hidden="true" />
+                <X size={14} aria-hidden="true" />
               </button>
             </div>
           </div>
 
-          {/* Info / Auto-Route Banner OR Active Compare Status Strip */}
+          {/* Compare Bar OR Auto-Route Status Strip */}
           {leftCompareScene && rightCompareScene ? (
-            <div
-              style={{
-                ...GLASS_BAR,
-                alignSelf: 'center',
-                borderRadius: 999,
-                padding: '6px 14px',
-                display: 'inline-flex',
-                flexWrap: 'wrap',
-                alignItems: 'center',
-                gap: 10,
-                fontSize: 12,
-                pointerEvents: 'auto',
-                borderColor: 'rgba(255, 194, 74, 0.45)',
-              }}
-            >
-              <span style={{ color: '#ffe099', fontWeight: 600 }}>
+            <div className="sb-panel self-center px-3.5 py-1.5 inline-flex flex-wrap items-center gap-3 font-mono text-[11px] pointer-events-auto border-amber-500/40">
+              <span className="text-amber-300 font-bold">
                 Left · {formatHumanDate(leftCompareScene.datetime)} ({leftCompareScene.platform || 'Pinned'})
               </span>
               <button
                 type="button"
                 onClick={handleSwapCompare}
                 title="Swap left and right images"
-                style={{
-                  background: 'rgba(255,255,255,0.08)',
-                  border: '1px solid rgba(142,163,191,0.3)',
-                  borderRadius: 999,
-                  color: '#e8f1ff',
-                  fontSize: 11,
-                  fontWeight: 600,
-                  padding: '3px 9px',
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 4,
-                }}
+                className="sb-chip px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--text-primary)] hover:text-cyan-300 inline-flex items-center gap-1"
               >
-                <ArrowLeftRight size={12} aria-hidden="true" />
+                <ArrowLeftRight size={11} aria-hidden="true" />
                 Swap
               </button>
-              <span style={{ color: '#7fe0ff', fontWeight: 600 }}>
+              <span className="text-cyan-300 font-bold">
                 Right · {formatHumanDate(rightCompareScene.datetime)} ({rightCompareScene.platform || 'Current'})
               </span>
-              <span className="sb-tm-compare-hint" style={{ color: '#8ea3bf', fontSize: 11 }}>
-                Drag handle to swipe · Pick any second date below
+              <span className="sb-tm-compare-hint text-[var(--text-muted)] text-[10px]">
+                DRAG DIVIDER TO COMPARE · SELECT SECOND DATE BELOW
               </span>
             </div>
           ) : s2.message ? (
-            <div
-              style={{
-                ...GLASS_BAR,
-                alignSelf: 'center',
-                borderRadius: 999,
-                padding: '6px 14px',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 10,
-                fontSize: 12,
-                color: '#ffe099',
-                borderColor: 'rgba(255, 194, 74, 0.35)',
-                pointerEvents: 'auto',
-              }}
-            >
+            <div className="sb-panel self-center px-3.5 py-1.5 inline-flex items-center gap-3 font-mono text-[11px] text-amber-300 pointer-events-auto border-amber-500/35">
               <span>{s2.message}</span>
               {canQuery && s2.fallback && maxCloud < 100 && (
                 <button
                   type="button"
                   onClick={() => runQuery({ maxCloud: 100 })}
-                  style={{
-                    background: 'rgba(69,216,255,0.18)',
-                    border: '1px solid rgba(69,216,255,0.45)',
-                    borderRadius: 999,
-                    color: '#e8f1ff',
-                    fontSize: 11,
-                    fontWeight: 600,
-                    padding: '2px 9px',
-                    cursor: 'pointer',
-                  }}
+                  className="sb-chip px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-[0.1em] text-cyan-300"
                 >
                   Show All Skies
                 </button>
@@ -1566,60 +1139,28 @@ export function RegionDossierPanel({
         </header>
       )}
 
-      {/* FLOATING RIGHT-SIDE ZOOM & FIT CONTROLS */}
+      {/* NATIVE SHADOWBROKER RIGHT-SIDE ZOOM INSTRUMENT STRIP */}
       {!theaterMode && !compareBefore && s2.found && (imgUrl || scene.tile_grid) && (
         <div
-          style={{
-            position: 'absolute',
-            right: 16,
-            top: '50%',
-            transform: 'translateY(-50%)',
-            zIndex: 25,
-            ...GLASS_BAR,
-            borderRadius: 12,
-            padding: 5,
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            gap: 4,
-          }}
+          className="sb-panel p-1 flex flex-col items-center gap-1"
+          style={{ position: 'absolute', right: 16, top: '50%', transform: 'translateY(-50%)', zIndex: 25 }}
         >
           <button
             type="button"
             onClick={() => adjustZoom(0.5)}
             aria-label="Zoom in"
             title="Zoom in (+)"
-            style={{
-              width: 34,
-              height: 34,
-              borderRadius: 8,
-              background: 'rgba(255,255,255,0.05)',
-              border: '1px solid rgba(142,163,191,0.2)',
-              color: '#e8f1ff',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              cursor: 'pointer',
-            }}
+            className="sb-icon-btn border w-8 h-8 flex items-center justify-center text-[var(--text-primary)] hover:text-cyan-300"
           >
-            <ZoomIn size={15} aria-hidden="true" />
+            <ZoomIn size={14} aria-hidden="true" />
           </button>
           <button
             type="button"
             onClick={resetView}
             title="Reset zoom (0)"
-            style={{
-              width: 38,
-              padding: '3px 0',
-              borderRadius: 6,
-              background: 'transparent',
-              border: 'none',
-              color: zoom > 1 ? '#45d8ff' : '#8ea3bf',
-              fontSize: 10.5,
-              fontFamily: 'var(--font-roboto-mono), monospace',
-              fontWeight: 700,
-              cursor: 'pointer',
-            }}
+            className={`w-9 py-0.5 bg-transparent border-0 font-mono text-[10px] font-bold ${
+              zoom > 1 ? 'text-cyan-300' : 'text-[var(--text-muted)]'
+            }`}
           >
             {zoom.toFixed(1)}×
           </button>
@@ -1629,20 +1170,9 @@ export function RegionDossierPanel({
             disabled={zoom <= 1}
             aria-label="Zoom out"
             title="Zoom out (-)"
-            style={{
-              width: 34,
-              height: 34,
-              borderRadius: 8,
-              background: 'rgba(255,255,255,0.05)',
-              border: '1px solid rgba(142,163,191,0.2)',
-              color: zoom <= 1 ? '#4d5f78' : '#e8f1ff',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              cursor: zoom <= 1 ? 'default' : 'pointer',
-            }}
+            className="sb-icon-btn border w-8 h-8 flex items-center justify-center text-[var(--text-primary)] hover:text-cyan-300 disabled:opacity-35"
           >
-            <ZoomOut size={15} aria-hidden="true" />
+            <ZoomOut size={14} aria-hidden="true" />
           </button>
           {zoom > 1 && (
             <button
@@ -1650,251 +1180,158 @@ export function RegionDossierPanel({
               onClick={resetView}
               aria-label="Reset pan and zoom"
               title="Reset view"
-              style={{
-                width: 34,
-                height: 30,
-                borderRadius: 8,
-                background: 'rgba(69,216,255,0.14)',
-                border: '1px solid rgba(69,216,255,0.4)',
-                color: '#7fe0ff',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                cursor: 'pointer',
-              }}
+              className="sb-icon-btn border w-8 h-7 flex items-center justify-center text-cyan-300"
             >
-              <RotateCcw size={13} aria-hidden="true" />
+              <RotateCcw size={12} aria-hidden="true" />
             </button>
           )}
           <button
             type="button"
             onClick={() => setFitMode((m) => (m === 'cover' ? 'contain' : 'cover'))}
             title={fitMode === 'cover' ? 'Switch to full-frame fit' : 'Fill entire screen'}
-            style={{
-              marginTop: 2,
-              width: 38,
-              padding: '4px 2px',
-              borderRadius: 6,
-              background: 'rgba(255,255,255,0.05)',
-              border: '1px solid rgba(142,163,191,0.2)',
-              color: '#b0c0d6',
-              fontSize: 9.5,
-              fontWeight: 600,
-              cursor: 'pointer',
-            }}
+            className="sb-icon-btn border w-8 py-1 font-mono text-[9.5px] font-bold tracking-[0.08em] text-[var(--text-muted)] hover:text-cyan-300"
           >
             {fitMode === 'cover' ? 'FIT' : 'FILL'}
           </button>
         </div>
       )}
 
-      {/* FLOATING BOTTOM CIVILIAN TIME-TRAVEL DOCK */}
+      {/* NATIVE SHADOWBROKER BOTTOM TIMELINE DOCK (.sb-panel + signature statusbar hairline) */}
       {!theaterMode && (
         <section
-          className="sb-tm-dock"
+          className="sb-panel sb-tm-dock px-4 py-2.5 flex flex-col gap-2"
+          style={{ position: 'absolute', left: 16, right: 16, bottom: 12, zIndex: 25 }}
           aria-label="Time travel timeline controls"
-          style={{
-            position: 'absolute',
-            left: 16,
-            right: 16,
-            bottom: 14,
-            zIndex: 25,
-            ...GLASS_BAR,
-            borderRadius: 16,
-            padding: '12px 16px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 10,
-          }}
         >
-          {/* ROW 1: Active Date Hero + Time-Lapse Playback + Area / Sky / Calendar Controls */}
-          <div
-            className="sb-tm-dock-row1"
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 12,
-            }}
-          >
-            {/* Left: Play/Pause + Active Date Hero */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+          {/* ROW 1: Playback + Active Date Readout + Segmented Area / Sky / Date Jump */}
+          <div className="sb-tm-dock-row1 flex flex-wrap items-center justify-between gap-3">
+            {/* Left: Native instrument Play/Pause + Readout */}
+            <div className="flex items-center gap-2.5 flex-wrap">
               {hasMultiple && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <div className="sb-seg !m-0 flex items-center gap-0.5">
                   <button
                     type="button"
                     onClick={() => setIsPlaying((p) => !p)}
                     aria-label={isPlaying ? 'Pause time-lapse' : 'Play time-lapse'}
                     title="Play / Pause time-lapse (Space)"
-                    style={{
-                      background: isPlaying
-                        ? 'rgba(44, 245, 160, 0.22)'
-                        : 'linear-gradient(135deg, #45d8ff, #1e9bff)',
-                      border: isPlaying ? '1px solid rgba(44, 245, 160, 0.65)' : '1px solid transparent',
-                      color: isPlaying ? '#2cf5a0' : '#03101d',
-                      borderRadius: 999,
-                      padding: '7px 14px',
-                      fontSize: 12,
-                      fontWeight: 700,
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      cursor: 'pointer',
-                    }}
+                    className={`sb-seg-btn px-2.5 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] inline-flex items-center gap-1.5 ${
+                      isPlaying
+                        ? 'is-active text-cyan-200'
+                        : 'text-[var(--text-primary)] hover:text-cyan-300'
+                    }`}
                   >
-                    {isPlaying ? <Pause size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
+                    {isPlaying ? <Pause size={12} aria-hidden="true" /> : <Play size={12} aria-hidden="true" />}
                     {isPlaying ? 'Pause' : 'Play'}
                   </button>
                   <button
                     type="button"
                     onClick={() => setPlaySpeedMs((s) => (s === 1400 ? 750 : 1400))}
                     title="Toggle time-lapse speed"
-                    style={{
-                      background: 'rgba(255,255,255,0.05)',
-                      border: '1px solid rgba(142,163,191,0.22)',
-                      color: '#b0c0d6',
-                      borderRadius: 999,
-                      padding: '6px 8px',
-                      fontSize: 11,
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                    }}
+                    className="sb-seg-btn px-2 font-mono text-[10px] font-bold text-[var(--text-muted)] hover:text-cyan-300"
                   >
                     {playSpeedMs === 1400 ? '1×' : '2×'}
                   </button>
                 </div>
               )}
 
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
-                <span className="sb-tm-date-hero" style={{ fontSize: 18, fontWeight: 700, color: '#ffffff', letterSpacing: '-0.01em' }}>
+              <div className="flex items-baseline gap-2.5 flex-wrap font-mono">
+                <span className="sb-tm-date-hero text-[16px] font-bold tracking-[0.04em] text-[var(--text-heading)]">
                   {humanDate}
                 </span>
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    fontSize: 12,
-                    color: '#b0c0d6',
-                  }}
-                >
-                  <span>
-                    {scene.platform || activeArchiveMeta.label}
-                    {typeof scene.resolution_m === 'number' ? ` · ${scene.resolution_m}m` : ''}
-                  </span>
-                  <span style={{ color: '#4d5f78' }}>•</span>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                    <span
-                      style={{
-                        width: 7,
-                        height: 7,
-                        borderRadius: '50%',
-                        background: cloudColor(scene.cloud_cover),
-                        display: 'inline-block',
-                      }}
-                    />
-                    {scene.cloud_cover != null
-                      ? `${scene.cloud_cover.toFixed(0)}% cloud`
-                      : scene.fallback
-                        ? 'Fallback imagery'
-                        : scene.collection === 'wayback' || scene.collection === 'naip'
-                          ? 'Clear aerial'
-                          : 'Cloud unknown'}
-                  </span>
-                  {hasMultiple && (
-                    <>
-                      <span style={{ color: '#4d5f78' }}>•</span>
-                      <span style={{ color: '#7fe0ff', fontWeight: 600 }}>
-                        Pass {safeIdx + 1} of {chronologicalScenes.length}
-                      </span>
-                    </>
-                  )}
+                <span className="text-[11px] text-[var(--text-muted)]">
+                  {scene.platform || activeArchiveMeta.label}
+                  {typeof scene.resolution_m === 'number' ? ` · ${scene.resolution_m}m` : ''}
                 </span>
+                <span className="text-[11px] text-[var(--text-muted)]">·</span>
+                <span className="text-[11px] text-[var(--text-primary)]">
+                  {scene.cloud_cover != null
+                    ? `${scene.cloud_cover.toFixed(0)}% cloud`
+                    : scene.fallback
+                      ? 'Fallback imagery'
+                      : scene.collection === 'wayback' || scene.collection === 'naip'
+                        ? 'Clear aerial'
+                        : 'Cloud unknown'}
+                </span>
+                {hasMultiple && (
+                  <>
+                    <span className="text-[11px] text-[var(--text-muted)]">·</span>
+                    <span className="text-[11px] font-bold text-cyan-400">
+                      Pass {safeIdx + 1} of {orderedScenes.length}
+                    </span>
+                  </>
+                )}
               </div>
             </div>
 
-            {/* Right: Plain-English Area, Sky Filter, and Calendar Date Picker */}
+            {/* Right: Native .sb-seg Controls for Area, Sky & Calendar Date Jump */}
             {canQuery && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
-                {/* View Area */}
-                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                  <span style={{ fontSize: 11, color: '#8ea3bf', marginRight: 2 }}>Area</span>
-                  {RADIUS_OPTIONS.map((opt) => {
-                    const active = radiusKm === opt.value;
-                    return (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        onClick={() => runQuery({ radiusKm: opt.value })}
-                        title={`${opt.label} (${opt.detail} half-height)`}
-                        style={{
-                          background: active ? 'rgba(69,216,255,0.2)' : 'rgba(255,255,255,0.04)',
-                          border: `1px solid ${active ? 'rgba(69,216,255,0.65)' : 'rgba(142,163,191,0.2)'}`,
-                          borderRadius: 7,
-                          color: active ? '#ffffff' : '#b0c0d6',
-                          fontSize: 11,
-                          fontWeight: active ? 600 : 500,
-                          padding: '4px 8px',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        {opt.label} · {opt.detail}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Sky Cloud Filter (for Sentinel-2 & Landsat) */}
-                {(archive === 'sentinel-2-l2a' || archive === 'landsat-c2-l2') && (
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                    <span style={{ fontSize: 11, color: '#8ea3bf', marginRight: 2 }}>Sky</span>
-                    {CLOUD_OPTIONS.map((opt) => {
-                      const active = maxCloud === opt.value;
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="inline-flex items-center gap-1.5">
+                  <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--text-muted)]">
+                    AREA
+                  </span>
+                  <div className="sb-seg !m-0 flex items-center gap-0.5">
+                    {RADIUS_OPTIONS.map((opt) => {
+                      const active = radiusKm === opt.value;
                       return (
                         <button
                           key={opt.value}
                           type="button"
-                          onClick={() => runQuery({ maxCloud: opt.value })}
-                          style={{
-                            background: active ? 'rgba(44,245,160,0.2)' : 'rgba(255,255,255,0.04)',
-                            border: `1px solid ${active ? 'rgba(44,245,160,0.6)' : 'rgba(142,163,191,0.2)'}`,
-                            borderRadius: 7,
-                            color: active ? '#eafff5' : '#b0c0d6',
-                            fontSize: 11,
-                            fontWeight: active ? 600 : 500,
-                            padding: '4px 8px',
-                            cursor: 'pointer',
-                          }}
+                          onClick={() => runQuery({ radiusKm: opt.value })}
+                          className={`sb-seg-btn !h-6 px-2 font-mono text-[10px] tracking-[0.08em] ${
+                            active
+                              ? 'is-active text-cyan-200 font-bold'
+                              : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                          }`}
                         >
-                          {opt.label} ({opt.detail})
+                          {opt.label}
                         </button>
                       );
                     })}
                   </div>
+                </div>
+
+                {(archive === 'sentinel-2-l2a' || archive === 'landsat-c2-l2') && (
+                  <div className="inline-flex items-center gap-1.5">
+                    <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--text-muted)]">
+                      CLOUD
+                    </span>
+                    <div className="sb-seg !m-0 flex items-center gap-0.5">
+                      {CLOUD_OPTIONS.map((opt) => {
+                        const active = maxCloud === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => runQuery({ maxCloud: opt.value })}
+                            className={`sb-seg-btn !h-6 px-2 font-mono text-[10px] tracking-[0.08em] ${
+                              active
+                                ? 'is-active text-cyan-200 font-bold'
+                                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 )}
 
-                {/* Calendar Date Lookup */}
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
                     if (dateInput) runQuery({ date: dateInput });
                     else runQuery({ clearDate: true });
                   }}
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                  className="inline-flex items-center gap-1.5"
                 >
                   <label
                     htmlFor="sb-sat-date"
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 4,
-                      fontSize: 11,
-                      color: '#8ea3bf',
-                    }}
+                    className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--text-muted)]"
                   >
-                    <Calendar size={13} aria-hidden="true" />
-                    <span className="sb-tm-date-label-text">Jump to date</span>
+                    <Calendar size={12} aria-hidden="true" />
+                    <span className="sb-tm-date-label-text">DATE</span>
                   </label>
                   <input
                     id="sb-sat-date"
@@ -1903,28 +1340,12 @@ export function RegionDossierPanel({
                     max={todayIso()}
                     value={dateInput}
                     onChange={(e) => setDateInput(e.target.value)}
-                    style={{
-                      background: 'rgba(255,255,255,0.06)',
-                      border: '1px solid rgba(69,216,255,0.35)',
-                      borderRadius: 7,
-                      color: '#e8f1ff',
-                      fontSize: 11.5,
-                      padding: '4px 8px',
-                      colorScheme: 'dark',
-                    }}
+                    className="terminal-input border px-2 py-0.5 font-mono text-[11px] text-[var(--text-primary)]"
+                    style={{ colorScheme: 'dark' }}
                   />
                   <button
                     type="submit"
-                    style={{
-                      background: 'rgba(69,216,255,0.2)',
-                      border: '1px solid rgba(69,216,255,0.55)',
-                      borderRadius: 7,
-                      color: '#ffffff',
-                      fontSize: 11.5,
-                      fontWeight: 600,
-                      padding: '4px 10px',
-                      cursor: 'pointer',
-                    }}
+                    className="sb-chip px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-cyan-300"
                   >
                     Go
                   </button>
@@ -1933,78 +1354,56 @@ export function RegionDossierPanel({
             )}
           </div>
 
-          {/* ROW 2: INTERACTIVE 44-YEAR MASTER TIMELINE SCRUBBER (1982 -> TODAY) */}
+          {/* ROW 2: PRECISION 44-YEAR INSTRUMENT TIMELINE SCRUBBER (PRESENT ON LEFT -> 1982 ON RIGHT) */}
           {canQuery && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <div style={{ position: 'relative', height: 28, display: 'flex', alignItems: 'center' }}>
-                {/* Visual rail with archive era bands */}
+            <div className="flex flex-col gap-1">
+              <div className="relative h-6 flex items-center">
+                {/* Recessed matte instrument track */}
                 <div
-                  style={{
-                    position: 'absolute',
-                    left: 0,
-                    right: 0,
-                    height: 6,
-                    borderRadius: 999,
-                    background: 'rgba(142, 163, 191, 0.2)',
-                    overflow: 'hidden',
-                    pointerEvents: 'none',
-                  }}
+                  className="absolute left-0 right-0 h-[3px] pointer-events-none"
+                  style={{ background: 'rgba(var(--sb-line-rgb, 64, 160, 255), 0.24)' }}
                 >
-                  {/* Landsat 1982–present full span */}
+                  {/* Active single-accent progress bar (Present -> selected past year) */}
                   <div
+                    className="absolute top-0 bottom-0 left-0"
                     style={{
-                      position: 'absolute',
-                      inset: 0,
-                      background: 'linear-gradient(90deg, rgba(167,139,250,0.45), rgba(69,216,255,0.45))',
+                      width: `${pctForYear(clamp(activeYear, MIN_ARCHIVE_YEAR, maxYear))}%`,
+                      background: 'var(--sb-accent, #45d8ff)',
+                      opacity: 0.72,
                     }}
                   />
-                  {/* Sentinel-2 / Wayback HD high-res era (2014 -> now) */}
+                  {/* Subtle vertical tick at 2015 Sentinel-2 launch boundary */}
                   <div
+                    title="2015 — Sentinel-2 high-res era boundary"
+                    className="absolute top-[-3px] bottom-[-3px] w-[1px]"
                     style={{
-                      position: 'absolute',
-                      top: 0,
-                      bottom: 0,
-                      left: `${pctForYear(2014)}%`,
-                      right: 0,
-                      background: 'linear-gradient(90deg, rgba(69,216,255,0.78), rgba(44,245,160,0.85))',
+                      left: `${pctForYear(2015)}%`,
+                      background: 'rgba(var(--sb-accent-rgb, 69, 216, 255), 0.55)',
                     }}
                   />
                 </div>
 
-                {/* Live floating year badge while scrubbing */}
+                {/* Live year readout while dragging */}
                 {scrubYear !== null && (
                   <div
-                    style={{
-                      position: 'absolute',
-                      bottom: 26,
-                      left: `${pctForYear(scrubYear)}%`,
-                      transform: 'translateX(-50%)',
-                      background: '#45d8ff',
-                      color: '#03101d',
-                      fontSize: 11,
-                      fontWeight: 800,
-                      padding: '2px 8px',
-                      borderRadius: 6,
-                      pointerEvents: 'none',
-                      boxShadow: '0 4px 14px rgba(0,0,0,0.5)',
-                      whiteSpace: 'nowrap',
-                    }}
+                    className="sb-chip absolute bottom-6 -translate-x-1/2 px-2 py-0.5 font-mono text-[10.5px] font-bold text-cyan-200 pointer-events-none whitespace-nowrap"
+                    style={{ left: `${pctForYear(scrubYear)}%` }}
                   >
-                    {scrubYear >= maxYear ? 'Latest' : scrubYear}
+                    {scrubYear >= maxYear ? 'LATEST' : scrubYear}
                   </div>
                 )}
 
-                {/* Accessible 44-year scrubber input */}
                 <input
                   type="range"
-                  className="sb-tm-range"
-                  aria-label="Time travel year scrubber (1982 to present)"
-                  min={MIN_ARCHIVE_YEAR}
-                  max={maxYear}
-                  value={clamp(activeYear, MIN_ARCHIVE_YEAR, maxYear)}
-                  onChange={(e) => setScrubYear(Number(e.target.value))}
-                  onMouseUp={(e) => jumpToYear(Number(e.currentTarget.value))}
-                  onTouchEnd={(e) => jumpToYear(Number(e.currentTarget.value))}
+                  className="sb-tm-range relative w-full h-6 m-0 z-[2]"
+                  aria-label="Time travel year scrubber (present back to 1982)"
+                  aria-valuetext={activeYear >= maxYear ? 'Latest (Present)' : String(activeYear)}
+                  min={0}
+                  max={yearSpan}
+                  value={clamp(maxYear - activeYear, 0, yearSpan)}
+                  onChange={(e) => setScrubYear(yearFromOffset(Number(e.target.value)))}
+                  onMouseUp={(e) => jumpToYear(yearFromOffset(Number(e.currentTarget.value)))}
+                  onTouchEnd={(e) => jumpToYear(yearFromOffset(Number(e.currentTarget.value)))}
                   onKeyUp={(e) => {
                     if (
                       e.key === 'ArrowLeft' ||
@@ -2013,44 +1412,24 @@ export function RegionDossierPanel({
                       e.key === 'End' ||
                       e.key === 'Enter'
                     ) {
-                      jumpToYear(Number(e.currentTarget.value));
+                      jumpToYear(yearFromOffset(Number(e.currentTarget.value)));
                     }
-                  }}
-                  style={{
-                    position: 'relative',
-                    width: '100%',
-                    height: 24,
-                    margin: 0,
-                    zIndex: 2,
                   }}
                 />
               </div>
 
-              {/* Pixel-aligned linear decade / era milestone markers directly matching the slider thumb */}
-              <div
-                style={{
-                  position: 'relative',
-                  height: 22,
-                  width: '100%',
-                }}
-              >
+              {/* Pixel-aligned linear decade markers: LATEST (Present) on left -> 1982 on right */}
+              <div className="relative h-5 w-full font-mono">
                 <button
                   type="button"
-                  onClick={() => jumpToYear(1982)}
-                  style={{
-                    position: 'absolute',
-                    left: 0,
-                    top: 0,
-                    background: 'transparent',
-                    border: 'none',
-                    color: activeYear <= 1984 ? '#45d8ff' : '#8ea3bf',
-                    fontSize: 10.5,
-                    fontWeight: activeYear <= 1984 ? 700 : 500,
-                    cursor: 'pointer',
-                    padding: '1px 2px',
-                  }}
+                  onClick={() => runQuery({ clearDate: true })}
+                  className={`absolute left-0 top-0 px-2 text-[10px] font-bold uppercase tracking-[0.1em] border ${
+                    !dateInput
+                      ? 'text-cyan-200 border-cyan-500/50 bg-cyan-500/15'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] border-[var(--border-primary)] bg-transparent'
+                  }`}
                 >
-                  1982
+                  Latest
                 </button>
                 {timelineYears.map((yr) => {
                   const isNear = Math.abs(activeYear - yr) <= 1;
@@ -2059,22 +1438,13 @@ export function RegionDossierPanel({
                     <button
                       key={yr}
                       type="button"
-                      className={isMinor ? 'sb-tm-tick-minor' : undefined}
+                      className={`${isMinor ? 'sb-tm-tick-minor ' : ''}absolute top-0 -translate-x-1/2 px-1.5 text-[10px] tracking-[0.08em] border ${
+                        isNear
+                          ? 'text-cyan-200 font-bold border-cyan-500/45 bg-cyan-500/12'
+                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] border-transparent bg-transparent'
+                      }`}
+                      style={{ left: `${pctForYear(yr)}%` }}
                       onClick={() => jumpToYear(yr)}
-                      style={{
-                        position: 'absolute',
-                        left: `${pctForYear(yr)}%`,
-                        top: 0,
-                        transform: 'translateX(-50%)',
-                        background: isNear ? 'rgba(69,216,255,0.18)' : 'transparent',
-                        border: isNear ? '1px solid rgba(69,216,255,0.5)' : '1px solid transparent',
-                        borderRadius: 6,
-                        color: isNear ? '#7fe0ff' : '#8ea3bf',
-                        fontSize: 10.5,
-                        fontWeight: isNear ? 700 : 500,
-                        cursor: 'pointer',
-                        padding: '1px 6px',
-                      }}
                     >
                       {yr}
                     </button>
@@ -2082,30 +1452,20 @@ export function RegionDossierPanel({
                 })}
                 <button
                   type="button"
-                  onClick={() => runQuery({ clearDate: true })}
-                  style={{
-                    position: 'absolute',
-                    right: 0,
-                    top: 0,
-                    background: !dateInput ? 'rgba(44,245,160,0.18)' : 'rgba(255,255,255,0.06)',
-                    border: `1px solid ${!dateInput ? 'rgba(44,245,160,0.55)' : 'rgba(142,163,191,0.25)'}`,
-                    borderRadius: 6,
-                    color: !dateInput ? '#2cf5a0' : '#dbe7f7',
-                    fontSize: 10.5,
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    padding: '1px 8px',
-                  }}
+                  onClick={() => jumpToYear(1982)}
+                  className={`absolute right-0 top-0 px-1 text-[10px] tracking-[0.08em] bg-transparent border-0 ${
+                    activeYear <= 1984 ? 'text-cyan-300 font-bold' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
                 >
-                  Latest
+                  1982
                 </button>
               </div>
             </div>
           )}
 
-          {/* ROW 3: CHRONOLOGICAL PASS FILMSTRIP (OLDEST LEFT -> NEWEST RIGHT, ZERO NATIVE WHITE SCROLLBAR) */}
+          {/* ROW 3: PASS FILMSTRIP (PRESENT ON LEFT -> PAST ON RIGHT, ZERO WHITE SCROLLBAR) */}
           {hasMultiple && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => {
@@ -2115,37 +1475,15 @@ export function RegionDossierPanel({
                   }
                 }}
                 disabled={safeIdx === 0}
-                aria-label="Previous older pass"
-                title="Older pass (←)"
-                style={{
-                  width: 30,
-                  height: 30,
-                  borderRadius: 8,
-                  flexShrink: 0,
-                  background: 'rgba(255,255,255,0.05)',
-                  border: '1px solid rgba(142,163,191,0.22)',
-                  color: safeIdx === 0 ? '#4d5f78' : '#e8f1ff',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: safeIdx === 0 ? 'default' : 'pointer',
-                }}
+                aria-label="Newer pass"
+                title="Newer pass (←)"
+                className="sb-icon-btn border w-7 h-7 shrink-0 flex items-center justify-center text-[var(--text-primary)] hover:text-cyan-300 disabled:opacity-30"
               >
-                <ChevronLeft size={16} aria-hidden="true" />
+                <ChevronLeft size={14} aria-hidden="true" />
               </button>
 
-              <div
-                ref={stripRef}
-                className="sb-tm-strip"
-                style={{
-                  flex: 1,
-                  display: 'flex',
-                  gap: 6,
-                  overflowX: 'auto',
-                  padding: '2px 0',
-                }}
-              >
-                {chronologicalScenes.map((item, i) => {
+              <div ref={stripRef} className="sb-tm-strip flex-1 flex items-center gap-1.5 overflow-x-auto py-0.5">
+                {orderedScenes.map((item, i) => {
                   const active = i === safeIdx;
                   const shortLabel = formatHumanDate(item.datetime, true);
                   const isoLabel = item.datetime?.slice(0, 10) || `#${i + 1}`;
@@ -2159,34 +1497,13 @@ export function RegionDossierPanel({
                         setIdx(i);
                       }}
                       title={`${formatHumanDate(item.datetime)} (${isoLabel})${item.cloud_cover != null ? ` · ${item.cloud_cover.toFixed(0)}% cloud` : ''}`}
-                      style={{
-                        flexShrink: 0,
-                        background: active
-                          ? 'linear-gradient(135deg, rgba(69,216,255,0.26), rgba(30,155,255,0.18))'
-                          : 'rgba(255,255,255,0.04)',
-                        border: `1px solid ${active ? 'rgba(69,216,255,0.85)' : 'rgba(142,163,191,0.18)'}`,
-                        borderRadius: 8,
-                        color: active ? '#ffffff' : '#b0c0d6',
-                        fontSize: 11,
-                        fontWeight: active ? 700 : 500,
-                        padding: '5px 10px',
-                        cursor: 'pointer',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        whiteSpace: 'nowrap',
-                      }}
+                      className={`shrink-0 px-2.5 py-1 font-mono text-[10.5px] tracking-[0.06em] border whitespace-nowrap transition-colors ${
+                        active
+                          ? 'border-cyan-400/70 bg-cyan-500/15 text-cyan-100 font-bold'
+                          : 'border-[var(--border-primary)] bg-[rgba(var(--sb-bg-rgb),0.45)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-cyan-500/40'
+                      }`}
                     >
-                      <span
-                        style={{
-                          width: 6,
-                          height: 6,
-                          borderRadius: '50%',
-                          background: cloudColor(item.cloud_cover),
-                          flexShrink: 0,
-                        }}
-                      />
-                      <span>{shortLabel}</span>
+                      {shortLabel}
                     </button>
                   );
                 })}
@@ -2195,29 +1512,17 @@ export function RegionDossierPanel({
               <button
                 type="button"
                 onClick={() => {
-                  if (safeIdx < chronologicalScenes.length - 1) {
+                  if (safeIdx < orderedScenes.length - 1) {
                     setIsPlaying(false);
                     setIdx(safeIdx + 1);
                   }
                 }}
-                disabled={safeIdx === chronologicalScenes.length - 1}
-                aria-label="Next newer pass"
-                title="Newer pass (→)"
-                style={{
-                  width: 30,
-                  height: 30,
-                  borderRadius: 8,
-                  flexShrink: 0,
-                  background: 'rgba(255,255,255,0.05)',
-                  border: '1px solid rgba(142,163,191,0.22)',
-                  color: safeIdx === chronologicalScenes.length - 1 ? '#4d5f78' : '#e8f1ff',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: safeIdx === chronologicalScenes.length - 1 ? 'default' : 'pointer',
-                }}
+                disabled={safeIdx === orderedScenes.length - 1}
+                aria-label="Older pass"
+                title="Older pass (→)"
+                className="sb-icon-btn border w-7 h-7 shrink-0 flex items-center justify-center text-[var(--text-primary)] hover:text-cyan-300 disabled:opacity-30"
               >
-                <ChevronRight size={16} aria-hidden="true" />
+                <ChevronRight size={14} aria-hidden="true" />
               </button>
             </div>
           )}
