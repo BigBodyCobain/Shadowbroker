@@ -19,6 +19,7 @@ import type { SatelliteArchive, SatelliteQueryOptions } from '@/components/Mapli
 
 const STAC_SEARCH = 'https://planetarycomputer.microsoft.com/api/stac/v1/search';
 const PC_DATA_BBOX = 'https://planetarycomputer.microsoft.com/api/data/v1/item/bbox';
+const PHOTON_REVERSE = 'https://photon.komoot.io/reverse';
 const WAYBACK_CAPABILITIES =
   'https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/WMTS/1.0.0/WMTSCapabilities.xml';
 const WAYBACK_TILEMAP_BASE =
@@ -29,10 +30,81 @@ const WAYBACK_TILE_BASE =
 const CACHE_TTL_MS = 6 * 3600_000;
 const REQUEST_TIMEOUT_MS = 14_000;
 
+interface ResolvedPlace {
+  displayName: string;
+  localName: string;
+  state: string;
+  country: string;
+  description: string;
+}
+
 type Scene = Record<string, unknown>;
 const queryCache = new Map<string, { data: Scene; at: number }>();
+const placeCache = new Map<string, { data: ResolvedPlace | null; at: number }>();
 let waybackCatalogCache: { releases: Array<{ date: string; releaseId: number }>; at: number } | null = null;
 const SEARCHING: Scene = { found: false, searching: true };
+
+async function reverseGeocodePlace(
+  lat: number,
+  lng: number,
+  outerSignal?: AbortSignal,
+): Promise<ResolvedPlace | null> {
+  const key = `${lat.toFixed(2)}_${lng.toFixed(2)}`;
+  const cached = placeCache.get(key);
+  if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.data;
+
+  const controller = new AbortController();
+  const onOuterAbort = () => controller.abort();
+  if (outerSignal) {
+    if (outerSignal.aborted) return null;
+    outerSignal.addEventListener('abort', onOuterAbort, { once: true });
+  }
+  const timer = window.setTimeout(() => controller.abort(), 5000);
+  try {
+    const url = `${PHOTON_REVERSE}?lat=${lat.toFixed(5)}&lon=${lng.toFixed(5)}&limit=1`;
+    const res = await fetch(url, { signal: controller.signal, headers: { Accept: 'application/json' } });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      features?: Array<{ properties?: Record<string, unknown> }>;
+    };
+    const props = data.features?.[0]?.properties;
+    if (!props) {
+      placeCache.set(key, { data: null, at: Date.now() });
+      return null;
+    }
+    const str = (k: string) => (typeof props[k] === 'string' ? (props[k] as string).trim() : '');
+    const primary = str('city') || str('town') || str('village') || str('county') || str('name');
+    const state = str('state');
+    const country = str('country');
+    const parts: string[] = [];
+    for (const p of [primary, state, country]) {
+      if (p && !parts.some((e) => e.toLowerCase() === p.toLowerCase())) parts.push(p);
+    }
+    if (!parts.length) {
+      placeCache.set(key, { data: null, at: Date.now() });
+      return null;
+    }
+    const displayName = parts.slice(0, 3).join(', ');
+    const resolved: ResolvedPlace = {
+      displayName,
+      localName: displayName,
+      state,
+      country,
+      description: str('osm_value') || str('type') || '',
+    };
+    placeCache.set(key, { data: resolved, at: Date.now() });
+    if (placeCache.size > 200) {
+      const oldest = placeCache.keys().next().value;
+      if (oldest) placeCache.delete(oldest);
+    }
+    return resolved;
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+    if (outerSignal) outerSignal.removeEventListener('abort', onOuterAbort);
+  }
+}
 
 function defaultRadiusKm(collection: SatelliteArchive): number {
   if (collection === 'landsat-c2-l2') return 15;
@@ -543,14 +615,19 @@ async function fetchSatelliteArchive(
   }
 }
 
-function buildDossier(lat: number, lng: number, sentinel2: Scene): RegionDossier {
+function buildDossier(
+  lat: number,
+  lng: number,
+  sentinel2: Scene,
+  place?: ResolvedPlace | null,
+): RegionDossier {
   return {
     lat,
     lng,
     coordinates: { lat, lng },
-    location: { display_name: `${lat.toFixed(4)}, ${lng.toFixed(4)}` },
+    location: { display_name: place?.displayName || `${lat.toFixed(4)}, ${lng.toFixed(4)}` },
     country: {
-      name: '',
+      name: place?.country || '',
       official_name: '',
       leader: '',
       government_type: '',
@@ -563,7 +640,13 @@ function buildDossier(lat: number, lng: number, sentinel2: Scene): RegionDossier
       area_km2: 0,
       flag_emoji: '',
     },
-    local: { name: '', state: '', description: '', summary: '', thumbnail: '' },
+    local: {
+      name: place?.localName || '',
+      state: place?.state || '',
+      description: place?.description || '',
+      summary: '',
+      thumbnail: '',
+    },
     sentinel2,
   } as RegionDossier;
 }
@@ -576,6 +659,8 @@ export function useRegionDossier(
   const [regionDossierLoading, setRegionDossierLoading] = useState(false);
   const requestId = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
+  const placeAbortRef = useRef<AbortController | null>(null);
+  const placeRef = useRef<{ key: string; place: ResolvedPlace | null }>({ key: '', place: null });
 
   const queryRegionImagery = useCallback(
     async (lat: number, lng: number, opts: SatelliteQueryOptions = {}) => {
@@ -583,15 +668,18 @@ export function useRegionDossier(
       abortRef.current?.abort();
       const abort = new AbortController();
       abortRef.current = abort;
+      const coordKey = `${lat.toFixed(4)}_${lng.toFixed(4)}`;
+      const knownPlace = placeRef.current.key === coordKey ? placeRef.current.place : null;
       setRegionDossierLoading(true);
       setRegionDossier((prev) =>
         prev
           ? ({ ...prev, sentinel2: { ...(prev.sentinel2 || {}), searching: true } } as RegionDossier)
-          : buildDossier(lat, lng, SEARCHING),
+          : buildDossier(lat, lng, SEARCHING, knownPlace),
       );
       const sentinel2 = await fetchSatelliteArchive(lat, lng, opts, abort.signal);
       if (id !== requestId.current || abort.signal.aborted) return;
-      setRegionDossier(buildDossier(lat, lng, sentinel2));
+      const latestPlace = placeRef.current.key === coordKey ? placeRef.current.place : knownPlace;
+      setRegionDossier(buildDossier(lat, lng, sentinel2, latestPlace));
       setRegionDossierLoading(false);
     },
     [],
@@ -602,15 +690,32 @@ export function useRegionDossier(
       const { lat, lng } = coords;
       const id = ++requestId.current;
       abortRef.current?.abort();
+      placeAbortRef.current?.abort();
       const abort = new AbortController();
+      const placeAbort = new AbortController();
       abortRef.current = abort;
-      setSelectedEntity({ type: 'region_dossier', id: `${lat.toFixed(4)}_${lng.toFixed(4)}`, extra: coords });
-      setRegionDossier(buildDossier(lat, lng, SEARCHING));
+      placeAbortRef.current = placeAbort;
+      const coordKey = `${lat.toFixed(4)}_${lng.toFixed(4)}`;
+      placeRef.current = { key: coordKey, place: null };
+
+      setSelectedEntity({ type: 'region_dossier', id: coordKey, extra: coords });
+      setRegionDossier(buildDossier(lat, lng, SEARCHING, null));
       setRegionDossierLoading(true);
+
+      // Resolve city/region/country in parallel so the header shows real place context without blocking imagery
+      void reverseGeocodePlace(lat, lng, placeAbort.signal).then((place) => {
+        if (placeAbort.signal.aborted || placeRef.current.key !== coordKey || !place) return;
+        placeRef.current = { key: coordKey, place };
+        setRegionDossier((prev) => {
+          if (!prev) return prev;
+          return buildDossier(lat, lng, (prev.sentinel2 || SEARCHING) as Scene, place);
+        });
+      });
 
       const sentinel2 = await fetchSatelliteArchive(lat, lng, { collection: 'sentinel-2-l2a' }, abort.signal);
       if (id !== requestId.current || abort.signal.aborted) return;
-      setRegionDossier(buildDossier(lat, lng, sentinel2));
+      const resolvedPlace = placeRef.current.key === coordKey ? placeRef.current.place : null;
+      setRegionDossier(buildDossier(lat, lng, sentinel2, resolvedPlace));
       setRegionDossierLoading(false);
     },
     [setSelectedEntity],
@@ -620,6 +725,8 @@ export function useRegionDossier(
     if (selectedEntity?.type !== 'region_dossier') {
       ++requestId.current;
       abortRef.current?.abort();
+      placeAbortRef.current?.abort();
+      placeRef.current = { key: '', place: null };
       setRegionDossier(null);
       setRegionDossierLoading(false);
     }
