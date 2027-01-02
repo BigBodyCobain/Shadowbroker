@@ -29,6 +29,7 @@ function formatDossierTime(raw: unknown): string {
 import { computeNightPolygon, subsolarPoint } from '@/utils/solarTerminator';
 import { GLOBE_NIGHT_LAYER_ID, GlobeNightLayer } from '@/components/map/globeNightLayer';
 import { mapCanvasAttributes } from '@/components/map/canvasAttributes';
+import { useRebuildGuardedClick } from '@/components/map/hooks/useRebuildGuardedClick';
 import {
   buildBasemapStyle,
   applyBasemapPalette,
@@ -203,7 +204,7 @@ import {
   LabelDeclutter,
   TelegramOsintMarkers,
 } from '@/components/map/MapMarkers';
-import type { DashboardData, Flight, KiwiSDR, MaplibreViewerProps, Scanner, SelectedEntity, Ship, SigintSignal } from '@/types/dashboard';
+import type { DashboardData, Flight, KiwiSDR, MaplibreViewerProps, Scanner, Ship, SigintSignal } from '@/types/dashboard';
 import { useDataKeys } from '@/hooks/useDataStore';
 import { emitViewState, onRequest as onMapControlRequest } from '@/lib/mapControlBus';
 import { useInterpolation } from '@/components/map/hooks/useInterpolation';
@@ -538,15 +539,7 @@ const MaplibreViewer = ({
   // filters (globals.css), so the basemap itself always uses the navy palette.
   const isGlobe = projection === 'GLOBE';
   const previousProjectionRef = useRef(isGlobe);
-  const mapRebuildingRef = useRef(false);
-  if (previousProjectionRef.current !== isGlobe) mapRebuildingRef.current = true;
-  const onEntityClick = useCallback(
-    (entity: SelectedEntity | null) => {
-      if (entity === null && mapRebuildingRef.current) return;
-      onEntityClickProp(entity);
-    },
-    [onEntityClickProp],
-  );
+  const onEntityClick = useRebuildGuardedClick(isGlobe, onEntityClickProp);
   const ensureAltitudeLayerRef = useRef<((map: maplibregl.Map) => void) | null>(null);
   const basemapPalette = isGlobe ? ('globe' as const) : ('navy' as const);
   const { cartoApiKey, loaded: basemapConfigLoaded } = useBasemapConfig();
@@ -1304,7 +1297,6 @@ const MaplibreViewer = ({
 
   // Load Images into the Map Style once loaded
   const onMapLoad = useCallback((e: { target: maplibregl.Map }) => {
-    mapRebuildingRef.current = false;
     if (theme !== 'light') applyBasemapPalette(e.target, basemapPalette);
     initializeMap(e.target);
     syncGlobeSky(e.target, isGlobe);
