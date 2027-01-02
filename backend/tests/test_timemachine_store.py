@@ -105,7 +105,65 @@ def test_truncated_legacy_file_keeps_what_was_read_and_the_file(tmp_path):
     store = SnapshotStore(tmp_path, max_snapshots=20)
     migrated = store.migrate_legacy()
     assert 0 < migrated < 5
-    assert (tmp_path / "snapshots.json.gz").exists()
+    assert not (tmp_path / "snapshots.json.gz").exists()
+    assert (tmp_path / "snapshots.json.gz.damaged").exists()
+
+
+def test_damaged_legacy_file_is_not_imported_again_after_clearing(tmp_path):
+    text = json.dumps([_snap(n) for n in range(5)])
+    with gzip.open(tmp_path / "snapshots.json.gz", "wt", encoding="utf-8") as handle:
+        handle.write(text[: len(text) - 40])
+    first = SnapshotStore(tmp_path, max_snapshots=20)
+    first.migrate_legacy()
+    first.clear()
+    restarted = SnapshotStore(tmp_path, max_snapshots=20)
+    restarted.load()
+    assert restarted.migrate_legacy() == 0
+    assert len(restarted) == 0
+
+
+def _slow_legacy(store, after, action):
+    def reader(handle):
+        for index, snapshot in enumerate(iter_json_array(handle)):
+            yield snapshot
+            if index + 1 == after:
+                action()
+
+    return reader
+
+
+def test_clear_during_migration_stops_it_and_removes_the_old_file(tmp_path):
+    with gzip.open(tmp_path / "snapshots.json.gz", "wt", encoding="utf-8") as handle:
+        json.dump([_snap(n) for n in range(10)], handle)
+    store = SnapshotStore(tmp_path, max_snapshots=20)
+    with patch("services.timemachine_store.iter_json_array", _slow_legacy(store, 3, store.clear)):
+        store.migrate_legacy()
+    assert len(store) == 0
+    assert not list(tmp_path.glob("*.data.json.gz"))
+    assert not (tmp_path / "snapshots.json.gz").exists()
+
+
+def test_remove_before_during_migration_keeps_older_snapshots_out(tmp_path):
+    with gzip.open(tmp_path / "snapshots.json.gz", "wt", encoding="utf-8") as handle:
+        json.dump([_snap(n) for n in range(10)], handle)
+    store = SnapshotStore(tmp_path, max_snapshots=20)
+    cutoff = 1_700_000_000 + 6
+    with patch(
+        "services.timemachine_store.iter_json_array",
+        _slow_legacy(store, 3, lambda: store.remove_before(cutoff)),
+    ):
+        store.migrate_legacy()
+    assert [m["id"] for m in store.metas()] == ["snap-0006", "snap-0007", "snap-0008", "snap-0009"]
+
+
+def test_unreadable_index_file_keeps_its_data_file(tmp_path):
+    store = SnapshotStore(tmp_path, max_snapshots=10)
+    store.append(_snap(1))
+    store.append(_snap(2))
+    (tmp_path / "snap-0001.meta.json").write_bytes(b"{not json")
+    fresh = SnapshotStore(tmp_path, max_snapshots=10)
+    assert fresh.load() == 1
+    assert (tmp_path / "snap-0001.data.json.gz").exists()
 
 
 class _Client:

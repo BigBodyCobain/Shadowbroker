@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 _META_SUFFIX = ".meta.json"
 _DATA_SUFFIX = ".data.json.gz"
 _LEGACY_NAMES = ("snapshots.json.gz", "snapshots.json")
+_DAMAGED_SUFFIX = ".damaged"
 _CHUNK_CHARS = 4 * 1024 * 1024
 
 
@@ -75,6 +76,8 @@ class SnapshotStore:
         self._metas: list[dict[str, Any]] = []
         self._by_id: dict[str, dict[str, Any]] = {}
         self._keys: list[float] = []
+        self._generation = 0
+        self._floor = 0.0
 
     def __len__(self) -> int:
         with self._lock:
@@ -137,11 +140,12 @@ class SnapshotStore:
                     snapshot_id = meta["id"]
                 except (OSError, ValueError, KeyError):
                     logger.warning("Time Machine: skipping unreadable index file %s", path)
+                    committed.add(path.name[: -len(_META_SUFFIX)])
                     continue
+                committed.add(snapshot_id)
                 if not self._paths(snapshot_id)[1].exists():
                     continue
                 self._index(meta)
-                committed.add(snapshot_id)
             for path in self._directory.glob(f"*{_DATA_SUFFIX}"):
                 if path.name[: -len(_DATA_SUFFIX)] not in committed:
                     path.unlink(missing_ok=True)
@@ -200,6 +204,7 @@ class SnapshotStore:
 
     def remove_before(self, unix_ts: float) -> int:
         with self._lock:
+            self._floor = max(self._floor, unix_ts)
             doomed = [meta for meta in self._metas if float(meta.get("unix_ts") or 0) < unix_ts]
             for meta in doomed:
                 self._unindex(meta)
@@ -208,14 +213,35 @@ class SnapshotStore:
 
     def clear(self) -> int:
         with self._lock:
+            self._generation += 1
             doomed = list(self._metas)
             for meta in doomed:
                 self._unindex(meta)
                 self._delete_files(meta["id"])
+            for name in _LEGACY_NAMES:
+                (self._directory / name).unlink(missing_ok=True)
             return len(doomed)
+
+    def _append_migrated(self, snapshot: dict[str, Any], generation: int) -> bool | None:
+        with self._lock:
+            if generation != self._generation:
+                return None
+            if snapshot["id"] in self._by_id or float(snapshot.get("unix_ts") or 0) < self._floor:
+                return False
+            self.append(snapshot)
+            return True
+
+    def _set_aside_damaged(self, legacy: Path) -> None:
+        target = legacy.with_name(legacy.name + _DAMAGED_SUFFIX)
+        try:
+            os.replace(legacy, target)
+        except OSError as exc:
+            logger.warning("Time Machine: could not set aside %s: %s", legacy, exc)
 
     def migrate_legacy(self) -> int:
         migrated = 0
+        with self._lock:
+            generation = self._generation
         for name in _LEGACY_NAMES:
             legacy = self._directory / name
             if not legacy.exists():
@@ -226,13 +252,14 @@ class SnapshotStore:
                     for snapshot in iter_json_array(handle):
                         if not isinstance(snapshot, dict) or "id" not in snapshot:
                             continue
-                        with self._lock:
-                            if snapshot["id"] in self._by_id:
-                                continue
-                        self.append(snapshot)
-                        migrated += 1
-            except (OSError, ValueError) as exc:
+                        added = self._append_migrated(snapshot, generation)
+                        if added is None:
+                            logger.info("Time Machine: legacy migration stopped by a clear")
+                            return migrated
+                        migrated += int(added)
+            except (OSError, ValueError, EOFError) as exc:
                 logger.warning("Time Machine: legacy migration of %s stopped: %s", legacy, exc)
+                self._set_aside_damaged(legacy)
                 return migrated
             legacy.unlink(missing_ok=True)
             logger.info("Time Machine: migrated %d snapshots from %s", migrated, legacy)
