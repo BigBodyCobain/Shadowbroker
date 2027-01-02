@@ -1,6 +1,6 @@
 # Node 24 LTS. Node 20 is EOL and never got the CVE-2026-111497 Brotli fix,
 # which shipped in 24.22.1 (Node.js security release of 2026-10-21).
-FROM node:24.23.0-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54 AS base
+FROM node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS base
 
 FROM base AS deps
 RUN apk add --no-cache libc6-compat
