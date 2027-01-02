@@ -1471,16 +1471,15 @@ def _dispatch_command(cmd: str, args: dict[str, Any], access_tier: str = "full")
         return {"ok": True, "data": result}
 
     if cmd == "timemachine_list":
-        from routers.ai_intel import _snapshots, _snapshots_lock
+        from routers.ai_intel import _store
         from services.node_settings import read_node_settings
         tm_on = read_node_settings().get("timemachine_enabled", False)
-        with _snapshots_lock:
-            recent = [
-                {"id": s["id"], "timestamp": s["timestamp"],
-                 "format": s.get("format", "full"),
-                 "layers": s["layers"], "layer_counts": s["layer_counts"]}
-                for s in _snapshots[-20:]
-            ]
+        recent = [
+            {"id": s["id"], "timestamp": s["timestamp"],
+             "format": s.get("format", "full"),
+             "layers": s["layers"], "layer_counts": s["layer_counts"]}
+            for s in _store.metas()[-20:]
+        ]
         return {"ok": True, "data": recent, "enabled": tm_on,
                 "notice": None if tm_on else "Time Machine auto-snapshots are currently OFF. "
                 "The operator can enable them in Settings > Protocol. "
@@ -1490,13 +1489,8 @@ def _dispatch_command(cmd: str, args: dict[str, Any], access_tier: str = "full")
         snapshot_id = str(args.get("snapshot_id", "")).strip()
         if not snapshot_id:
             return {"ok": False, "detail": "snapshot_id required"}
-        from routers.ai_intel import _snapshots, _snapshots_lock, _expand_compressed_entity
-        with _snapshots_lock:
-            target = None
-            for snap in _snapshots:
-                if snap["id"] == snapshot_id:
-                    target = snap
-                    break
+        from routers.ai_intel import _store, _expand_compressed_entity
+        target = _store.get(snapshot_id)
         if target is None:
             return {"ok": False, "detail": f"snapshot '{snapshot_id}' not found"}
         data = target.get("data", {})

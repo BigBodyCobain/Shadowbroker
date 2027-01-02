@@ -794,17 +794,14 @@ async def ai_telemetry_summary(request: Request):
 # ---------------------------------------------------------------------------
 
 import copy
-import gzip
 import json
 import os
+import threading
 from datetime import datetime
 from pathlib import Path
-from threading import Lock as TMLock
+from services.timemachine_store import SnapshotStore
 
-# Snapshot storage
-_snapshots: list[dict] = []
-_snapshots_lock = TMLock()
-_snapshot_max = 1000  # max retained snapshots
+_snapshot_max = 1000
 
 # Configuration
 _timemachine_config: dict = {
@@ -960,64 +957,18 @@ def _compress_layer_data(layer: str, data) -> list | dict:
     return data
 
 
-def _load_snapshots():
-    """Load snapshots from disk on startup.
-
-    Reads gzipped format first (``snapshots.json.gz``).  Falls back to the
-    legacy uncompressed ``snapshots.json`` if the gzip file doesn't exist,
-    then migrates the data to gzip on next save.
-    """
-    global _snapshots
-    gz_file = _TM_DIR / "snapshots.json.gz"
-    legacy_file = _TM_DIR / "snapshots.json"
-
-    if gz_file.exists():
-        try:
-            with gzip.open(gz_file, "rt", encoding="utf-8") as f:
-                _snapshots = json.load(f)
-            logger.info("Time Machine: loaded %d snapshots from %s", len(_snapshots), gz_file)
-            return
-        except Exception as e:
-            logger.warning("Time Machine: failed to load gzip snapshots: %s", e)
-
-    if legacy_file.exists():
-        try:
-            with open(legacy_file, "r") as f:
-                _snapshots = json.load(f)
-            logger.info(
-                "Time Machine: loaded %d snapshots from legacy %s (will migrate to gzip on next save)",
-                len(_snapshots), legacy_file,
-            )
-        except Exception as e:
-            logger.warning("Time Machine: failed to load legacy snapshots: %s", e)
+_store = SnapshotStore(_TM_DIR, _snapshot_max)
+_store.load()
 
 
-def _save_snapshots_to_disk():
-    """Persist snapshots to disk as gzip-compressed JSON.
-
-    JSON compresses ~90% with gzip, cutting ~68 MB/day to ~5-8 MB/day.
-    Also removes the legacy uncompressed file if it exists.
-    """
+def _migrate_legacy_snapshots():
     try:
-        _TM_DIR.mkdir(parents=True, exist_ok=True)
-        gz_file = _TM_DIR / "snapshots.json.gz"
-        data = json.dumps(_snapshots[-_snapshot_max:], separators=(",", ":")).encode("utf-8")
-        with gzip.open(gz_file, "wb", compresslevel=6) as f:
-            f.write(data)
-        # Remove legacy uncompressed file after successful gzip write
-        legacy_file = _TM_DIR / "snapshots.json"
-        if legacy_file.exists():
-            try:
-                legacy_file.unlink()
-                logger.info("Time Machine: migrated to gzip, removed legacy snapshots.json")
-            except Exception:
-                pass  # not critical
+        _store.migrate_legacy()
     except Exception as e:
-        logger.warning("Time Machine: failed to save snapshots: %s", e)
+        logger.warning("Time Machine: legacy migration failed: %s", e)
 
 
-# Load on import
-_load_snapshots()
+threading.Thread(target=_migrate_legacy_snapshots, daemon=True, name="timemachine-migrate").start()
 
 
 # ---------------------------------------------------------------------------
@@ -1060,7 +1011,7 @@ def _take_snapshot_internal(
                 else:
                     snapshot_data[layer] = val
 
-    snapshot_id = f"snap-{now.strftime('%Y%m%d-%H%M%S')}-{len(_snapshots)}"
+    snapshot_id = _store.unique_id(f"snap-{now.strftime('%Y%m%d-%H%M%S')}-{len(_store)}")
     snapshot = {
         "id": snapshot_id,
         "timestamp": now.isoformat() + "Z",
@@ -1072,12 +1023,7 @@ def _take_snapshot_internal(
         "data": snapshot_data,
     }
 
-    with _snapshots_lock:
-        _snapshots.append(snapshot)
-        if len(_snapshots) > _snapshot_max:
-            _snapshots[:] = _snapshots[-_snapshot_max:]
-
-    _save_snapshots_to_disk()
+    _store.append(snapshot)
 
     return {
         "ok": True,
@@ -1116,29 +1062,26 @@ async def list_snapshots(
     """List available snapshots, optionally filtered by layer and time range.
     Returns metadata only (no full data) for fast listing."""
     results = []
-    with _snapshots_lock:
-        for snap in reversed(_snapshots):
-            # Time filters
-            ts = snap.get("unix_ts", 0)
-            if since and ts < since:
-                continue
-            if until and ts > until:
-                continue
-            # Layer filter
-            if layer and layer not in snap.get("layers", []):
-                continue
+    for snap in reversed(_store.metas()):
+        ts = snap.get("unix_ts", 0)
+        if since and ts < since:
+            continue
+        if until and ts > until:
+            continue
+        if layer and layer not in snap.get("layers", []):
+            continue
 
-            results.append({
-                "id": snap["id"],
-                "timestamp": snap["timestamp"],
-                "unix_ts": snap.get("unix_ts"),
-                "format": snap.get("format", "full"),
-                "layers": snap["layers"],
-                "layer_counts": snap["layer_counts"],
-                "profile": snap.get("profile"),
-            })
-            if len(results) >= limit:
-                break
+        results.append({
+            "id": snap["id"],
+            "timestamp": snap["timestamp"],
+            "unix_ts": snap.get("unix_ts"),
+            "format": snap.get("format", "full"),
+            "layers": snap["layers"],
+            "layer_counts": snap["layer_counts"],
+            "profile": snap.get("profile"),
+        })
+        if len(results) >= limit:
+            break
 
     return {"ok": True, "count": len(results), "snapshots": results}
 
@@ -1152,29 +1095,28 @@ async def get_snapshot(
 ):
     """Retrieve a specific snapshot's full data.
     Optional layer filter returns only that layer's data."""
-    with _snapshots_lock:
-        for snap in _snapshots:
-            if snap["id"] == snapshot_id:
-                if layer:
-                    data = snap.get("data", {}).get(layer)
-                    if data is None:
-                        raise HTTPException(404, f"Layer '{layer}' not in snapshot")
-                    return {
-                        "ok": True,
-                        "snapshot_id": snapshot_id,
-                        "timestamp": snap["timestamp"],
-                        "layer": layer,
-                        "count": len(data) if isinstance(data, list) else 1,
-                        "data": data,
-                    }
-                return {
-                    "ok": True,
-                    "snapshot_id": snapshot_id,
-                    "timestamp": snap["timestamp"],
-                    "layers": snap["layers"],
-                    "layer_counts": snap["layer_counts"],
-                    "data": snap.get("data", {}),
-                }
+    snap = await asyncio.to_thread(_store.get, snapshot_id)
+    if snap is not None:
+        if layer:
+            data = snap.get("data", {}).get(layer)
+            if data is None:
+                raise HTTPException(404, f"Layer '{layer}' not in snapshot")
+            return {
+                "ok": True,
+                "snapshot_id": snapshot_id,
+                "timestamp": snap["timestamp"],
+                "layer": layer,
+                "count": len(data) if isinstance(data, list) else 1,
+                "data": data,
+            }
+        return {
+            "ok": True,
+            "snapshot_id": snapshot_id,
+            "timestamp": snap["timestamp"],
+            "layers": snap["layers"],
+            "layer_counts": snap["layer_counts"],
+            "data": snap.get("data", {}),
+        }
     raise HTTPException(404, f"Snapshot '{snapshot_id}' not found")
 
 
@@ -1187,22 +1129,21 @@ async def timemachine_hourly_index(request: Request):
     cutoff = now.timestamp() - 24 * 3600
 
     hours: dict[int, dict] = {}
-    with _snapshots_lock:
-        for snap in reversed(_snapshots):
-            ts = snap.get("unix_ts", 0)
-            if ts < cutoff:
-                continue
-            snap_dt = datetime.utcfromtimestamp(ts)
-            h = snap_dt.hour
-            if h not in hours:
-                hours[h] = {
-                    "count": 0,
-                    "latest_id": snap["id"],
-                    "latest_ts": snap["timestamp"],
-                    "snapshot_ids": [],
-                }
-            hours[h]["count"] += 1
-            hours[h]["snapshot_ids"].append(snap["id"])
+    for snap in reversed(_store.metas()):
+        ts = snap.get("unix_ts", 0)
+        if ts < cutoff:
+            continue
+        snap_dt = datetime.utcfromtimestamp(ts)
+        h = snap_dt.hour
+        if h not in hours:
+            hours[h] = {
+                "count": 0,
+                "latest_id": snap["id"],
+                "latest_ts": snap["timestamp"],
+                "snapshot_ids": [],
+            }
+        hours[h]["count"] += 1
+        hours[h]["snapshot_ids"].append(snap["id"])
 
     return {"ok": True, "hours": hours}
 
@@ -1213,12 +1154,7 @@ async def timemachine_playback(request: Request, snapshot_id: str):
     """Load a snapshot's data in the same shape as /api/live-data/* for map rendering.
     Compressed snapshots are expanded with sensible defaults so map components
     can render them without modification."""
-    with _snapshots_lock:
-        target = None
-        for snap in _snapshots:
-            if snap["id"] == snapshot_id:
-                target = snap
-                break
+    target = await asyncio.to_thread(_store.get, snapshot_id)
     if target is None:
         raise HTTPException(404, f"Snapshot '{snapshot_id}' not found")
 
@@ -1283,17 +1219,11 @@ async def clear_snapshots(
     before: float = 0,
 ):
     """Clear snapshots. If 'before' unix timestamp provided, only clears older ones."""
-    with _snapshots_lock:
-        if before:
-            original = len(_snapshots)
-            _snapshots[:] = [s for s in _snapshots if s.get("unix_ts", 0) >= before]
-            removed = original - len(_snapshots)
-        else:
-            removed = len(_snapshots)
-            _snapshots.clear()
-
-    await asyncio.to_thread(_save_snapshots_to_disk)
-    return {"ok": True, "removed": removed, "remaining": len(_snapshots)}
+    if before:
+        removed = await asyncio.to_thread(_store.remove_before, before)
+    else:
+        removed = await asyncio.to_thread(_store.clear)
+    return {"ok": True, "removed": removed, "remaining": len(_store)}
 
 
 @router.get("/api/ai/timemachine/config", dependencies=[Depends(require_openclaw_or_local)])
@@ -1342,12 +1272,12 @@ async def diff_snapshots(
     snap_a_data = None
     snap_b_data = None
 
-    with _snapshots_lock:
-        for snap in _snapshots:
-            if snap["id"] == snapshot_a:
-                snap_a_data = snap.get("data", {}).get(layer, [])
-            if snap["id"] == snapshot_b:
-                snap_b_data = snap.get("data", {}).get(layer, [])
+    snap_a = await asyncio.to_thread(_store.get, snapshot_a)
+    snap_b = await asyncio.to_thread(_store.get, snapshot_b)
+    if snap_a is not None:
+        snap_a_data = snap_a.get("data", {}).get(layer, [])
+    if snap_b is not None:
+        snap_b_data = snap_b.get("data", {}).get(layer, [])
 
     if snap_a_data is None:
         raise HTTPException(404, f"Snapshot '{snapshot_a}' not found or missing layer '{layer}'")
