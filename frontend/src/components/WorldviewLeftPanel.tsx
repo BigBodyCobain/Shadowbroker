@@ -62,6 +62,7 @@ import SarModeChooserModal from './SarModeChooserModal';
 import { fetchSarModeBActive, storeSarChoice } from './sarModeStatus';
 import KiwiSdrConsentDialog from './ui/KiwiSdrConsentDialog';
 import { extractGtAlerts } from '@/lib/gtAlerts';
+import { addDays, daysBetween, todayUtc } from '@/lib/isoDay';
 import { malwareSourceLabel } from '@/lib/malwareFeedLabel';
 import {
   getDefaultLayerSectionExpanded,
@@ -918,17 +919,9 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
     }
     gibsIntervalRef.current = setInterval(() => {
       if (!gibsDate) return;
-      const d = new Date(gibsDate + 'T00:00:00');
-      d.setDate(d.getDate() + 1);
-      const yesterday = new Date();
-      yesterday.setDate(yesterday.getDate() - 1);
-      if (d > yesterday) {
-        const start = new Date();
-        start.setDate(start.getDate() - 30);
-        setGibsDate(start.toISOString().slice(0, 10));
-      } else {
-        setGibsDate(d.toISOString().slice(0, 10));
-      }
+      const next = addDays(gibsDate, 1);
+      const today = todayUtc();
+      setGibsDate(next < today ? next : addDays(today, -30));
     }, 1500);
     return () => {
       if (gibsIntervalRef.current) clearInterval(gibsIntervalRef.current);
@@ -2164,19 +2157,12 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
                                           min={0}
                                           max={29}
                                           value={(() => {
-                                            const yesterday = new Date();
-                                            yesterday.setDate(yesterday.getDate() - 1);
-                                            const selected = new Date(gibsDate + 'T00:00:00');
-                                            const diff = Math.round(
-                                              (yesterday.getTime() - selected.getTime()) / 86400000,
-                                            );
+                                            const diff = daysBetween(gibsDate, todayUtc()) - 1;
                                             return 29 - Math.max(0, Math.min(29, diff));
                                           })()}
                                           onChange={(e) => {
                                             const daysAgo = 29 - parseInt(e.target.value);
-                                            const d = new Date();
-                                            d.setDate(d.getDate() - 1 - daysAgo);
-                                            setGibsDate(d.toISOString().slice(0, 10));
+                                            setGibsDate(addDays(todayUtc(), -1 - daysAgo));
                                           }}
                                           className="flex-1 h-1 accent-cyan-500 cursor-pointer"
                                         />
@@ -2262,18 +2248,12 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
                                           min={0}
                                           max={29}
                                           value={(() => {
-                                            const today = new Date();
-                                            const selected = new Date(sentinelDate + 'T00:00:00');
-                                            const diff = Math.round(
-                                              (today.getTime() - selected.getTime()) / 86400000,
-                                            );
+                                            const diff = daysBetween(sentinelDate, todayUtc());
                                             return 29 - Math.max(0, Math.min(29, diff));
                                           })()}
                                           onChange={(e) => {
                                             const daysAgo = 29 - parseInt(e.target.value);
-                                            const d = new Date();
-                                            d.setDate(d.getDate() - daysAgo);
-                                            setSentinelDate(d.toISOString().slice(0, 10));
+                                            setSentinelDate(addDays(todayUtc(), -daysAgo));
                                           }}
                                           className="flex-1 h-1 accent-purple-500 cursor-pointer"
                                         />
