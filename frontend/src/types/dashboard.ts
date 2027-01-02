@@ -43,6 +43,7 @@ export interface FlightBase {
 export interface CommercialFlight extends FlightBase {
   type: 'commercial_flight';
   airline_code?: string;
+  airline_name?: string;
   supplemental_source?: string;
 }
 
