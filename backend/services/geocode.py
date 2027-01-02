@@ -166,6 +166,79 @@ def _reverse_geocode_offline(lat: float, lng: float) -> Dict[str, Any]:
         return {"label": "Unknown"}
 
 
+_PHOTON_TYPE_RANK = {
+    "country": 4,
+    "state": 8,
+    "county": 12,
+    "city": 16,
+    "district": 19,
+    "locality": 19,
+    "street": 26,
+    "house": 30,
+}
+
+
+def _search_photon(query: str, limit: int) -> List[Dict[str, Any]]:
+    """Fallback OpenStreetMap geocoder via Photon (komoot) for addresses, cities, and countries."""
+    params = urlencode({"q": query, "limit": str(limit), "lang": "en"})
+    url = f"https://photon.komoot.io/api/?{params}"
+    try:
+        res = fetch_with_curl(
+            url,
+            headers={"User-Agent": _nominatim_user_agent(), "Accept-Language": "en"},
+            timeout=6,
+        )
+    except Exception:
+        return []
+    if not res or res.status_code != 200:
+        return []
+    try:
+        features = (res.json() or {}).get("features") or []
+    except Exception:
+        return []
+
+    results: List[Dict[str, Any]] = []
+    for feat in features:
+        coords = (feat.get("geometry") or {}).get("coordinates") or []
+        if len(coords) < 2:
+            continue
+        try:
+            lng = float(coords[0])
+            lat = float(coords[1])
+        except (TypeError, ValueError):
+            continue
+        props = feat.get("properties") or {}
+        street_part = " ".join(
+            p for p in (props.get("housenumber"), props.get("street")) if p
+        ).strip()
+        parts: List[str] = []
+        for piece in (
+            props.get("name"),
+            street_part,
+            props.get("city") or props.get("town") or props.get("village"),
+            props.get("state"),
+            props.get("country"),
+        ):
+            if piece and str(piece) not in parts:
+                parts.append(str(piece))
+        label = ", ".join(parts) or query
+        entry: Dict[str, Any] = {"label": label, "lat": lat, "lng": lng}
+        extent = props.get("extent")
+        # Photon extent is [west, north, east, south]; Nominatim bbox is [south, north, west, east]
+        if isinstance(extent, list) and len(extent) == 4:
+            try:
+                west, north, east, south = [float(v) for v in extent]
+                entry["bbox"] = [str(south), str(north), str(west), str(east)]
+            except (TypeError, ValueError):
+                pass
+        ptype = str(props.get("type") or "").lower()
+        if ptype in _PHOTON_TYPE_RANK:
+            entry["place_rank"] = _PHOTON_TYPE_RANK[ptype]
+            entry["addresstype"] = ptype
+        results.append(entry)
+    return results
+
+
 def search_geocode(query: str, limit: int = 5, local_only: bool = False) -> List[Dict[str, Any]]:
     q = query.strip()
     if not q:
@@ -180,8 +253,10 @@ def search_geocode(query: str, limit: int = 5, local_only: bool = False) -> List
         _set_cache(key, results)
         return results
 
-    params = urlencode({"q": q, "format": "jsonv2", "limit": str(limit)})
+    params = urlencode({"q": q, "format": "jsonv2", "addressdetails": "1", "limit": str(limit)})
     url = f"https://nominatim.openstreetmap.org/search?{params}"
+    results: List[Dict[str, Any]] = []
+    nominatim_ok = False
     try:
         res = fetch_with_curl(
             url,
@@ -191,19 +266,8 @@ def search_geocode(query: str, limit: int = 5, local_only: bool = False) -> List
             },
             timeout=6,
         )
-    except Exception:
-        # Intentionally no silent airport-name fallback. Callers that
-        # want offline results should pass ``local_only=True``; anything
-        # else means we return an empty list so the caller can decide
-        # whether to retry or propagate the failure. The old behaviour
-        # of falling through to _search_local_fallback silently poisoned
-        # every downstream cache with airport coordinates for any query.
-        _set_cache(key, [])
-        return []
-
-    results: List[Dict[str, Any]] = []
-    if res and res.status_code == 200:
-        try:
+        if res and res.status_code == 200:
+            nominatim_ok = True
             data = res.json() or []
             for item in data:
                 try:
@@ -224,12 +288,16 @@ def search_geocode(query: str, limit: int = 5, local_only: bool = False) -> List
                 if item.get("addresstype"):
                     entry["addresstype"] = str(item["addresstype"])
                 results.append(entry)
-        except Exception:
-            results = []
+    except Exception:
+        results = []
 
-    # No silent airport-name fallback on empty results either — same
-    # reason as above. Empty means empty.
-    _set_cache(key, results)
+    if not results:
+        results = _search_photon(q, limit)
+
+    # Only cache positive hits or confirmed Nominatim empty responses — never
+    # poison the cache for 15 minutes on transient upstream failures.
+    if results or nominatim_ok:
+        _set_cache(key, results)
     return results
 
 

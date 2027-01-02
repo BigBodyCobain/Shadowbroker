@@ -172,6 +172,15 @@ _SECRET_VARS = [
     "AISHUB_USERNAME",
     "OPENSKY_CLIENT_ID",
     "OPENSKY_CLIENT_SECRET",
+    "AIRFRAMES_API_KEY",
+    "AVIOADSB_API_KEY",
+    "AIRPLANES_LIVE_API_KEY",
+    "ADSB_LOL_API_KEY",
+    "SWIM_JMS_URL",
+    "SWIM_MESSAGE_VPN",
+    "SWIM_QUEUE_NAME",
+    "SWIM_USERNAME",
+    "SWIM_PASSWORD",
     "LTA_ACCOUNT_KEY",
     "CORS_ORIGINS",
     "ADMIN_KEY",
@@ -2829,6 +2838,14 @@ async def lifespan(app: FastAPI):
         # begins accumulating live vessel data via WebSocket in the background.
         start_ais_stream()
 
+        # Start optional FAA SWIM SCDS (TFMS) oceanic flight stream if configured.
+        try:
+            from services.fetchers.swim_tfms import start_swim_stream
+
+            start_swim_stream()
+        except Exception as e:
+            logger.warning(f"FAA SWIM TFMS stream startup skipped: {e}")
+
         # Carrier tracker runs its own initial update_carrier_positions() internally
         # in _scheduler_loop, so we do NOT call it again in the preload thread.
         start_carrier_tracker()
@@ -2973,6 +2990,12 @@ async def lifespan(app: FastAPI):
         # Shutdown: Stop all background services
         _NODE_SYNC_STOP.set()
         stop_ais_stream()
+        try:
+            from services.fetchers.swim_tfms import stop_swim_stream
+
+            stop_swim_stream()
+        except Exception:
+            pass
         stop_scheduler()
         stop_carrier_tracker()
         try:
@@ -3205,7 +3228,9 @@ async def private_plane_http_exception_handler(request: Request, exc: StarletteH
 
 from fastapi.middleware.gzip import GZipMiddleware
 
-app.add_middleware(GZipMiddleware, minimum_size=1000)
+# Level 9 (the default) costs about 2.5 times the CPU of level 4 on live-data
+# bodies to save about 12% in size, and it runs on the event loop.
+app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=4)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_build_cors_origins(),
@@ -9287,9 +9312,32 @@ def api_sentinel2_search(
     request: Request,
     lat: float = Query(..., ge=-90, le=90),
     lng: float = Query(..., ge=-180, le=180),
+    collection: str | None = Query(None, pattern=r"^(sentinel-2-l2a|landsat-c2-l2|wayback|naip)$"),
+    date: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    max_cloud: int | None = Query(None, ge=0, le=100),
+    radius_km: float | None = Query(None, ge=0.5, le=100.0),
+    limit: int | None = Query(None, ge=1, le=24),
 ):
-    """Search for latest Sentinel-2 imagery at a point. Sync for threadpool execution."""
-    return search_sentinel2_scene(lat, lng)
+    """Search multi-decade open satellite imagery (Sentinel-2, Landsat 1982+, Wayback HD, NAIP)."""
+    if date is not None:
+        from datetime import date as _date
+
+        try:
+            _date.fromisoformat(date)
+        except ValueError as exc:
+            raise HTTPException(422, f"Invalid calendar date: {date}") from exc
+    opts = {
+        k: v
+        for k, v in (
+            ("collection", collection),
+            ("date", date),
+            ("max_cloud", max_cloud),
+            ("radius_km", radius_km),
+            ("limit", limit),
+        )
+        if v is not None
+    }
+    return search_sentinel2_scene(lat, lng, **opts)
 
 
 # Server-side token cache for tile requests (avoids re-auth on every tile)

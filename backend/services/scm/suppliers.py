@@ -1,6 +1,7 @@
 """SCM supplier risk overlay (Osiris port, uses in-memory dashboard data)."""
 from __future__ import annotations
 
+import heapq
 import math
 from datetime import datetime, timezone
 from typing import Any
@@ -86,7 +87,10 @@ def build_scm_payload() -> dict[str, Any]:
     earthquakes = refs.get("earthquakes") or []
     _apply_seismic_threats(suppliers, earthquakes)
 
-    fires = refs.get("firms_fires") or []
+    # The strongest only: the list also holds every faint heat spot around Taiwan.
+    # Live satellites place a fire too roughly, and rate its power on another scale.
+    precise = [f for f in refs.get("firms_fires") or [] if not f.get("live")]
+    fires = heapq.nlargest(5000, precise, key=lambda f: f.get("frp") or 0)
     for sup in suppliers:
         count = 0
         for fire in fires:

@@ -5,6 +5,8 @@ import {
   buildCctvGeoJSON,
   buildKiwisdrGeoJSON,
   buildFirmsGeoJSON,
+  formatFireAge,
+  formatFireTime,
   buildInternetOutagesGeoJSON,
   buildDataCentersGeoJSON,
   buildGdeltGeoJSON,
@@ -193,6 +195,45 @@ describe('buildKiwisdrGeoJSON', () => {
 // ─── FIRMS Fires ────────────────────────────────────────────────────────────
 
 describe('buildFirmsGeoJSON', () => {
+  it('sets routine heat apart from new heat', () => {
+    const fire = { lat: 31, lng: 49.6, frp: 150, brightness: 330, confidence: 'nominal', daynight: 'N', acq_date: '2027-01-01', acq_time: '2316' };
+    const icons = buildFirmsGeoJSON([
+      { ...fire, earlier_days: 3 },
+      { ...fire, earlier_days: 2 },
+      fire,
+    ])!.features.map((f) => [f.properties?.iconId, f.properties?.fresh]);
+    expect(icons).toEqual([['fire-routine', 0], ['fire-darkred', 1], ['fire-darkred', 1]]);
+  });
+
+  it('rings only new heat from the last three hours, where the history is known', () => {
+    const now = Date.parse('2027-01-02T02:16:00Z');
+    const fire = { lat: 35.7, lng: 50.9, frp: 14, brightness: 330, confidence: '64%', daynight: 'N', acq_date: '2027-01-01', acq_time: '2316' };
+    const icons = buildFirmsGeoJSON(
+      [
+        { ...fire, earlier_days: 0 },
+        { ...fire, earlier_days: 0, acq_time: '2315' },
+        { ...fire, earlier_days: 7 },
+        fire,
+      ],
+      now,
+    )!.features.map((f) => f.properties?.iconId);
+    expect(icons).toEqual(['fire-burning', 'fire-orange', 'fire-routine', 'fire-orange']);
+  });
+
+  it('says how long ago a fire was seen', () => {
+    const now = Date.parse('2027-01-02T00:16:00Z');
+    expect(formatFireAge('2027-01-02', '0', now)).toBe('16 min ago');
+    expect(formatFireAge('2027-01-01', '1916', now)).toBe('5 h ago');
+    expect(formatFireAge('', '', now)).toBe('unknown');
+  });
+
+  it('reads the UTC pass time, padded or not', () => {
+    const at = (time: string) => formatFireTime('2027-01-01', time);
+    expect(at('15')).toBe(at('0015'));
+    expect(at('0015')).not.toBe(at('1500'));
+    expect(formatFireTime('', '')).toBe('unknown');
+  });
+
   it('returns null for empty input', () => {
     expect(buildFirmsGeoJSON(undefined)).toBeNull();
   });

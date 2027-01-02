@@ -16,6 +16,7 @@ import DatalinkMessagesBlock from '@/components/DatalinkMessagesBlock';
 import { lookupShodanHost } from '@/lib/shodanClient';
 import { newsTitleAction } from '@/lib/newsArticles';
 import type { ShodanHost } from '@/types/shodan';
+import { resolveAcTypeWiki } from '@/lib/aircraftTypeWiki';
 import ExternalImage from '@/components/ExternalImage';
 
 // Format time from pubish string "Tue, 24 Feb 2026 15:30:00 GMT" to "15:30"
@@ -119,91 +120,6 @@ const AIRCRAFT_WIKI: Record<string, string> = {
     IL76: 'Ilyushin Il-76', IL96: 'Ilyushin Il-96',
     A400: 'Airbus A400M Atlas', C295: 'Airbus C-295',
 };
-
-/**
- * Maps plane_alert_db `ac_type` substrings → correct Wikipedia article titles.
- * The ac_type field often includes variant suffixes (e.g. "KC-135R", "F-16AM")
- * that don't correspond to Wikipedia article names. Checked in order — first match wins.
- */
-const AC_TYPE_WIKI_OVERRIDES: [RegExp, string][] = [
-    // US Fighters & Attack
-    [/F-?22/i, 'Lockheed Martin F-22 Raptor'],
-    [/F-?35/i, 'Lockheed Martin F-35 Lightning II'],
-    [/F-?16/i, 'General Dynamics F-16 Fighting Falcon'],
-    [/F-?15E/i, 'McDonnell Douglas F-15E Strike Eagle'],
-    [/F-?15/i, 'McDonnell Douglas F-15 Eagle'],
-    [/F.?\/A.?18/i, 'Boeing F/A-18E/F Super Hornet'],
-    [/F-?18/i, 'Boeing F/A-18E/F Super Hornet'],
-    [/A-?10/i, 'Fairchild Republic A-10 Thunderbolt II'],
-    // US Bombers
-    [/B-?52/i, 'Boeing B-52 Stratofortress'],
-    [/B-?1B|B-?1\b/i, 'Rockwell B-1 Lancer'],
-    [/B-?2\b/i, 'Northrop Grumman B-2 Spirit'],
-    [/B-?21/i, 'Northrop Grumman B-21 Raider'],
-    // US Tankers & Transport
-    [/KC-?135/i, 'Boeing KC-135 Stratotanker'],
-    [/KC-?46/i, 'Boeing KC-46 Pegasus'],
-    [/KC-?10/i, 'McDonnell Douglas KC-10 Extender'],
-    [/C-?17/i, 'Boeing C-17 Globemaster III'],
-    [/C-?130J/i, 'Lockheed Martin C-130J Super Hercules'],
-    [/C-?130/i, 'Lockheed C-130 Hercules'],
-    [/C-?5/i, 'Lockheed C-5 Galaxy'],
-    [/V-?22/i, 'Bell Boeing V-22 Osprey'],
-    // US ISR & Special
-    [/P-?8/i, 'Boeing P-8 Poseidon'],
-    [/E-?3/i, 'Boeing E-3 Sentry'],
-    [/E-?6/i, 'Boeing E-6 Mercury'],
-    [/E-?4/i, 'Boeing E-4'],
-    [/E-?8|Joint.?STARS/i, 'Northrop Grumman E-8 Joint STARS'],
-    [/RC-?135/i, 'Boeing RC-135'],
-    [/EP-?3/i, 'Lockheed EP-3'],
-    [/P-?3/i, 'Lockheed P-3 Orion'],
-    [/U-?2/i, 'Lockheed U-2'],
-    [/RQ-?4|Global.?Hawk/i, 'Northrop Grumman RQ-4 Global Hawk'],
-    [/MQ-?9|Reaper/i, 'General Atomics MQ-9 Reaper'],
-    [/MQ-?4C|Triton/i, 'Northrop Grumman MQ-4C Triton'],
-    // US Helicopters
-    [/AH-?64|Apache/i, 'Boeing AH-64 Apache'],
-    [/CH-?47|Chinook/i, 'Boeing CH-47 Chinook'],
-    [/UH-?60|Black.?Hawk/i, 'Sikorsky UH-60 Black Hawk'],
-    [/SH-?60|MH-?60|Seahawk/i, 'Sikorsky SH-60 Seahawk'],
-    // NATO / Allied
-    [/Eurofighter|Typhoon/i, 'Eurofighter Typhoon'],
-    [/Rafale/i, 'Dassault Rafale'],
-    [/Tornado/i, 'Panavia Tornado'],
-    [/Gripen/i, 'Saab JAS 39 Gripen'],
-    [/A400M/i, 'Airbus A400M Atlas'],
-    [/A330\s*MRTT|Voyager/i, 'Airbus A330 MRTT'],
-    [/Hawk\s*T/i, 'BAE Systems Hawk'],
-    // Russian
-    [/Su-?57/i, 'Sukhoi Su-57'],
-    [/Su-?35/i, 'Sukhoi Su-35'],
-    [/Su-?34/i, 'Sukhoi Su-34'],
-    [/Su-?30/i, 'Sukhoi Su-30'],
-    [/Su-?27/i, 'Sukhoi Su-27'],
-    [/Su-?25/i, 'Sukhoi Su-25'],
-    [/MiG-?31/i, 'Mikoyan MiG-31'],
-    [/MiG-?29/i, 'Mikoyan MiG-29'],
-    [/Tu-?160/i, 'Tupolev Tu-160'],
-    [/Tu-?95/i, 'Tupolev Tu-95'],
-    [/Tu-?22M/i, 'Tupolev Tu-22M'],
-    [/Il-?76/i, 'Ilyushin Il-76'],
-    [/Il-?78/i, 'Ilyushin Il-78'],
-    [/A-?50\b/i, 'Beriev A-50'],
-    // Chinese
-    [/J-?20/i, 'Chengdu J-20'],
-    [/J-?16/i, 'Shenyang J-16'],
-    [/J-?10/i, 'Chengdu J-10'],
-    [/Y-?20/i, 'Xi\'an Y-20'],
-];
-
-/** Resolve a plane_alert_db ac_type string to a Wikipedia article title. */
-function resolveAcTypeWiki(acType: string): string | null {
-    for (const [pattern, wikiTitle] of AC_TYPE_WIKI_OVERRIDES) {
-        if (pattern.test(acType)) return wikiTitle;
-    }
-    return null;
-}
 
 function resolveAircraftWikiTitle(model: string | undefined): string | null {
     if (!model) return null;
@@ -1002,6 +918,7 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
             const flightForEmissions = withSelectedTrail(flight);
             const callsign = flight.callsign || "UNKNOWN";
             let airline = "UNKNOWN";
+            let airlineHasArticle = false;
             const isPrivateFlight = selectedEntity.type === 'private_flight' || selectedEntity.type === 'private_jet';
             const aircraftWikiTitle = resolveAircraftWikiTitle(flight.model);
             const aircraftModelWikiUrl = aircraftWikiTitle
@@ -1020,21 +937,9 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
                 airline = "PRIVATE JET";
             } else if (selectedEntity.type === 'private_flight') {
                 airline = "PRIVATE / GA";
-            } else if ('airline_code' in flight && flight.airline_code) {
-                // Use the airline code resolved from adsb.lol routeset API
-                const codeMap: Record<string, string> = {
-                    "UAL": "United Airlines", "DAL": "Delta Air Lines", "SWA": "Southwest Airlines",
-                    "AAL": "American Airlines", "BAW": "British Airways", "AFR": "Air France",
-                    "JBU": "JetBlue Airways", "NKS": "Spirit Airlines", "THY": "Turkish Airlines",
-                    "UAE": "Emirates", "QFA": "Qantas", "ACA": "Air Canada",
-                    "FFT": "Frontier Airlines", "WJA": "WestJet", "RPA": "Republic Airways",
-                    "SKW": "SkyWest Airlines", "ENY": "Envoy Air", "ASA": "Alaska Airlines",
-                    "HAL": "Hawaiian Airlines", "DLH": "Lufthansa", "KLM": "KLM",
-                    "EZY": "EasyJet", "RYR": "Ryanair", "SIA": "Singapore Airlines",
-                    "CPA": "Cathay Pacific", "ANA": "All Nippon Airways", "JAL": "Japan Airlines",
-                    "QTR": "Qatar Airways", "ETD": "Etihad Airways", "SAS": "SAS Scandinavian"
-                };
-                airline = codeMap[flight.airline_code] || flight.airline_code;
+            } else if ('airline_name' in flight && flight.airline_name) {
+                airline = flight.airline_name;
+                airlineHasArticle = flight.airline_name !== flight.airline_code;
             } else if (callsign !== "UNKNOWN") {
                 airline = "COMMERCIAL FLIGHT";
             }
@@ -1054,9 +959,21 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
                     </div>
 
                     <div className="p-4 flex flex-col gap-3">
+                        {flight.estimated && (
+                            <div className="px-2.5 py-1.5 bg-amber-950/50 border border-amber-500/40 text-amber-300 text-[10px] leading-snug">
+                                <div className="font-bold tracking-wider">EST. OCEANIC POSITION</div>
+                                <div className="text-amber-200/80 mt-0.5">
+                                    Projected along great-circle route from last radar fix
+                                    {typeof flight.last_real_ts === 'number'
+                                        ? ` (${Math.max(1, Math.round((Date.now() / 1000 - flight.last_real_ts) / 60))}m ago)`
+                                        : ''}
+                                    ; resumes live tracking automatically in coverage.
+                                </div>
+                            </div>
+                        )}
                         <div className="flex justify-between items-center border-b border-[var(--border-primary)] pb-2">
                             <span className="text-[var(--text-muted)] text-[10px]">OPERATOR</span>
-                            {!isPrivateFlight && selectedEntity.type !== 'military_flight' && airline && airline !== 'COMMERCIAL FLIGHT' && airline !== 'UNKNOWN' ? (
+                            {airlineHasArticle ? (
                                 <a
                                     href={`https://en.wikipedia.org/wiki/${encodeURIComponent(airline.replace(/ /g, '_'))}`}
                                     target="_blank"
@@ -1069,8 +986,7 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
                                 <span className="text-[var(--text-primary)] text-xs font-bold">{airline}</span>
                             )}
                         </div>
-                        {/* Commercial: Airline company Wikipedia image */}
-                        {!isPrivateFlight && selectedEntity.type !== 'military_flight' && airline && airline !== 'COMMERCIAL FLIGHT' && airline !== 'UNKNOWN' && (
+                        {airlineHasArticle && (
                             <div className="border-b border-[var(--border-primary)] pb-2">
                                 <WikiImage
                                     wikiUrl={`https://en.wikipedia.org/wiki/${encodeURIComponent(airline.replace(/ /g, '_'))}`}
@@ -1209,6 +1125,12 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
                             <span className="text-[var(--text-muted)] text-[10px]">ROUTE</span>
                             <span className="text-cyan-400 text-xs font-bold">{flight.origin_name !== "UNKNOWN" ? `[${flight.origin_name}] → [${flight.dest_name}]` : "UNKNOWN"}</span>
                         </div>
+                        {flight.source && (
+                            <div className="flex justify-between items-center border-b border-[var(--border-primary)] pb-2">
+                                <span className="text-[var(--text-muted)] text-[10px]">TELEMETRY</span>
+                                <span className={`text-xs font-bold ${flight.estimated ? 'text-amber-300' : 'text-[var(--text-primary)]'}`}>{flight.source}</span>
+                            </div>
+                        )}
                         <EmissionsEstimateBlock flight={flightForEmissions} />
                         {flight.icao24 && (
                             <div className="flex justify-between items-center border-b border-[var(--border-primary)] pb-2">

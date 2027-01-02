@@ -288,6 +288,14 @@ export function globeSunLight(date: Date = new Date()): LightSpecification {
 
 export function syncGlobeSky(map: MaplibreMap, globe: boolean): void {
   try {
+    // Reinforce projection after async style loads or switches so globe mode never falls back to flat.
+    const targetProjection = globe ? 'globe' : 'mercator';
+    if (
+      typeof map.setProjection === 'function' &&
+      map.getProjection?.()?.type !== targetProjection
+    ) {
+      map.setProjection({ type: targetProjection });
+    }
     // setSky throws while a new style is still parsing; the next styledata event retries.
     // (isStyleLoaded() is no guard here: it stays false while any tile is in flight.)
     const current = map.getSky();
@@ -303,5 +311,32 @@ export function syncGlobeSky(map: MaplibreMap, globe: boolean): void {
     }
   } catch {
     /* style mid-reload */
+  }
+}
+
+export interface WebglRecoveryOptions {
+  isGlobe: boolean;
+  theme: string;
+  basemapPalette: BasemapPalette;
+  customLayerIds: readonly string[];
+  ensureCustomLayers?: (map: MaplibreMap) => void;
+}
+
+/**
+ * Recover MapLibre + custom 3D globe WebGL layers after a `webglcontextrestored` event
+ * (e.g. Edge/Windows GPU sleep or driver reset). Removes stale custom layers so MapLibre
+ * invokes `onAdd(map, restoredGl)` and recompiles shaders/VAOs without losing feed state.
+ */
+export function recoverMapWebglContext(map: MaplibreMap, opts: WebglRecoveryOptions): void {
+  try {
+    for (const layerId of opts.customLayerIds) {
+      if (map.getLayer(layerId)) map.removeLayer(layerId);
+    }
+    if (opts.theme !== 'light') applyBasemapPalette(map, opts.basemapPalette);
+    syncGlobeSky(map, opts.isGlobe);
+    opts.ensureCustomLayers?.(map);
+    map.triggerRepaint?.();
+  } catch {
+    /* style mid-reload or context unavailable */
   }
 }

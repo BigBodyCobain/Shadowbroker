@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   AltitudeObjectsLayer,
   buildLodMesh,
@@ -29,7 +29,17 @@ const pt = (lng: number, lat: number, properties: Record<string, unknown>): GeoJ
   geometry: { type: 'Point', coordinates: [lng, lat] },
 });
 
+const loadedAtMs = Date.now();
+
 describe('altitudeObjectsLayer', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: loadedAtMs });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('places satellites at their orbit height, ISS on the station model', () => {
     const objs = satelliteObjects(
       fc([

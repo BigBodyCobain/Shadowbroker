@@ -14,7 +14,6 @@ import {
 } from 'lucide-react';
 import AdvancedFilterModal from './AdvancedFilterModal';
 import { useDataKeys } from '@/hooks/useDataStore';
-import { airlineNames } from '../lib/airlineCodes';
 import { useTranslation } from '@/i18n';
 import { trackedCategories, trackedOperators } from '../lib/trackedData';
 import type { ActiveLayers } from '@/types/dashboard';
@@ -82,18 +81,27 @@ const FilterPanel = React.memo(function FilterPanel({
     return Array.from(airlines).sort();
   }, [data?.commercial_flights]);
 
+  const airlineNameByCode = useMemo(() => {
+    const names: Record<string, string> = {};
+    for (const f of data?.commercial_flights || []) {
+      const code = f.airline_code?.trim();
+      if (code && f.airline_name && !(code in names)) names[code] = f.airline_name;
+    }
+    return names;
+  }, [data?.commercial_flights]);
+
   const airlineLabels = useMemo(() => {
     const labels: Record<string, string> = {};
     for (const code of uniqueAirlines) {
-      const name = airlineNames[code];
-      if (name) {
+      const name = airlineNameByCode[code];
+      if (name && name !== code) {
         labels[code] = `${code} - ${name}`;
       } else {
         labels[code] = code;
       }
     }
     return labels;
-  }, [uniqueAirlines]);
+  }, [uniqueAirlines, airlineNameByCode]);
 
   // Private: callsigns + aircraft types
   const uniquePrivateCallsigns = useMemo(() => {

@@ -10,19 +10,21 @@ import {
   boundsForPlaceRank,
   type Bounds,
 } from '@/lib/mapZoom';
+import { classifyPlace, type PlaceCategory } from '@/lib/placeSearch';
 
 type LocateResult = {
   label: string;
   lat: number;
   lng: number;
+  category: PlaceCategory;
   bounds?: Bounds;
 };
 
-/* ── LOCATE BAR ── coordinate / place-name search above bottom status bar ── */
+/* ── LOCATE BAR ── coordinate / address / country search above bottom status bar ── */
 export function LocateBar({ onLocate, onOpenChange }: { onLocate: (lat: number, lng: number, bounds?: Bounds) => void; onOpenChange?: (open: boolean) => void }) {
   const [open, setOpen] = useState(false);
 
-  useEffect(() => { onOpenChange?.(open); }, [open]);
+  useEffect(() => { onOpenChange?.(open); }, [open, onOpenChange]);
   const [value, setValue] = useState('');
   const [results, setResults] = useState<LocateResult[]>([]);
   const [loading, setLoading] = useState(false);
@@ -35,6 +37,13 @@ export function LocateBar({ onLocate, onOpenChange }: { onLocate: (lat: number, 
   useEffect(() => {
     if (open) inputRef.current?.focus();
   }, [open]);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+      if (searchAbortRef.current) searchAbortRef.current.abort();
+    };
+  }, []);
 
   // Close when clicking outside
   useEffect(() => {
@@ -50,73 +59,104 @@ export function LocateBar({ onLocate, onOpenChange }: { onLocate: (lat: number, 
     return () => document.removeEventListener('mousedown', handler);
   }, [open]);
 
-  const handleSearch = async (q: string) => {
-    setValue(q);
-    // Check for raw coordinates first
-    const coords = parseCoordinateInput(q);
+  const executeGeocode = async (q: string) => {
+    if (searchAbortRef.current) searchAbortRef.current.abort();
+    const trimmed = q.trim();
+    if (trimmed.length < 2) {
+      setResults([]);
+      setSearchError(null);
+      setLoading(false);
+      return;
+    }
+    const coords = parseCoordinateInput(trimmed);
     if (coords) {
       setResults([{
         label: `${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}`,
         lat: coords.lat,
         lng: coords.lng,
+        category: 'COORDS',
+        bounds: boundsForCoordinate(coords.lat, coords.lng, coords.decimals),
+      }]);
+      setSearchError(null);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setSearchError(null);
+    searchAbortRef.current = new AbortController();
+    const signal = searchAbortRef.current.signal;
+    try {
+      const res = await fetch(
+        `${API_BASE}/api/geocode/search?q=${encodeURIComponent(trimmed)}&limit=6`,
+        { signal },
+      );
+      if (signal.aborted) return;
+      if (res.ok) {
+        const data = await res.json();
+        const mapped: LocateResult[] = (data?.results || []).map(
+          (r: {
+            label: string; lat: number; lng: number;
+            bbox?: string[]; place_rank?: number; addresstype?: string;
+          }) => ({
+            label: r.label,
+            lat: r.lat,
+            lng: r.lng,
+            category: classifyPlace(r.addresstype, r.place_rank),
+            // A usable bbox frames the real thing; otherwise fall back to
+            // the rank's typical extent, which is the only honest answer
+            // for Tokyo prefecture, France and bare OSM nodes.
+            bounds:
+              sanitizeGeocodeBbox(r.bbox, r.lat, r.lng) ??
+              boundsForPlaceRank(r.lat, r.lng, r.place_rank),
+          }),
+        );
+        setResults(mapped);
+        if (mapped.length === 0) {
+          setSearchError('No matching addresses, cities, or countries found');
+        }
+      } else {
+        console.warn(`[Locate] Geocode proxy HTTP ${res.status}`);
+        setResults([]);
+        setSearchError('Place search unavailable — check backend connection');
+      }
+    } catch (err) {
+      if ((err as Error)?.name !== 'AbortError' && !signal.aborted) {
+        console.warn('[Locate] Geocode proxy failed:', err);
+        setResults([]);
+        setSearchError('Place search unavailable — check backend connection');
+      }
+    } finally {
+      if (!signal.aborted) setLoading(false);
+    }
+  };
+
+  const handleSearch = (q: string) => {
+    setValue(q);
+    if (timerRef.current) clearTimeout(timerRef.current);
+    // Check for raw coordinates first
+    const coords = parseCoordinateInput(q);
+    if (coords) {
+      if (searchAbortRef.current) searchAbortRef.current.abort();
+      setLoading(false);
+      setSearchError(null);
+      setResults([{
+        label: `${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}`,
+        lat: coords.lat,
+        lng: coords.lng,
+        category: 'COORDS',
         bounds: boundsForCoordinate(coords.lat, coords.lng, coords.decimals),
       }]);
       return;
     }
-    // Geocode with Nominatim (debounced)
-    if (timerRef.current) clearTimeout(timerRef.current);
-    if (searchAbortRef.current) searchAbortRef.current.abort();
     if (q.trim().length < 2) {
+      if (searchAbortRef.current) searchAbortRef.current.abort();
+      setLoading(false);
       setResults([]);
       setSearchError(null);
       return;
     }
-    timerRef.current = setTimeout(async () => {
-      setLoading(true);
-      setSearchError(null);
-      searchAbortRef.current = new AbortController();
-      const signal = searchAbortRef.current.signal;
-      try {
-        const res = await fetch(
-          `${API_BASE}/api/geocode/search?q=${encodeURIComponent(q)}&limit=5`,
-          { signal },
-        );
-        if (res.ok) {
-          const data = await res.json();
-          const mapped: LocateResult[] = (data?.results || []).map(
-            (r: {
-              label: string; lat: number; lng: number;
-              bbox?: string[]; place_rank?: number;
-            }) => ({
-              label: r.label,
-              lat: r.lat,
-              lng: r.lng,
-              // A usable bbox frames the real thing; otherwise fall back to
-              // the rank's typical extent, which is the only honest answer
-              // for Tokyo prefecture, France and bare OSM nodes.
-              bounds:
-                sanitizeGeocodeBbox(r.bbox, r.lat, r.lng) ??
-                boundsForPlaceRank(r.lat, r.lng, r.place_rank),
-            }),
-          );
-          setResults(mapped);
-          if (mapped.length === 0) {
-            setSearchError('No places found');
-          }
-        } else {
-          console.warn(`[Locate] Geocode proxy HTTP ${res.status}`);
-          setResults([]);
-          setSearchError('Place search unavailable — check backend connection');
-        }
-      } catch (err) {
-        if ((err as Error)?.name !== 'AbortError') {
-          console.warn('[Locate] Geocode proxy failed:', err);
-          setResults([]);
-          setSearchError('Place search unavailable — check backend connection');
-        }
-      } finally {
-        setLoading(false);
-      }
+    timerRef.current = setTimeout(() => {
+      void executeGeocode(q);
     }, NOMINATIM_DEBOUNCE_MS);
   };
 
@@ -180,9 +220,16 @@ export function LocateBar({ onLocate, onOpenChange }: { onLocate: (lat: number, 
               setValue('');
               setResults([]);
             }
-            if (e.key === 'Enter' && results.length > 0) handleSelect(results[0]);
+            if (e.key === 'Enter') {
+              if (results.length > 0) {
+                handleSelect(results[0]);
+              } else if (value.trim().length >= 2) {
+                if (timerRef.current) clearTimeout(timerRef.current);
+                void executeGeocode(value);
+              }
+            }
           }}
-          placeholder="Enter coordinates (31.8, 34.8) or place name..."
+          placeholder="Search address, city, country, or coords..."
           className="flex-1 bg-transparent text-[12px] text-[var(--text-primary)] font-mono tracking-wider outline-none placeholder:text-[var(--text-muted)]"
         />
         {loading && (
@@ -219,7 +266,7 @@ export function LocateBar({ onLocate, onOpenChange }: { onLocate: (lat: number, 
       )}
       {results.length > 0 && (
         <div className="absolute bottom-full left-0 right-0 mb-1 bg-[var(--bg-secondary)] border border-[var(--border-primary)] overflow-hidden shadow-[0_-8px_30px_rgba(0,0,0,0.4)] max-h-[200px] overflow-y-auto styled-scrollbar">
-          {results.map((r, i) => (
+          {results.map((r) => (
             <button
               key={`${r.label}-${r.lat}-${r.lng}`}
               onClick={() => handleSelect(r)}
@@ -240,8 +287,11 @@ export function LocateBar({ onLocate, onOpenChange }: { onLocate: (lat: number, 
                 <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
                 <circle cx="12" cy="10" r="3" />
               </svg>
-              <span className="text-[11px] text-[var(--text-secondary)] font-mono truncate">
+              <span className="flex-1 text-[11px] text-[var(--text-secondary)] font-mono truncate">
                 {r.label}
+              </span>
+              <span className="text-[9px] text-cyan-400/80 font-mono tracking-widest flex-shrink-0">
+                {r.category}
               </span>
             </button>
           ))}

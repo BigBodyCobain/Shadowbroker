@@ -55,7 +55,7 @@ const show = async (when: string, node = <SantaLayer map={map} clicksPassThrough
   return view;
 };
 beforeEach(() => {
-  vi.useFakeTimers();
+  vi.useFakeTimers({ now: new Date('2026-12-01T00:00:00Z') });
   project.mockImplementation(wholeWorld);
   localStorage.clear();
   host = document.createElement('div');
@@ -94,7 +94,7 @@ describe('Santa on the map', () => {
     act(() => void vi.setSystemTime(new Date('2026-12-24T23:20:00Z')));
     act(() => void vi.advanceTimersByTime(1000));
     fireEvent.click(screen.getByText('Santa tracker'));
-    act(() => void vi.advanceTimersByTime(20));
+    act(() => void vi.advanceTimersByTime(50));
     expect(map.flyTo).toHaveBeenCalledTimes(1);
     expect(screen.getByText('Presents delivered')).toBeTruthy();
     expect(screen.getByText('Next stop')).toBeTruthy();
