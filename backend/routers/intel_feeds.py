@@ -31,6 +31,26 @@ async def malware_feed(request: Request) -> dict:
     return {"threats": [], "total": 0, "timestamp": None, "source": "abuse.ch"}
 
 
+@router.get("/api/ransomware-victims")
+@limiter.limit("60/minute")
+async def ransomware_victims(request: Request) -> dict:
+    snap = get_latest_data_subset_refs("ransomware_victims")
+    payload = snap.get("ransomware_victims")
+    if isinstance(payload, dict) and payload.get("victims") is not None:
+        return payload
+    return {"victims": [], "total": 0, "timestamp": None, "source": "ransomware.live"}
+
+
+@router.get("/api/threat-families")
+@limiter.limit("60/minute")
+async def threat_families(request: Request) -> dict:
+    snap = get_latest_data_subset_refs("threat_families")
+    payload = snap.get("threat_families")
+    if isinstance(payload, dict) and payload.get("families") is not None:
+        return payload
+    return {"families": [], "total_iocs": 0, "timestamp": None, "source": "abuse.ch ThreatFox"}
+
+
 @router.get("/api/cyber-threats")
 @limiter.limit("60/minute")
 async def cyber_threats(request: Request) -> dict:

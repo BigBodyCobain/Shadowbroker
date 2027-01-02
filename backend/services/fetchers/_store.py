@@ -75,6 +75,8 @@ class DashboardData(TypedDict, total=False):
     sar_aoi_coverage: List[Dict[str, Any]]
     road_corridor_trends: Dict[str, Any]
     malware_threats: Dict[str, Any]
+    ransomware_victims: Dict[str, Any]
+    threat_families: Dict[str, Any]
     cyber_threats: Dict[str, Any]
     scm_suppliers: Dict[str, Any]
     telegram_osint: Dict[str, Any]
@@ -134,6 +136,8 @@ latest_data: DashboardData = {
     "sar_aoi_coverage": [],
     "road_corridor_trends": {"updated_at": None, "corridors": []},
     "malware_threats": {"threats": [], "total": 0, "timestamp": None},
+    "ransomware_victims": {"victims": [], "total": 0, "timestamp": None},
+    "threat_families": {"families": [], "total_iocs": 0, "timestamp": None},
     "cyber_threats": {"threats": [], "stats": {}},
     "scm_suppliers": {"suppliers": [], "total": 0, "critical_count": 0},
     "telegram_osint": {"posts": [], "total": 0, "geolocated": 0, "timestamp": None},
@@ -511,6 +515,8 @@ active_layers: dict[str, bool] = {
     "submarine_cables": False,
     "scm_suppliers": False,
     "cyber_threats": False,
+    "ransomware_live": False,
+    "threat_families": False,
     "telegram_osint": True,
     "gt_risk": False,
 }
