@@ -171,8 +171,10 @@ import {
   INFO_VERIFICATION_CACHE_MAX,
 } from './types';
 
+import { useStickToBottom } from './useStickToBottom';
 import {
   sortMeshRoots,
+  sortMeshMessages,
   normalizeInfoNetMessage,
   gateDecryptCacheKey,
   dmTransportDisplay,
@@ -1272,21 +1274,11 @@ export function useMeshChatController({
 
   const publicMeshPrivacyEnforcedRef = useRef(false);
 
-  useEffect(() => {
-    const el = messagesEndRef.current;
-    if (!el) return;
-    // Find the nearest scrollable ancestor (overflow-y: auto/scroll) and scroll
-    // only that container — NOT the outer HUD panel which causes the whole UI to jump.
-    let container = el.parentElement;
-    while (container) {
-      const overflow = getComputedStyle(container).overflowY;
-      if (overflow === 'auto' || overflow === 'scroll') break;
-      container = container.parentElement;
-    }
-    if (container) {
-      container.scrollTop = container.scrollHeight;
-    }
-  }, [infoMessages, meshMessages, dmMessages]);
+  const messageContent = useMemo(
+    () => ({ infoMessages, meshMessages, dmMessages }),
+    [infoMessages, meshMessages, dmMessages],
+  );
+  useStickToBottom(messagesEndRef, `${activeTab}|${meshView}|${expanded}`, messageContent);
 
   useEffect(() => {
     if (expanded) setTimeout(() => inputRef.current?.focus(), 100);
@@ -2102,7 +2094,7 @@ export function useMeshChatController({
         const res = await fetch(`${API_BASE}/api/mesh/messages?${params}`);
         if (res.ok && !cancelled) {
           const data = await res.json();
-          setMeshMessages(Array.isArray(data) ? [...data].reverse() : []);
+          setMeshMessages(Array.isArray(data) ? sortMeshMessages(data) : []);
         }
       } catch {
         /* ignore */
@@ -2898,7 +2890,7 @@ export function useMeshChatController({
         const mRes = await fetch(`${API_BASE}/api/mesh/messages?${params}`);
         if (mRes.ok) {
           const data = await mRes.json();
-          setMeshMessages(Array.isArray(data) ? [...data].reverse() : []);
+          setMeshMessages(Array.isArray(data) ? sortMeshMessages(data) : []);
         }
         } else if (activeTab === 'dms' && selectedContact && dmView === 'chat') {
           if (anonymousDmBlocked) {
