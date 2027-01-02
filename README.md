@@ -90,7 +90,7 @@ ShadowBroker includes an optional **Shodan connector** for operator-supplied API
 * **Communicate on the InfoNet testnet** — The first decentralized intelligence mesh built into an OSINT tool. Obfuscated messaging with gate personas, Dead Drop peer-to-peer exchange, and a built-in terminal CLI. No accounts, no signup. Privacy is not guaranteed yet — this is an experimental testnet — but the protocol is live and being hardened.
 * **Right-click anywhere on Earth** for a country dossier (head of state, population, languages), Wikipedia summary, and the latest Sentinel-2 satellite photo at 10m resolution
 * **Click a KiwiSDR node** and tune into live shortwave radio directly in the dashboard. Click a police scanner feed and eavesdrop in one click.
-* **Watch 11,000+ CCTV cameras** across 6 countries — London, NYC, California, Spain, Singapore, and more — streaming live on the map
+* **Watch 40,000+ CCTV cameras** across 20+ countries — London, NYC, California, Spain, Singapore, and more — live on the map
 * **See GPS jamming zones** in real time — derived from NAC-P degradation analysis of aircraft transponder data
 * **Monitor satellites overhead** color-coded by mission type — military recon, SIGINT, SAR, early warning, space stations — with SatNOGS and TinyGS ground station networks
 * **Track naval traffic** including 25,000+ AIS vessels, fishing activity via Global Fishing Watch, and billionaire superyachts
@@ -432,7 +432,7 @@ Adapted from the [OSIRIS](https://github.com/simplifaisoul/osiris) recon stack (
 
 ### 📷 Surveillance
 
-* **CCTV Mesh** — 22,000+ live traffic cameras from 21 ingestors across 10 countries (US, UK, Canada, Australia, Austria, Spain, Singapore, Netherlands when NDW feed is up, plus OSM):
+* **CCTV Mesh** — 40,000+ live public cameras from about 50 sources across 20+ countries in North America, Europe, Asia and Oceania, including:
   * 🇬🇧 Transport for London JamCams
   * 🇺🇸 NYC DOT, Austin TX (TxDOT)
   * 🇺🇸 California (12 Caltrans districts), Washington State (WSDOT), Georgia DOT, Illinois DOT, Michigan DOT
@@ -577,7 +577,7 @@ ShadowBroker v0.9.7 is composed of three vertically-stacked planes — the **Ope
 ║  │  │  OpenSky* │ adsb.lol  │ CelesTrak │   USGS    │   AIS WS  │        │  ║
 ║  │  │  Flights  │ Military  │   Sats    │  Quakes   │   Ships   │        │  ║
 ║  │  ├───────────┼───────────┼───────────┼───────────┼───────────┤        │  ║
-║  │  │  Carrier  │   GDELT   │ CCTV (12) │ DeepState │   NASA    │        │  ║
+║  │  │  Carrier  │   GDELT   │ CCTV (50) │ DeepState │   NASA    │        │  ║
 ║  │  │  Tracker  │ Conflict  │  Cameras  │ Frontline │   FIRMS   │        │  ║
 ║  │  ├───────────┼───────────┼───────────┼───────────┼───────────┤        │  ║
 ║  │  │   GPS     │  KiwiSDR  │  Shodan   │ Amtraker  │  SatNOGS  │        │  ║
@@ -1031,7 +1031,7 @@ All 41 layers are independently toggleable from the left panel:
 | Ukraine Frontline | ✅ ON | Live warfront positions |
 | Ukraine Air Alerts | ✅ ON | Regional air raid alerts |
 | Global Incidents | ✅ ON | GDELT conflict events |
-| CCTV Mesh | ✅ ON | 11,000+ cameras across 13 sources, 6 countries |
+| CCTV Mesh | ✅ ON | 40,000+ cameras from about 50 sources, 20+ countries |
 | Internet Outages | ✅ ON | IODA regional connectivity alerts |
 | Data Centers | ✅ ON | Global data center locations (2,000+) |
 | Military Bases | ✅ ON | Global military installations |
@@ -1105,7 +1105,7 @@ Shadowbroker/
 │   │   ├── data_fetcher.py         # Core scheduler — orchestrates all data sources
 │   │   ├── ais_stream.py           # AIS WebSocket client (25K+ vessels)
 │   │   ├── carrier_tracker.py      # OSINT carrier position estimator (GDELT news scraping)
-│   │   ├── cctv_pipeline.py        # 14-source CCTV camera ingestion pipeline
+│   │   ├── cctv_pipeline.py        # CCTV camera ingestion pipeline
 │   │   ├── ssrf_guard.py           # SSRF validation for operator recon fetches
 │   │   ├── sanctions/ofac.py       # OpenSanctions OFAC SDN index
 │   │   ├── osint/lookups.py        # Server-side recon lookups (Osiris port)

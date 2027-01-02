@@ -3228,7 +3228,9 @@ async def private_plane_http_exception_handler(request: Request, exc: StarletteH
 
 from fastapi.middleware.gzip import GZipMiddleware
 
-app.add_middleware(GZipMiddleware, minimum_size=1000)
+# Level 9 (the default) costs about 2.5 times the CPU of level 4 on live-data
+# bodies to save about 12% in size, and it runs on the event loop.
+app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=4)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_build_cors_origins(),
