@@ -118,11 +118,13 @@ import {
   svgFireRed,
   svgFireDarkRed,
   svgFireRoutine,
+  svgFireBurning,
   svgFireClusterSmall,
   svgFireClusterMed,
   svgFireClusterLarge,
   svgFireClusterXL,
   svgFireClusterRoutine,
+  svgFireClusterBurning,
   svgPotusPlane,
   svgPotusHeli,
   svgAirlinerCyan,
@@ -260,6 +262,7 @@ import {
   buildSatellitesGeoJSON,
   buildCarriersGeoJSON,
   findSelectedEntity,
+  formatFireAge,
   formatFireTime,
   buildPredictiveGeoJSON,
   buildProximityRingsGeoJSON,
@@ -1245,11 +1248,13 @@ const MaplibreViewer = ({
       loadImg('fire-red', svgFireRed);
       loadImg('fire-darkred', svgFireDarkRed);
       loadImg('fire-routine', svgFireRoutine);
+      loadImg('fire-burning', svgFireBurning);
       loadImg('fire-cluster-sm', svgFireClusterSmall);
       loadImg('fire-cluster-md', svgFireClusterMed);
       loadImg('fire-cluster-lg', svgFireClusterLarge);
       loadImg('fire-cluster-xl', svgFireClusterXL);
       loadImg('fire-cluster-routine', svgFireClusterRoutine);
+      loadImg('fire-cluster-burning', svgFireClusterBurning);
       // Data center icon
       loadImg('datacenter', svgDataCenter);
       // Power plant icon
@@ -3190,30 +3195,40 @@ const MaplibreViewer = ({
           cluster={true}
           clusterRadius={40}
           clusterMaxZoom={10}
-          clusterProperties={{ fresh: ['+', ['get', 'fresh']] }}
+          clusterProperties={{
+            fresh: ['+', ['get', 'fresh']],
+            burning: ['+', ['get', 'burning']],
+          }}
         >
           {/* Cluster fire icons — flame shape to differentiate from Global Incidents circles.
-              The number counts new fires only; a grey flame holds nothing but routine heat. */}
+              The number counts new fires only; a grey flame holds nothing but routine heat,
+              a ringed one holds new heat from the last three hours. */}
           <Layer
             id="firms-clusters"
             type="symbol"
             filter={['has', 'point_count']}
             layout={{
               'icon-image': [
-                'step',
-                ['get', 'fresh'],
-                'fire-cluster-routine',
-                1,
-                'fire-cluster-sm',
-                10,
-                'fire-cluster-md',
-                50,
-                'fire-cluster-lg',
-                200,
-                'fire-cluster-xl',
+                'case',
+                ['>', ['get', 'burning'], 0],
+                'fire-cluster-burning',
+                [
+                  'step',
+                  ['get', 'fresh'],
+                  'fire-cluster-routine',
+                  1,
+                  'fire-cluster-sm',
+                  10,
+                  'fire-cluster-md',
+                  50,
+                  'fire-cluster-lg',
+                  200,
+                  'fire-cluster-xl',
+                ],
               ],
               'icon-size': ['step', ['get', 'fresh'], 1.0, 10, 1.1, 50, 1.2, 200, 1.3],
-              'symbol-sort-key': ['get', 'fresh'],
+              // Ringed flames on top, then the groups with the most new fires.
+              'symbol-sort-key': ['+', ['get', 'fresh'], ['*', ['get', 'burning'], 100000]],
               'icon-allow-overlap': true,
               'icon-ignore-placement': true,
               'text-field': [
@@ -3241,7 +3256,7 @@ const MaplibreViewer = ({
             layout={{
               'icon-image': ['get', 'iconId'],
               'icon-size': ['interpolate', ['linear'], ['zoom'], 2, 0.4, 5, 0.6, 8, 0.8, 12, 1.0],
-              'symbol-sort-key': ['get', 'fresh'],
+              'symbol-sort-key': ['+', ['get', 'fresh'], ['get', 'burning']],
               'icon-allow-overlap': true,
               'icon-ignore-placement': true,
             }}
@@ -7054,12 +7069,17 @@ const MaplibreViewer = ({
                   <div className="map-popup-title pb-1" style={{ color: accent, borderBottom: `1px solid ${accent}33` }}>
                     {days === undefined ? 'FIRE' : fire.fresh ? 'NEW HEAT' : 'ROUTINE HEAT'}
                   </div>
-                  <div className="map-popup-row">Seen: <span className="text-white">{formatFireTime(fire.acq_date, fire.acq_time)}</span></div>
+                  <div className="map-popup-row">Last seen: <span className="text-white">{formatFireAge(fire.acq_date, fire.acq_time)} ({formatFireTime(fire.acq_date, fire.acq_time)})</span></div>
+                  {fire.first_date && fire.first_time && `${fire.first_date}${fire.first_time}` !== `${fire.acq_date}${fire.acq_time}` && (
+                    <div className="map-popup-row">First seen: <span className="text-white">{formatFireAge(fire.first_date, fire.first_time)}</span></div>
+                  )}
                   <div className="map-popup-row">Power: <span className="text-white">{fire.frp.toFixed(1)} MW</span></div>
                   <div className="map-popup-row">Confidence: <span className="text-white">{fire.confidence}</span></div>
                   {days !== undefined && (
                     <div className="map-popup-row">Hot here earlier this week: <span className="text-white">{days === 0 ? 'no' : `${days} ${days === 1 ? 'day' : 'days'}`}</span></div>
                   )}
+                  {fire.satellite && <div className="map-popup-row">Satellite: <span className="text-white">{fire.satellite}</span></div>}
+                  {fire.live && <div className="map-popup-row">The spot can be off by a few miles</div>}
                   {!fire.fresh && <div className="map-popup-row">Likely a gas flare or a factory</div>}
                   <div className="mt-1.5 text-[10px] tracking-wider" style={{ color: `${accent}99` }}>
                     HEAT SEEN BY SATELLITE — NASA FIRMS

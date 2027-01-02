@@ -196,7 +196,6 @@ def test_slow_tier_cycle_stamps_correlations(monkeypatch, clean_fingerprints):
         "fetch_news",
         "fetch_earthquakes",
         "fetch_firms_fires",
-        "fetch_firms_country_fires",
         "fetch_weather",
         "fetch_space_weather",
         "fetch_internet_outages",

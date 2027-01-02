@@ -1252,7 +1252,7 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
         {
           id: 'firms',
           name: t('layers.fires'),
-          source: 'NASA FIRMS VIIRS',
+          source: 'NASA FIRMS',
           count: data?.firms_fires?.length || 0,
           icon: Flame,
         },
