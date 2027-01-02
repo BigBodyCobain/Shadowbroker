@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 import heapq
 from datetime import datetime, timedelta
@@ -65,49 +66,177 @@ def fetch_earthquakes():
 # ---------------------------------------------------------------------------
 # NASA FIRMS Fires
 # ---------------------------------------------------------------------------
+_FIRMS_BASE = "https://firms.modaps.eosdis.nasa.gov/data/active_fire"
+_FIRMS_24H_URLS = {
+    "N20": f"{_FIRMS_BASE}/noaa-20-viirs-c2/csv/J1_VIIRS_C2_Global_24h.csv",
+    "N21": f"{_FIRMS_BASE}/noaa-21-viirs-c2/csv/J2_VIIRS_C2_Global_24h.csv",
+}
+_FIRMS_WORLD_LIMIT = 5000
+
+# A world list ranked by power never reaches the small fires a strike leaves
+# behind, so inside these boxes every detection is kept: (south, north, west, east).
+_FIRMS_WATCH_AREAS = {
+    "middle_east": (12.0, 42.5, 25.5, 63.5),
+    "ukraine": (44.0, 52.5, 22.0, 41.0),
+    "taiwan": (21.0, 26.5, 117.5, 123.5),
+    "cuba": (19.5, 23.6, -85.3, -73.8),
+}
+# Per area. Only crop-burning season gets near it; the strongest stay.
+_FIRMS_WATCH_LIMIT = 6000
+
+# Gas flares and steelworks are hot every day. The last week's detections tell
+# them apart from heat that is new. These regional files cover the boxes above.
+_FIRMS_HISTORY_FILES = tuple(
+    f"{folder}/csv/{prefix}_VIIRS_C2_{region}_7d.csv"
+    for folder, prefix in (("noaa-20-viirs-c2", "J1"), ("noaa-21-viirs-c2", "J2"))
+    for region in ("Russia_Asia", "South_Asia", "Europe", "Central_America")
+)
+_FIRMS_REFRESH_S = 30 * 60
+_FIRMS_HISTORY_REFRESH_S = 12 * 3600
+
+_firms_lock = threading.Lock()
+_firms_rows: dict[str, tuple[float, list[dict]]] = {}  # satellite -> (fetched at, rows)
+_firms_history: dict[str, tuple[float, dict[tuple[int, int], set[str]]]] = {}
+_firms_published = 0
+_firms_country_merged = 0
+
+
+def _firms_watch_area(lat: float, lng: float) -> str | None:
+    for name, (south, north, west, east) in _FIRMS_WATCH_AREAS.items():
+        if south <= lat <= north and west <= lng <= east:
+            return name
+    return None
+
+
+def _firms_cell(lat: float, lng: float) -> tuple[int, int]:
+    """About 1 km, the width of one detection at the edge of a pass."""
+    return round(lat * 100), round(lng * 100)
+
+
+def _parse_firms_csv(text: str) -> list[dict]:
+    rows = []
+    for row in csv.DictReader(io.StringIO(text)):
+        try:
+            rows.append(
+                {
+                    "lat": float(row["latitude"]),
+                    "lng": float(row["longitude"]),
+                    "frp": float(row.get("frp") or 0),
+                    "brightness": float(row.get("bright_ti4") or 0),
+                    "confidence": row.get("confidence", "nominal"),
+                    "daynight": row.get("daynight", ""),
+                    "acq_date": row.get("acq_date", ""),
+                    "acq_time": row.get("acq_time", ""),
+                }
+            )
+        except (KeyError, ValueError, TypeError):
+            continue
+    return rows
+
+
+def _download_firms_csv(url: str) -> list[dict]:
+    """Rows of one FIRMS file, or [] when it cannot be read."""
+    try:
+        response = fetch_with_curl(url, timeout=30)
+        if response.status_code == 200:
+            return _parse_firms_csv(response.text)
+        logger.warning("FIRMS: HTTP %s for %s", response.status_code, url.rsplit("/", 1)[-1])
+    except (ConnectionError, TimeoutError, OSError, ValueError, KeyError, TypeError) as e:
+        logger.error(f"Error fetching FIRMS fires: {e}")
+    return []
+
+
+def _refresh_firms_history(now: float) -> None:
+    for name in _FIRMS_HISTORY_FILES:
+        cached = _firms_history.get(name)
+        if cached and now - cached[0] < _FIRMS_HISTORY_REFRESH_S:
+            continue
+        rows = _download_firms_csv(f"{_FIRMS_BASE}/{name}")
+        if not rows:
+            continue
+        days: dict[tuple[int, int], set[str]] = {}
+        for row in rows:
+            if _firms_watch_area(row["lat"], row["lng"]):
+                days.setdefault(_firms_cell(row["lat"], row["lng"]), set()).add(row["acq_date"])
+        _firms_history[name] = (now, days)
+
+
+def _firms_earlier_days(fire: dict) -> int:
+    """On how many earlier days of the last week this spot was already hot."""
+    row, col = _firms_cell(fire["lat"], fire["lng"])
+    seen: set[str] = set()
+    for _, days in _firms_history.values():
+        for r in (row - 1, row, row + 1):
+            for c in (col - 1, col, col + 1):
+                seen |= days.get((r, c), set())
+    return sum(1 for day in seen if day < fire["acq_date"])
+
+
+def _select_firms_fires(by_satellite: dict[str, list[dict]]) -> list[dict]:
+    """The world's strongest fires, plus every fire in the watch areas."""
+    world = by_satellite.get("N20") or by_satellite.get("N21") or []
+    chosen = {id(f): f for f in heapq.nlargest(_FIRMS_WORLD_LIMIT, world, key=lambda f: f["frp"])}
+    watched: dict[str, list[dict]] = {}
+    for rows in by_satellite.values():
+        for fire in rows:
+            area = _firms_watch_area(fire["lat"], fire["lng"])
+            if area:
+                watched.setdefault(area, []).append(fire)
+    for fires in watched.values():
+        for fire in heapq.nlargest(_FIRMS_WATCH_LIMIT, fires, key=lambda f: f["frp"]):
+            chosen[id(fire)] = fire
+    # Without the whole week's history a flare would pass for a new fire.
+    know_history = len(_firms_history) == len(_FIRMS_HISTORY_FILES)
+    return [
+        {**f, "earlier_days": _firms_earlier_days(f)}
+        if know_history and _firms_watch_area(f["lat"], f["lng"])
+        else f
+        for f in chosen.values()
+    ]
+
+
 @with_retry(max_retries=1, base_delay=2)
 def fetch_firms_fires():
-    """Fetch global fire/thermal anomalies from NASA FIRMS (NOAA-20 VIIRS, 24h, no key needed)."""
+    """Fetch fire/thermal anomalies from NASA FIRMS (NOAA-20 and NOAA-21 VIIRS, no key needed)."""
+    global _firms_published
     from services.fetchers._store import is_any_active
 
     if not is_any_active("firms"):
         return
-    fires = []
-    try:
-        url = "https://firms.modaps.eosdis.nasa.gov/data/active_fire/noaa-20-viirs-c2/csv/J1_VIIRS_C2_Global_24h.csv"
-        response = fetch_with_curl(url, timeout=30)
-        if response.status_code == 200:
-            reader = csv.DictReader(io.StringIO(response.text))
-            all_rows = []
-            for row in reader:
-                try:
-                    lat = float(row.get("latitude", 0))
-                    lng = float(row.get("longitude", 0))
-                    frp = float(row.get("frp", 0))
-                    conf = row.get("confidence", "nominal")
-                    daynight = row.get("daynight", "")
-                    bright = float(row.get("bright_ti4", 0))
-                    all_rows.append(
-                        {
-                            "lat": lat,
-                            "lng": lng,
-                            "frp": frp,
-                            "brightness": bright,
-                            "confidence": conf,
-                            "daynight": daynight,
-                            "acq_date": row.get("acq_date", ""),
-                            "acq_time": row.get("acq_time", ""),
-                        }
-                    )
-                except (ValueError, TypeError):
-                    continue
-            fires = heapq.nlargest(5000, all_rows, key=lambda x: x["frp"])
-        logger.info(f"FIRMS fires: {len(fires)} hotspots (from {response.status_code})")
-    except (ConnectionError, TimeoutError, OSError, ValueError, KeyError, TypeError) as e:
-        logger.error(f"Error fetching FIRMS fires: {e}")
-    with _data_lock:
-        latest_data["firms_fires"] = fires
-    if fires:
+    with _firms_lock:
+        now = time.monotonic()
+        with _data_lock:
+            have_fires = bool(latest_data.get("firms_fires"))
+        due = [
+            sat
+            for sat in _FIRMS_24H_URLS
+            if sat not in _firms_rows or now - _firms_rows[sat][0] >= _FIRMS_REFRESH_S
+        ]
+        if not due and have_fires:
+            return
+        refreshed = False
+        for sat in due:
+            rows = _download_firms_csv(_FIRMS_24H_URLS[sat])
+            if rows:
+                _firms_rows[sat] = (now, rows)
+                refreshed = True
+        if not _firms_rows or (not refreshed and have_fires):
+            return  # NASA is unreachable: keep what is on the map, its age shows
+        _refresh_firms_history(now)
+        fires = _select_firms_fires({sat: rows for sat, (_, rows) in _firms_rows.items()})
+        # The world file holds ~80,000 rows; keep only what a later pass can use.
+        for sat, (at, rows) in list(_firms_rows.items()):
+            strongest = heapq.nlargest(_FIRMS_WORLD_LIMIT, rows, key=lambda f: f["frp"])
+            keep = {id(f) for f in strongest}
+            _firms_rows[sat] = (
+                at,
+                [f for f in rows if id(f) in keep or _firms_watch_area(f["lat"], f["lng"])],
+            )
+        with _data_lock:
+            latest_data["firms_fires"] = fires
+        _firms_published += 1
+    logger.info(f"FIRMS fires: {len(fires)} hotspots")
+    if refreshed:
         _mark_fresh("firms_fires")
 
 
@@ -126,6 +255,7 @@ def fetch_firms_country_fires():
     Merges results into the existing firms_fires data store (no new frontend key).
     Requires FIRMS_MAP_KEY env var (free from NASA Earthdata). Skips if not set.
     """
+    global _firms_country_merged
     from services.fetchers._store import is_any_active
 
     if not is_any_active("firms"):
@@ -134,6 +264,11 @@ def fetch_firms_country_fires():
     map_key = os.environ.get("FIRMS_MAP_KEY", "")
     if not map_key:
         logger.debug("FIRMS_MAP_KEY not set, skipping country-scoped FIRMS fetch")
+        return
+
+    # Once per published list: the list is replaced only every half hour.
+    published = _firms_published
+    if published == _firms_country_merged:
         return
 
     # Build a set of existing (lat, lng) rounded to 0.01° for dedup
@@ -184,11 +319,11 @@ def fetch_firms_country_fires():
     if new_fires:
         with _data_lock:
             current = latest_data.get("firms_fires", [])
-            merged = current + new_fires
-            # Keep top 6000 by FRP (slightly more than global-only cap of 5000)
-            if len(merged) > 6000:
-                merged = heapq.nlargest(6000, merged, key=lambda x: x["frp"])
-            latest_data["firms_fires"] = merged
+            # Cap only what is added, so this never pushes out a watch-area fire.
+            latest_data["firms_fires"] = current + heapq.nlargest(
+                1000, new_fires, key=lambda x: x["frp"]
+            )
+        _firms_country_merged = published
         logger.info(f"FIRMS country enrichment: +{len(new_fires)} fires from {len(_FIRMS_COUNTRIES)} countries")
         _mark_fresh("firms_fires")
     else:

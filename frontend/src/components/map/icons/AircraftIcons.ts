@@ -82,6 +82,9 @@ export const svgFireYellow = makeFireSvg('#ffcc00', '#fff5aa', 16);
 export const svgFireOrange = makeFireSvg('#ff8800', '#ffcc00', 18);
 export const svgFireRed = makeFireSvg('#ff2200', '#ff8800', 20);
 export const svgFireDarkRed = makeFireSvg('#cc0000', '#ff2200', 22);
+// Heat that is there every day (gas flares, steelworks)
+export const svgFireRoutine = makeFireSvg('#8b93a1', '#c6ccd6', 16);
+export const svgFireClusterRoutine = makeFireSvg('#6b7280', '#9aa2b0', 32);
 // Larger fire icons for cluster markers (visually distinct from Global Incidents circles)
 export const svgFireClusterSmall = makeFireSvg('#ff6600', '#ffcc00', 32);
 export const svgFireClusterMed = makeFireSvg('#ff3300', '#ff8800', 40);

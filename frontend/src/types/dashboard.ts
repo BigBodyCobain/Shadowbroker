@@ -257,6 +257,8 @@ export interface FireHotspot {
   daynight: string;
   acq_date: string;
   acq_time: string;
+  /** Watch areas only: on how many earlier days of the last week this spot was hot. */
+  earlier_days?: number;
 }
 
 // ─── TRAINS ────────────────────────────────────────────────────────────

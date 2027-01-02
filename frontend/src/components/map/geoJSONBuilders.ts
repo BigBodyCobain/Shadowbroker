@@ -509,14 +509,45 @@ export function buildScannerGeoJSON(scanners?: Scanner[], inView?: InViewFilter)
 
 // ─── NASA FIRMS Fires ───────────────────────────────────────────────────────
 
+export interface FireProperties {
+  lat: number;
+  lng: number;
+  frp: number;
+  /** 1 for new heat, 0 for a spot that is hot most days. */
+  fresh: 0 | 1;
+  confidence: string;
+  acq_date: string;
+  acq_time: string;
+  earlier_days?: number;
+}
+
+/** NASA gives UTC as "2027-01-01" and "2316"; show it in the viewer's own time. */
+export function formatFireTime(date: string, time: string): string {
+  const hhmm = String(time).padStart(4, '0');
+  const at = new Date(`${date}T${hhmm.slice(0, 2)}:${hhmm.slice(2)}:00Z`);
+  if (Number.isNaN(at.getTime())) return 'unknown';
+  return at.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZoneName: 'short',
+  });
+}
+
+/** Hot on this many earlier days of the last week: a gas flare or a factory, not a new fire. */
+export const ROUTINE_HEAT_DAYS = 3;
+
 export function buildFirmsGeoJSON(fires?: FireHotspot[]): FC {
   if (!fires?.length) return null;
   return {
     type: 'FeatureCollection' as const,
     features: fires.map((f, i) => {
       const frp = f.frp || 0;
-      const iconId =
-        frp >= 100
+      const routine = (f.earlier_days ?? 0) >= ROUTINE_HEAT_DAYS;
+      const iconId = routine
+        ? 'fire-routine'
+        : frp >= 100
           ? 'fire-darkred'
           : frp >= 20
             ? 'fire-red'
@@ -531,6 +562,10 @@ export function buildFirmsGeoJSON(fires?: FireHotspot[]): FC {
           name: `Fire ${frp.toFixed(1)} MW`,
           frp,
           iconId,
+          fresh: routine ? 0 : 1,
+          lat: f.lat,
+          lng: f.lng,
+          earlier_days: f.earlier_days,
           brightness: f.brightness || 0,
           confidence: f.confidence || '',
           daynight: f.daynight === 'D' ? 'Day' : 'Night',
