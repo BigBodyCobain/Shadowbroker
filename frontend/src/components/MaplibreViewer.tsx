@@ -117,10 +117,12 @@ import {
   svgFireOrange,
   svgFireRed,
   svgFireDarkRed,
+  svgFireRoutine,
   svgFireClusterSmall,
   svgFireClusterMed,
   svgFireClusterLarge,
   svgFireClusterXL,
+  svgFireClusterRoutine,
   svgPotusPlane,
   svgPotusHeli,
   svgAirlinerCyan,
@@ -258,6 +260,7 @@ import {
   buildSatellitesGeoJSON,
   buildCarriersGeoJSON,
   findSelectedEntity,
+  formatFireTime,
   buildPredictiveGeoJSON,
   buildProximityRingsGeoJSON,
   buildUkraineAlertsGeoJSON,
@@ -266,6 +269,7 @@ import {
   buildWeatherAlertLabelsGeoJSON,
   buildSarAnomaliesGeoJSON,
   buildSarAoisGeoJSON,
+  type FireProperties,
   type FlightLayerConfig,
 } from '@/components/map/geoJSONBuilders';
 
@@ -1240,10 +1244,12 @@ const MaplibreViewer = ({
       loadImg('fire-orange', svgFireOrange);
       loadImg('fire-red', svgFireRed);
       loadImg('fire-darkred', svgFireDarkRed);
+      loadImg('fire-routine', svgFireRoutine);
       loadImg('fire-cluster-sm', svgFireClusterSmall);
       loadImg('fire-cluster-md', svgFireClusterMed);
       loadImg('fire-cluster-lg', svgFireClusterLarge);
       loadImg('fire-cluster-xl', svgFireClusterXL);
+      loadImg('fire-cluster-routine', svgFireClusterRoutine);
       // Data center icon
       loadImg('datacenter', svgDataCenter);
       // Power plant icon
@@ -3184,8 +3190,10 @@ const MaplibreViewer = ({
           cluster={true}
           clusterRadius={40}
           clusterMaxZoom={10}
+          clusterProperties={{ fresh: ['+', ['get', 'fresh']] }}
         >
-          {/* Cluster fire icons — flame shape to differentiate from Global Incidents circles */}
+          {/* Cluster fire icons — flame shape to differentiate from Global Incidents circles.
+              The number counts new fires only; a grey flame holds nothing but routine heat. */}
           <Layer
             id="firms-clusters"
             type="symbol"
@@ -3193,7 +3201,9 @@ const MaplibreViewer = ({
             layout={{
               'icon-image': [
                 'step',
-                ['get', 'point_count'],
+                ['get', 'fresh'],
+                'fire-cluster-routine',
+                1,
                 'fire-cluster-sm',
                 10,
                 'fire-cluster-md',
@@ -3202,12 +3212,18 @@ const MaplibreViewer = ({
                 200,
                 'fire-cluster-xl',
               ],
-              'icon-size': ['step', ['get', 'point_count'], 1.0, 10, 1.1, 50, 1.2, 200, 1.3],
+              'icon-size': ['step', ['get', 'fresh'], 1.0, 10, 1.1, 50, 1.2, 200, 1.3],
+              'symbol-sort-key': ['get', 'fresh'],
               'icon-allow-overlap': true,
               'icon-ignore-placement': true,
-              'text-field': '{point_count_abbreviated}',
+              'text-field': [
+                'case',
+                ['any', ['==', ['get', 'fresh'], 0], ['==', ['get', 'fresh'], ['get', 'point_count']]],
+                ['to-string', ['get', 'point_count_abbreviated']],
+                ['to-string', ['get', 'fresh']],
+              ],
               'text-font': ['Noto Sans Bold'],
-              'text-size': ['step', ['get', 'point_count'], 9, 10, 10, 50, 11, 200, 12],
+              'text-size': ['step', ['get', 'fresh'], 9, 10, 10, 50, 11, 200, 12],
               'text-offset': [0, 0.15],
               'text-allow-overlap': true,
             }}
@@ -3225,6 +3241,7 @@ const MaplibreViewer = ({
             layout={{
               'icon-image': ['get', 'iconId'],
               'icon-size': ['interpolate', ['linear'], ['zoom'], 2, 0.4, 5, 0.6, 8, 0.8, 12, 1.0],
+              'symbol-sort-key': ['get', 'fresh'],
               'icon-allow-overlap': true,
               'icon-ignore-placement': true,
             }}
@@ -7018,6 +7035,34 @@ const MaplibreViewer = ({
                   )}
                   <div className="mt-1.5 text-[10px] tracking-wider" style={{ color: `${accent}99` }}>
                     SEISMIC — USGS
+                  </div>
+                </div>
+              </Popup>
+            );
+          })()}
+
+        {/* Fire popup */}
+        {selectedEntity?.type === 'firms_fire' &&
+          (() => {
+            const fire = selectedEntity.extra as FireProperties | undefined;
+            if (!fire) return null;
+            const days = fire.earlier_days;
+            const accent = fire.fresh ? '#f97316' : '#9ca3af';
+            return (
+              <Popup longitude={fire.lng} latitude={fire.lat} closeButton={false} closeOnClick={false} onClose={() => onEntityClick?.(null)} className="threat-popup" maxWidth="260px">
+                <div className="map-popup bg-[#1a1035] min-w-[180px]" style={{ borderColor: `${accent}66` }}>
+                  <div className="map-popup-title pb-1" style={{ color: accent, borderBottom: `1px solid ${accent}33` }}>
+                    {days === undefined ? 'FIRE' : fire.fresh ? 'NEW HEAT' : 'ROUTINE HEAT'}
+                  </div>
+                  <div className="map-popup-row">Seen: <span className="text-white">{formatFireTime(fire.acq_date, fire.acq_time)}</span></div>
+                  <div className="map-popup-row">Power: <span className="text-white">{fire.frp.toFixed(1)} MW</span></div>
+                  <div className="map-popup-row">Confidence: <span className="text-white">{fire.confidence}</span></div>
+                  {days !== undefined && (
+                    <div className="map-popup-row">Hot here earlier this week: <span className="text-white">{days === 0 ? 'no' : `${days} ${days === 1 ? 'day' : 'days'}`}</span></div>
+                  )}
+                  {!fire.fresh && <div className="map-popup-row">Likely a gas flare or a factory</div>}
+                  <div className="mt-1.5 text-[10px] tracking-wider" style={{ color: `${accent}99` }}>
+                    HEAT SEEN BY SATELLITE — NASA FIRMS
                   </div>
                 </div>
               </Popup>

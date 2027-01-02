@@ -131,6 +131,7 @@ jobs:
             tests/test_ais_upstream_health.py \
             tests/test_json_bytes.py \
             tests/test_live_data_etag_cache.py \
+            tests/test_firms_watch_areas.py \
             tests/test_freshness_stamps.py \
             tests/test_telegram_media_proxy.py \
             tests/test_perf_p2_p8_p12.py::test_hashchain_flush_uses_compact_json \

@@ -5,6 +5,7 @@ import {
   buildCctvGeoJSON,
   buildKiwisdrGeoJSON,
   buildFirmsGeoJSON,
+  formatFireTime,
   buildInternetOutagesGeoJSON,
   buildDataCentersGeoJSON,
   buildGdeltGeoJSON,
@@ -193,6 +194,23 @@ describe('buildKiwisdrGeoJSON', () => {
 // ─── FIRMS Fires ────────────────────────────────────────────────────────────
 
 describe('buildFirmsGeoJSON', () => {
+  it('sets routine heat apart from new heat', () => {
+    const fire = { lat: 31, lng: 49.6, frp: 150, brightness: 330, confidence: 'nominal', daynight: 'N', acq_date: '2027-01-01', acq_time: '2316' };
+    const icons = buildFirmsGeoJSON([
+      { ...fire, earlier_days: 3 },
+      { ...fire, earlier_days: 2 },
+      fire,
+    ])!.features.map((f) => [f.properties?.iconId, f.properties?.fresh]);
+    expect(icons).toEqual([['fire-routine', 0], ['fire-darkred', 1], ['fire-darkred', 1]]);
+  });
+
+  it('reads the UTC pass time, padded or not', () => {
+    const at = (time: string) => formatFireTime('2027-01-01', time);
+    expect(at('15')).toBe(at('0015'));
+    expect(at('0015')).not.toBe(at('1500'));
+    expect(formatFireTime('', '')).toBe('unknown');
+  });
+
   it('returns null for empty input', () => {
     expect(buildFirmsGeoJSON(undefined)).toBeNull();
   });

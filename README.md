@@ -446,7 +446,7 @@ Adapted from the [OSIRIS](https://github.com/simplifaisoul/osiris) recon stack (
 
 ### 🔥 Environmental & Hazard Monitoring
 
-* **NASA FIRMS Fire Hotspots (24h)** — 5,000+ global thermal anomalies from NOAA-20 VIIRS satellite, updated every cycle. Flame-shaped icons color-coded by fire radiative power (FRP): yellow (low), orange, red, dark red (intense). Clustered at low zoom with fire-shaped cluster markers.
+* **NASA FIRMS Fire Hotspots (24h)** — the 5,000 strongest fires worldwide, plus every detection from the NOAA-20 and NOAA-21 satellites in the Middle East, Ukraine, Taiwan and Cuba, refreshed every half hour. In those areas, spots that were already hot on three or more days of the last week (gas flares, steelworks) are grey, so new heat stands out; grouped markers count new heat only. Flame-shaped icons color-coded by fire radiative power (FRP): yellow (low), orange, red, dark red (intense). Clustered at low zoom with fire-shaped cluster markers.
 * **Volcanoes** — Smithsonian Global Volcanism Program Holocene volcanoes plotted worldwide (NEW)
 * **Weather Alerts** — Severe weather polygons with urgency/severity indicators (NEW)
 * **Air Quality (PM2.5)** — OpenAQ stations worldwide with real-time particulate matter readings (NEW)
