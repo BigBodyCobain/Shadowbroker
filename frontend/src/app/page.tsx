@@ -1026,8 +1026,8 @@ export default function Dashboard() {
                       className="sb-chip flex items-center gap-2 px-3.5 py-2 text-[11px] font-mono tracking-[0.13em] uppercase text-cyan-300 hover:text-cyan-100 whitespace-nowrap"
                     >
                       <Clock size={12} aria-hidden="true" />
-                      <span>Time Machine</span>
-                      <span className="hidden xl:inline text-[10px] tracking-[0.1em] text-[var(--text-muted)]">
+                      <span className="hidden min-[1400px]:inline">Time Machine</span>
+                      <span className="hidden min-[1700px]:inline text-[10px] tracking-[0.1em] text-[var(--text-muted)]">
                         · Right-click map
                       </span>
                     </button>
