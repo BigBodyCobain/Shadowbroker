@@ -44,11 +44,24 @@ function secretNames() {
   if (fs.existsSync(example)) {
     for (const line of fs.readFileSync(example, 'utf8').split(/\r?\n/)) {
       const m = /^\s*#?\s*([A-Z][A-Z0-9_]{3,})\s*=/.exec(line);
-      if (m && /(KEY|TOKEN|SECRET|PASSWORD|PASSCODE|CREDENTIAL)/.test(m[1])) names.add(m[1]);
+      if (m && (/(KEY|TOKEN|SECRET|PASSWORD|PASSCODE|CREDENTIAL)/.test(m[1]) || /^SWIM_(?!ENABLED$)/.test(m[1]))) {
+        names.add(m[1]);
+      }
     }
   }
   // Always checked, even if .env.example drops them.
-  for (const name of ['ADMIN_KEY', 'OPENSKY_CLIENT_SECRET', 'AIS_API_KEY', 'SHODAN_API_KEY', 'CARTO_API_KEY']) {
+  for (const name of [
+    'ADMIN_KEY',
+    'OPENSKY_CLIENT_SECRET',
+    'AIS_API_KEY',
+    'SHODAN_API_KEY',
+    'CARTO_API_KEY',
+    'SWIM_JMS_URL',
+    'SWIM_MESSAGE_VPN',
+    'SWIM_QUEUE_NAME',
+    'SWIM_USERNAME',
+    'SWIM_PASSWORD',
+  ]) {
     names.add(name);
   }
   return [...names];

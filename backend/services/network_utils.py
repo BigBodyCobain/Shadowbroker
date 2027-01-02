@@ -291,7 +291,7 @@ def fetch_with_curl(url, method="GET", json_data=None, timeout=15, headers=None,
                 # A missing article or denied resource does not mean the whole
                 # host is down. Never retry client errors through curl.
                 if res.status_code == 429:
-                    logger.warning(f"Upstream rate limit hit for {url}; not bypassing with curl.")
+                    logger.warning(f"Upstream rate limit hit for {domain}; not bypassing with curl.")
                 return res
             res.raise_for_status()
             # Clear failure caches on success
@@ -301,7 +301,8 @@ def fetch_with_curl(url, method="GET", json_data=None, timeout=15, headers=None,
             return res
         except (requests.RequestException, ConnectionError, TimeoutError, OSError) as e:
             fallback = "falling back to curl" if external_curl_fallback_enabled() else "skipping external curl"
-            logger.warning(f"Python requests failed for {url} ({e}), {fallback}...")
+            # Some addresses carry an API key, and the exception text repeats the address.
+            logger.warning(f"Python requests failed for {domain} ({type(e).__name__}), {fallback}...")
             with _cb_lock:
                 _domain_fail_cache[domain] = time.time()
 
@@ -355,7 +356,7 @@ def fetch_with_curl(url, method="GET", json_data=None, timeout=15, headers=None,
                 _circuit_breaker[domain] = time.time()
             return _DummyResponse(500, "")
     except (subprocess.SubprocessError, ConnectionError, TimeoutError, OSError) as curl_e:
-        logger.error(f"curl fallback exception: {curl_e}")
+        logger.error(f"curl fallback exception for {domain}: {type(curl_e).__name__}")
         with _cb_lock:
             _circuit_breaker[domain] = time.time()
         return _DummyResponse(500, "")

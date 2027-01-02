@@ -425,7 +425,10 @@ const MapLegend = React.memo(function MapLegend({
             </div>
 
             {/* Footer */}
-            <div className="p-3 border-t border-[var(--border-primary)]/80 flex-shrink-0">
+            <div className="p-3 border-t border-[var(--border-primary)]/80 flex-shrink-0 space-y-1">
+              <div className="text-[10.5px] text-cyan-300 font-mono text-center tracking-wider">
+                TIP: RIGHT-CLICK ANYWHERE ON THE MAP FOR THE 44-YEAR SATELLITE TIME MACHINE (PRESENT → 1982)
+              </div>
               <div className="text-[10.5px] text-[var(--text-muted)] font-mono text-center tracking-wider">
                 {LEGEND.reduce((sum, c) => sum + c.items.length, 0)} ICON DEFINITIONS ACROSS{' '}
                 {LEGEND.length} CATEGORIES

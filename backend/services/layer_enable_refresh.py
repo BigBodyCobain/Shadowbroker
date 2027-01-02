@@ -77,13 +77,9 @@ def _slow_fetch(key: str) -> None:
         logger.info("CCTV loaded (layer enabled)")
         return
     if key == "firms":
-        from services.fetchers.earth_observation import (
-            fetch_firms_country_fires,
-            fetch_firms_fires,
-        )
+        from services.fetchers.earth_observation import fetch_firms_fires
 
         fetch_firms_fires()
-        fetch_firms_country_fires()
         logger.info("FIRMS fires loaded (layer enabled)")
         return
     if key == "psk_reporter":

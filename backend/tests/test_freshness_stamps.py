@@ -196,7 +196,6 @@ def test_slow_tier_cycle_stamps_correlations(monkeypatch, clean_fingerprints):
         "fetch_news",
         "fetch_earthquakes",
         "fetch_firms_fires",
-        "fetch_firms_country_fires",
         "fetch_weather",
         "fetch_space_weather",
         "fetch_internet_outages",
@@ -330,6 +329,29 @@ def test_fast_endpoint_reports_tracked_flights_version_then_delta(client, clean_
     assert deltas.get("tracked_flights", {}).get("upsert"), (
         "delta payload must contain the changed tracked flights"
     )
+
+
+def test_layer_off_since_startup_does_not_disable_deltas(client, clean_fingerprints):
+    """An empty, never-published layer has no version to echo; deltas must still work."""
+    for key in ("commercial_flights", "military_flights", "private_flights", "private_jets", "tracked_flights"):
+        _reset_fingerprint(key)
+        _write_layer(key, [])
+        _mark_fresh(key)
+    _reset_fingerprint("ships")
+    _write_layer("ships", [])
+
+    versions = client.get("/api/live-data/fast").json()["layer_versions"]
+    assert "ships" not in versions
+    echoed = ",".join(f"{key}:{ver}" for key, ver in versions.items())
+
+    response = client.get(f"/api/live-data/fast?lv={echoed}")
+    assert response.headers.get("x-sb-mode") == "delta"
+
+    # Once the layer is switched on and publishes, the client needs the full data.
+    _write_layer("ships", [{"mmsi": "1", "lat": 1.0, "lng": 1.0}])
+    _mark_fresh("ships")
+    response = client.get(f"/api/live-data/fast?lv={echoed}")
+    assert response.headers.get("x-sb-mode") != "delta"
 
 
 def test_unstamped_tracked_write_forces_full_snapshot_fallback(client, clean_fingerprints):

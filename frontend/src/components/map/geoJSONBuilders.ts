@@ -509,14 +509,69 @@ export function buildScannerGeoJSON(scanners?: Scanner[], inView?: InViewFilter)
 
 // ─── NASA FIRMS Fires ───────────────────────────────────────────────────────
 
-export function buildFirmsGeoJSON(fires?: FireHotspot[]): FC {
+export interface FireProperties {
+  lat: number;
+  lng: number;
+  frp: number;
+  /** 1 for new heat, 0 for a spot that is hot most days. */
+  fresh: 0 | 1;
+  /** 1 for new heat in a watch area, seen in the last three hours. */
+  burning: 0 | 1;
+  confidence: string;
+  acq_date: string;
+  acq_time: string;
+  earlier_days?: number;
+  satellite?: string;
+  live?: boolean;
+  first_date?: string;
+  first_time?: string;
+}
+
+/** NASA gives UTC as "2027-01-01" and "2316". NaN when it is missing. */
+function fireTime(date = '', time = ''): number {
+  const hhmm = String(time).padStart(4, '0');
+  return Date.parse(`${date}T${hhmm.slice(0, 2)}:${hhmm.slice(2)}:00Z`);
+}
+
+/** "16 min ago", or "5 h ago" from two hours on. */
+export function formatFireAge(date: string, time: string, now = Date.now()): string {
+  const minutes = Math.max(0, Math.round((now - fireTime(date, time)) / 60_000));
+  if (Number.isNaN(minutes)) return 'unknown';
+  return minutes < 120 ? `${minutes} min ago` : `${Math.round(minutes / 60)} h ago`;
+}
+
+/** The pass time in the viewer's own time zone. */
+export function formatFireTime(date: string, time: string): string {
+  const at = fireTime(date, time);
+  if (Number.isNaN(at)) return 'unknown';
+  return new Date(at).toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZoneName: 'short',
+  });
+}
+
+/** Hot on this many earlier days of the last week: a gas flare or a factory, not a new fire. */
+export const ROUTINE_HEAT_DAYS = 3;
+const BURNING_MS = 3 * 3_600_000;
+
+export function buildFirmsGeoJSON(fires?: FireHotspot[], now = Date.now()): FC {
   if (!fires?.length) return null;
   return {
     type: 'FeatureCollection' as const,
     features: fires.map((f, i) => {
       const frp = f.frp || 0;
-      const iconId =
-        frp >= 100
+      const routine = (f.earlier_days ?? 0) >= ROUTINE_HEAT_DAYS;
+      // Only watch areas carry earlier_days, so the mark stays rare enough to mean something.
+      const burning =
+        !routine && f.earlier_days !== undefined && now - fireTime(f.acq_date, f.acq_time) <= BURNING_MS;
+      const iconId = routine
+        ? 'fire-routine'
+        : burning
+          ? 'fire-burning'
+          : frp >= 100
           ? 'fire-darkred'
           : frp >= 20
             ? 'fire-red'
@@ -531,6 +586,15 @@ export function buildFirmsGeoJSON(fires?: FireHotspot[]): FC {
           name: `Fire ${frp.toFixed(1)} MW`,
           frp,
           iconId,
+          fresh: routine ? 0 : 1,
+          burning: burning ? 1 : 0,
+          lat: f.lat,
+          lng: f.lng,
+          earlier_days: f.earlier_days,
+          satellite: f.satellite,
+          live: f.live,
+          first_date: f.first_date,
+          first_time: f.first_time,
           brightness: f.brightness || 0,
           confidence: f.confidence || '',
           daynight: f.daynight === 'D' ? 'Day' : 'Night',
