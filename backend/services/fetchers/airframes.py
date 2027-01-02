@@ -641,7 +641,7 @@ def _fetch_messages(*, api_key: str, params: dict[str, Any]) -> list[dict[str, A
     _reserve_daily_budget_slot()
     response = requests.get(
         f"{API_BASE}/messages",
-        headers={"Authorization": f"Bearer {api_key}"},
+        headers={"X-API-Key": api_key},
         params=params,
         timeout=FETCH_TIMEOUT_S,
     )
