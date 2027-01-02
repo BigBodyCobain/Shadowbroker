@@ -7,6 +7,7 @@ import { ChevronLeft, ChevronRight, ChevronUp, ChevronDown, Target } from 'lucid
 import WorldviewLeftPanel from '@/components/WorldviewLeftPanel';
 
 import NewsFeed from '@/components/NewsFeed';
+import MarketsPanel from '@/components/MarketsPanel';
 import FilterPanel from '@/components/FilterPanel';
 import FindLocateBar from '@/components/FindLocateBar';
 import TopRightControls from '@/components/TopRightControls';
@@ -184,7 +185,7 @@ export default function Dashboard() {
   const [legendOpen, setLegendOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
-  const [terminalLaunchToken] = useState(0);
+  const [terminalLaunchToken, setTerminalLaunchToken] = useState(0);
   const [infonetOpen, setInfonetOpen] = useState(false);
   const [meshChatLaunchRequest, setMeshChatLaunchRequest] = useState<{
     tab: 'infonet' | 'meshtastic' | 'dms';
@@ -204,7 +205,13 @@ export default function Dashboard() {
   const [sarAoiEditorOpen, setSarAoiEditorOpen] = useState(false);
   const [sarAoiDropMode, setSarAoiDropMode] = useState(false);
   const [sarAoiDroppedCoords, setSarAoiDroppedCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const sarAoiListChangedRef = useRef(0);
   const [sarAoiListVersion, setSarAoiListVersion] = useState(0);
+
+  const openMeshTerminal = useCallback(() => {
+    setTerminalOpen(true);
+    setTerminalLaunchToken((prev) => prev + 1);
+  }, []);
 
   const openInfonet = useCallback(() => {
     setInfonetOpen(true);
@@ -488,7 +495,7 @@ export default function Dashboard() {
   );
 
   // Right panel: which panel is "focused" (expanded). null = none focused, all normal.
-  const [rightFocusedPanel] = useState<string | null>(null);
+  const [rightFocusedPanel, setRightFocusedPanel] = useState<string | null>(null);
 
   // Auto-expand Data Layers when user starts tracking an SDR/Scanner
   useEffect(() => {
@@ -990,7 +997,7 @@ export default function Dashboard() {
                 className="sb-dock absolute bottom-[60px] z-[200] pointer-events-auto flex flex-col items-center gap-2 hud-zone"
               >
                 {/* LOCATE BAR + VOICE MIC — flex row wrap (§5.1) */}
-                <div className="relative flex items-center gap-2 max-w-full">
+                <div className="relative flex max-w-full items-center gap-2">
                   <LocateBar
                     onLocate={(lat, lng, bounds) => setFlyToLocation({ lat, lng, bounds, ts: Date.now() })}
                     onOpenChange={setLocateBarOpen}
