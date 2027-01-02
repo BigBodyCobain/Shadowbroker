@@ -171,6 +171,7 @@ import {
   INFO_VERIFICATION_CACHE_MAX,
 } from './types';
 
+import { useStickToBottom } from './useStickToBottom';
 import {
   sortMeshRoots,
   sortMeshMessages,
@@ -1273,38 +1274,11 @@ export function useMeshChatController({
 
   const publicMeshPrivacyEnforcedRef = useRef(false);
 
-  const stickToBottomRef = useRef(true);
-
-  const findMessagesScroller = useCallback(() => {
-    let container = messagesEndRef.current?.parentElement ?? null;
-    while (container) {
-      const overflow = getComputedStyle(container).overflowY;
-      if (overflow === 'auto' || overflow === 'scroll') return container;
-      container = container.parentElement;
-    }
-    return null;
-  }, []);
-
-  useEffect(() => {
-    const container = findMessagesScroller();
-    if (!container) return;
-    const onScroll = () => {
-      stickToBottomRef.current =
-        container.scrollHeight - container.scrollTop - container.clientHeight < 40;
-    };
-    container.addEventListener('scroll', onScroll);
-    return () => container.removeEventListener('scroll', onScroll);
-  }, [findMessagesScroller, activeTab, meshView]);
-
-  useEffect(() => {
-    stickToBottomRef.current = true;
-  }, [activeTab, meshView]);
-
-  useEffect(() => {
-    if (!stickToBottomRef.current) return;
-    const container = findMessagesScroller();
-    if (container) container.scrollTop = container.scrollHeight;
-  }, [findMessagesScroller, infoMessages, meshMessages, dmMessages, activeTab, meshView]);
+  const messageContent = useMemo(
+    () => ({ infoMessages, meshMessages, dmMessages }),
+    [infoMessages, meshMessages, dmMessages],
+  );
+  useStickToBottom(messagesEndRef, `${activeTab}|${meshView}|${expanded}`, messageContent);
 
   useEffect(() => {
     if (expanded) setTimeout(() => inputRef.current?.focus(), 100);
