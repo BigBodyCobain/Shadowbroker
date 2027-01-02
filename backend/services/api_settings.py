@@ -168,7 +168,7 @@ API_REGISTRY = [
         "id": "firms_map_key",
         "env_key": "FIRMS_MAP_KEY",
         "name": "NASA FIRMS — MAP Key (optional)",
-        "description": "Optional NASA Earthdata MAP key for country-scoped VIIRS fire enrichment. Global VIIRS hotspots work without a key; set this only if you want per-country FIRMS detail. Free from NASA Earthdata.",
+        "description": "Free key from NASA that adds live fires in the Middle East, Ukraine, Taiwan and Cuba, about half an hour after a weather satellite sees them. Without it, fires come from satellites that pass a few times a day and can be many hours old.",
         "category": "Geophysical",
         "url": "https://firms.modaps.eosdis.nasa.gov/api/area/",
         "required": False,

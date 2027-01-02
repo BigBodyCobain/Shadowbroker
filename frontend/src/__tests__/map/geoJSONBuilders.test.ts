@@ -5,6 +5,7 @@ import {
   buildCctvGeoJSON,
   buildKiwisdrGeoJSON,
   buildFirmsGeoJSON,
+  formatFireAge,
   formatFireTime,
   buildInternetOutagesGeoJSON,
   buildDataCentersGeoJSON,
@@ -202,6 +203,28 @@ describe('buildFirmsGeoJSON', () => {
       fire,
     ])!.features.map((f) => [f.properties?.iconId, f.properties?.fresh]);
     expect(icons).toEqual([['fire-routine', 0], ['fire-darkred', 1], ['fire-darkred', 1]]);
+  });
+
+  it('rings only new heat from the last three hours, where the history is known', () => {
+    const now = Date.parse('2027-01-02T02:16:00Z');
+    const fire = { lat: 35.7, lng: 50.9, frp: 14, brightness: 330, confidence: '64%', daynight: 'N', acq_date: '2027-01-01', acq_time: '2316' };
+    const icons = buildFirmsGeoJSON(
+      [
+        { ...fire, earlier_days: 0 },
+        { ...fire, earlier_days: 0, acq_time: '2315' },
+        { ...fire, earlier_days: 7 },
+        fire,
+      ],
+      now,
+    )!.features.map((f) => f.properties?.iconId);
+    expect(icons).toEqual(['fire-burning', 'fire-orange', 'fire-routine', 'fire-orange']);
+  });
+
+  it('says how long ago a fire was seen', () => {
+    const now = Date.parse('2027-01-02T00:16:00Z');
+    expect(formatFireAge('2027-01-02', '0', now)).toBe('16 min ago');
+    expect(formatFireAge('2027-01-01', '1916', now)).toBe('5 h ago');
+    expect(formatFireAge('', '', now)).toBe('unknown');
   });
 
   it('reads the UTC pass time, padded or not', () => {

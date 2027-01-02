@@ -88,7 +88,9 @@ def build_scm_payload() -> dict[str, Any]:
     _apply_seismic_threats(suppliers, earthquakes)
 
     # The strongest only: the list also holds every faint heat spot around Taiwan.
-    fires = heapq.nlargest(5000, refs.get("firms_fires") or [], key=lambda f: f.get("frp") or 0)
+    # Live satellites place a fire too roughly, and rate its power on another scale.
+    precise = [f for f in refs.get("firms_fires") or [] if not f.get("live")]
+    fires = heapq.nlargest(5000, precise, key=lambda f: f.get("frp") or 0)
     for sup in suppliers:
         count = 0
         for fire in fires:

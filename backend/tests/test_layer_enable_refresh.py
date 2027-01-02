@@ -14,13 +14,11 @@ def test_refresh_firms_on_enable_only():
 
     with (
         patch("services.fetchers.earth_observation.fetch_firms_fires") as firms,
-        patch("services.fetchers.earth_observation.fetch_firms_country_fires") as country,
         patch("services.layer_enable_refresh._run_slow_enable_fetches") as run_slow,
         patch("services.fetchers._store.bump_data_version") as bump,
     ):
         refresh_newly_enabled_layers({**before, "firms": False})
         firms.assert_not_called()
-        country.assert_not_called()
         run_slow.assert_called_once()
         assert run_slow.call_args[0][0] == ("firms",)
         bump.assert_not_called()

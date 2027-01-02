@@ -259,6 +259,12 @@ export interface FireHotspot {
   acq_time: string;
   /** Watch areas only: on how many earlier days of the last week this spot was hot. */
   earlier_days?: number;
+  satellite?: string;
+  /** From a satellite parked over the region: minutes old, placed within a few kilometres. */
+  live?: boolean;
+  /** Live only: when this spot was first seen in the last hours. */
+  first_date?: string;
+  first_time?: string;
 }
 
 // ─── TRAINS ────────────────────────────────────────────────────────────

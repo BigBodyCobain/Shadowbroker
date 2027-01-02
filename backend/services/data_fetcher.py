@@ -54,7 +54,6 @@ from services.fetchers.unusual_whales import fetch_unusual_whales  # noqa: F401
 from services.fetchers.earth_observation import (  # noqa: F401
     fetch_earthquakes,
     fetch_firms_fires,
-    fetch_firms_country_fires,
     fetch_space_weather,
     fetch_weather,
     fetch_weather_alerts,
@@ -468,7 +467,6 @@ def update_slow_data():
         fetch_news,
         fetch_earthquakes,
         fetch_firms_fires,
-        fetch_firms_country_fires,
         fetch_weather,
         fetch_space_weather,
         fetch_internet_outages,
