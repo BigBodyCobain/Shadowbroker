@@ -2,6 +2,7 @@
 
 import { useState, useMemo, useRef, useCallback, useEffect, useLayoutEffect } from 'react';
 import { motion } from '@/lib/motion';
+import { createPortal } from 'react-dom';
 import { Search, X, Check, GripHorizontal } from 'lucide-react';
 
 interface FilterField {
@@ -219,7 +220,7 @@ export default function AdvancedFilterModal({
   };
   const c = colorMap[accentColorName] || colorMap.cyan;
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-[9999] pointer-events-auto"
       onClick={(e) => {
@@ -472,6 +473,7 @@ export default function AdvancedFilterModal({
           </div>
         </motion.div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
