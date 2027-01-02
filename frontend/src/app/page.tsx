@@ -3,7 +3,7 @@
 import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { motion } from '@/lib/motion';
-import { ChevronLeft, ChevronRight, ChevronUp, ChevronDown, Target } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ChevronUp, ChevronDown, Target, Clock } from 'lucide-react';
 import WorldviewLeftPanel from '@/components/WorldviewLeftPanel';
 
 import NewsFeed from '@/components/NewsFeed';
@@ -35,13 +35,17 @@ import StartupWarmupModal, { useStartupWarmupNotice } from '@/components/Startup
 import type { ActiveLayers, KiwiSDR, Scanner, SelectedEntity } from '@/types/dashboard';
 import {
   getDefaultActiveLayers,
+  getDefaultMapProjection,
   getDefaultMapStyle,
   loadActiveFilters,
   loadActiveLayers,
+  loadMapProjection,
   loadMapStyle,
   saveActiveFilters,
   saveActiveLayers,
+  saveMapProjection,
   saveMapStyle,
+  type MapProjection,
   type MapStyle,
 } from '@/lib/layerPreferences';
 import type { ShodanSearchMatch } from '@/types/shodan';
@@ -50,6 +54,7 @@ import { findNewsArticle } from '@/lib/newsArticles';
 import { useDataPolling, LAYER_TOGGLE_EVENT } from '@/hooks/useDataPolling';
 import { useBackendStatus, useDataKey, useDataKeys } from '@/hooks/useDataStore';
 import { useReverseGeocode } from '@/hooks/useReverseGeocode';
+import { useOperatorSession } from '@/hooks/useOperatorSession';
 import { useRegionDossier } from '@/hooks/useRegionDossier';
 import { useGtDossier } from '@/hooks/useGtDossier';
 import { useAgentActions } from '@/hooks/useAgentActions';
@@ -102,7 +107,7 @@ export default function Dashboard() {
   }, [selectedEntity]);
   const [trackedSdr, setTrackedSdr] = useState<KiwiSDR | null>(null);
   const [trackedScanner, setTrackedScanner] = useState<Scanner | null>(null);
-  const { regionDossier, regionDossierLoading, handleMapRightClick } = useRegionDossier(
+  const { regionDossier, regionDossierLoading, handleMapRightClick, queryRegionImagery } = useRegionDossier(
     selectedEntity,
     setSelectedEntity,
   );
@@ -238,13 +243,20 @@ export default function Dashboard() {
   // persisted and never pushed back — the operator's own toggles stay theirs.
   const [layerOverrides, setLayerOverrides] = useState<Partial<ActiveLayers>>({});
   const [activeStyle, setActiveStyle] = useState<MapStyle>(getDefaultMapStyle);
+  const [mapProjection, setMapProjection] = useState<MapProjection>(getDefaultMapProjection);
   const [activeFilters, setActiveFilters] = useState<Record<string, string[]>>({});
   const [layerPrefsHydrated, setLayerPrefsHydrated] = useState(false);
 
   // SSR/hydration cannot read localStorage in useState — load saved UI prefs after mount.
   useEffect(() => {
-    setActiveLayers(loadActiveLayers());
-    setActiveStyle(loadMapStyle());
+    const hydratedStyle = loadMapStyle();
+    const hydratedLayers = loadActiveLayers();
+    if (hydratedStyle === 'SATELLITE') {
+      hydratedLayers.highres_satellite = true;
+    }
+    setActiveLayers(hydratedLayers);
+    setActiveStyle(hydratedStyle);
+    setMapProjection(loadMapProjection());
     setActiveFilters(loadActiveFilters());
     setLayerPrefsHydrated(true);
   }, []);
@@ -258,6 +270,11 @@ export default function Dashboard() {
     if (!layerPrefsHydrated) return;
     saveMapStyle(activeStyle);
   }, [activeStyle, layerPrefsHydrated]);
+
+  useEffect(() => {
+    if (!layerPrefsHydrated) return;
+    saveMapProjection(mapProjection);
+  }, [mapProjection, layerPrefsHydrated]);
 
   // exposes the basemap to CSS so sensor filters can tame bright satellite imagery
   useEffect(() => {
@@ -611,9 +628,10 @@ export default function Dashboard() {
   // Agent fly_to handler (sar_focus_aoi etc.) — wired here now that
   // setFlyToLocation is in scope.  show_image is routed through
   // useAgentActions at the top of Dashboard.
+  const operatorSession = useOperatorSession();
   useAgentActions(handleMapRightClick, ({ lat, lng, zoom }) => {
     setFlyToLocation({ lat, lng, zoom, ts: Date.now() });
-  }, secondaryBootReady, (reference) => {
+  }, secondaryBootReady && operatorSession, (reference) => {
     const article = findNewsArticle(reference);
     if (article) setSelectedEntity({ id: article.id, type: 'news', name: article.title });
   });
@@ -668,6 +686,7 @@ export default function Dashboard() {
           <MaplibreViewer
             activeLayers={firstPaintActiveLayers}
             activeStyle={activeStyle}
+            projection={mapProjection}
             activeFilters={activeFilters}
             effects={memoizedEffects}
             onEntityClick={setSelectedEntity}
@@ -685,6 +704,7 @@ export default function Dashboard() {
             onRightClick={handleMapRightClick}
             regionDossier={regionDossier}
             regionDossierLoading={regionDossierLoading}
+            onQueryRegionImagery={queryRegionImagery}
             onViewStateChange={setMapView}
             measureMode={measureMode}
             onMeasureClick={handleMeasureClick}
@@ -756,6 +776,8 @@ export default function Dashboard() {
                         setActiveStyle(style);
                         setActiveLayers((l) => ({ ...l, highres_satellite: style === 'SATELLITE' }));
                       }}
+                      mapProjection={mapProjection}
+                      onMapProjectionChange={setMapProjection}
                       onOpenSarAoiEditor={() => setSarAoiEditorOpen(true)}
                       gibsDate={gibsDate}
                       setGibsDate={setGibsDate}
@@ -914,8 +936,8 @@ export default function Dashboard() {
               {/* FIND / LOCATE */}
               <div className="flex-shrink-0">
               <FindLocateBar
-                onLocate={(lat, lng, _entityId, _entityType) => {
-                  setFlyToLocation({ lat, lng, ts: Date.now() });
+                onLocate={(lat, lng, _entityId, _entityType, bounds) => {
+                  setFlyToLocation({ lat, lng, bounds, ts: Date.now() });
                 }}
                 onFilter={(filterKey, value) => {
                     setActiveFilters((prev) => {
@@ -980,12 +1002,36 @@ export default function Dashboard() {
                 }}
                 className="sb-dock absolute bottom-[60px] left-1/2 -translate-x-1/2 z-[200] pointer-events-auto flex flex-col items-center gap-2 hud-zone"
               >
-                {/* LOCATE BAR + VOICE MIC — flex row wrap (§5.1) */}
+                {/* LOCATE BAR + TIME MACHINE CUE + VOICE MIC — flex row wrap (§5.1) */}
                 <div className="relative flex items-center gap-2">
                   <LocateBar
                     onLocate={(lat, lng, bounds) => setFlyToLocation({ lat, lng, bounds, ts: Date.now() })}
                     onOpenChange={setLocateBarOpen}
                   />
+                  {!locateBarOpen && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const b = viewBoundsRef.current;
+                        let lat = mouseCoords?.lat ?? mapView.latitude;
+                        let lng = mouseCoords?.lng ?? 0;
+                        if (b) {
+                          lat = (b.south + b.north) / 2;
+                          lng = b.west <= b.east ? (b.west + b.east) / 2 : (((b.west + b.east + 360) / 2 + 180) % 360) - 180;
+                        }
+                        void handleMapRightClick({ lat, lng });
+                      }}
+                      aria-label="Open 44-Year Satellite Time Machine (or right-click anywhere on the map)"
+                      title="Right-click anywhere on the map — or click here for the current view — to open the 44-Year Satellite Time Machine (Present → 1982)"
+                      className="sb-chip flex items-center gap-2 px-3.5 py-2 text-[11px] font-mono tracking-[0.13em] uppercase text-cyan-300 hover:text-cyan-100 whitespace-nowrap"
+                    >
+                      <Clock size={12} aria-hidden="true" />
+                      <span>Time Machine</span>
+                      <span className="hidden xl:inline text-[10px] tracking-[0.1em] text-[var(--text-muted)]">
+                        · Right-click map
+                      </span>
+                    </button>
+                  )}
                   <ErrorBoundary name="VoiceMicButton">
                     <VoiceMicButton />
                   </ErrorBoundary>
@@ -1040,6 +1086,21 @@ export default function Dashboard() {
                     <span className="text-[14px] text-cyan-400 font-mono font-bold">
                       {activeStyle === 'DEFAULT' ? 'MAP' : activeStyle}
                     </span>
+                  </button>
+
+                  {/* Flat map / 3D globe */}
+                  <button
+                    type="button"
+                    onClick={() => setMapProjection((p) => (p === 'GLOBE' ? 'FLAT' : 'GLOBE'))}
+                    title={`Switch to ${mapProjection === 'GLOBE' ? 'the flat map' : 'the 3D globe'} (also under VIEW)`}
+                    aria-label={`Map view: ${mapProjection === 'GLOBE' ? 'globe' : 'flat'}. Click to switch.`}
+                    aria-pressed={mapProjection === 'GLOBE'}
+                    className="sb-style-cell group flex flex-col items-center w-[84px] -my-1 py-1 rounded-lg border border-transparent hover:border-cyan-500/40 hover:bg-cyan-500/10 transition-colors cursor-pointer"
+                  >
+                    <span className="text-[11px] text-[var(--text-muted)] font-mono tracking-[0.14em] group-hover:text-cyan-300">
+                      {t('controls.projection')} ⇄
+                    </span>
+                    <span className="text-[14px] text-cyan-400 font-mono font-bold">{mapProjection}</span>
                   </button>
 
                   {/* Divider */}

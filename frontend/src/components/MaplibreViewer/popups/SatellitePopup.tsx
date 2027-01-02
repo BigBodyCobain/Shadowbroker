@@ -1,7 +1,8 @@
 'use client';
 
 import React from 'react';
-import { Popup } from 'react-map-gl/maplibre';
+import { HudAwarePopup as Popup } from '@/components/map/HudAwarePopup';
+import type { Popup as MaplibrePopup } from 'maplibre-gl';
 import WikiImage from '@/components/WikiImage';
 import type { Satellite, SatManeuverAlert } from '@/types/dashboard';
 
@@ -9,6 +10,12 @@ export interface SatellitePopupProps {
   sat: Satellite;
   maneuverAlert?: SatManeuverAlert;
   onClose: () => void;
+  /**
+   * Globe view: the satellite is drawn at its orbit height, not on the ground, so the
+   * caller moves the popup's offset every frame to keep it on the model.
+   */
+  followModel?: boolean;
+  popupRef?: React.Ref<MaplibrePopup>;
 }
 
 const MISSION_LABELS: Record<string, string> = {
@@ -26,18 +33,19 @@ const MISSION_LABELS: Record<string, string> = {
   communication: '📡 COMMUNICATION',
 };
 
-export function SatellitePopup({ sat, maneuverAlert, onClose }: SatellitePopupProps) {
+export function SatellitePopup({ sat, maneuverAlert, onClose, followModel, popupRef }: SatellitePopupProps) {
   const isISS = sat.mission === 'space_station' && sat.name?.includes('ISS');
 
   return (
     <Popup
+      ref={popupRef}
       longitude={sat.lng}
       latitude={sat.lat}
       closeButton={false}
       closeOnClick={false}
       onClose={onClose}
       anchor="bottom"
-      offset={isISS ? 20 : 12}
+      offset={followModel ? undefined : isISS ? 20 : 12}
       maxWidth={isISS ? '320px' : '260px'}
     >
       <div className={`map-popup ${isISS ? 'border border-yellow-500/50' : 'border border-cyan-500/30'}`}>
@@ -69,7 +77,12 @@ export function SatellitePopup({ sat, maneuverAlert, onClose }: SatellitePopupPr
         )}
         <div className="map-popup-row">
           Altitude:{' '}
-          <span className="text-[#44ff88]">{sat.alt_km?.toLocaleString()} km</span>
+          {/* Corrupt orbit data can give impossible heights (the map draws those at 550 km). */}
+          {Number(sat.alt_km) > 0 && Number(sat.alt_km) <= 60_000 ? (
+            <span className="text-[#44ff88]">{Number(sat.alt_km).toLocaleString()} km</span>
+          ) : (
+            <span className="text-gray-400">unknown</span>
+          )}
         </div>
         {maneuverAlert && (
           <div className="mt-1.5 p-1.5 rounded bg-red-900/30 border border-red-500/40">

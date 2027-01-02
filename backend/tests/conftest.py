@@ -27,6 +27,7 @@ def _suppress_background_services():
     with (
         patch("services.data_fetcher.start_scheduler"),
         patch("services.data_fetcher.stop_scheduler"),
+        patch("services.fetchers.icao_blocks._ensure_loaded"),
         patch("services.ais_stream.start_ais_stream"),
         patch("services.ais_stream.stop_ais_stream"),
         patch("services.carrier_tracker.start_carrier_tracker"),

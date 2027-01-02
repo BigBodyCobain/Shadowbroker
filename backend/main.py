@@ -7,6 +7,7 @@ import logging
 import asyncio
 import base64
 import hmac
+import html as _html
 import importlib
 import ipaddress
 import secrets
@@ -171,6 +172,15 @@ _SECRET_VARS = [
     "AISHUB_USERNAME",
     "OPENSKY_CLIENT_ID",
     "OPENSKY_CLIENT_SECRET",
+    "AIRFRAMES_API_KEY",
+    "AVIOADSB_API_KEY",
+    "AIRPLANES_LIVE_API_KEY",
+    "ADSB_LOL_API_KEY",
+    "SWIM_JMS_URL",
+    "SWIM_MESSAGE_VPN",
+    "SWIM_QUEUE_NAME",
+    "SWIM_USERNAME",
+    "SWIM_PASSWORD",
     "LTA_ACCOUNT_KEY",
     "CORS_ORIGINS",
     "ADMIN_KEY",
@@ -197,6 +207,7 @@ for _var in _SECRET_VARS:
             logger.error(f"Failed to read secret file {_file_path} for {_var}: {_e}")
 
 from fastapi import APIRouter, FastAPI, Request, Response, Query, Depends, HTTPException
+from fastapi.responses import HTMLResponse
 from fastapi.exception_handlers import http_exception_handler as fastapi_http_exception_handler
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -395,6 +406,7 @@ infonet_router = _load_optional_router("routers.infonet")
 if _MESH_ONLY:
     # Empty routers keep include_router() call sites unchanged without loading OSINT.
     cctv_router = APIRouter()
+    broadcast_router = APIRouter()
     radio_router = APIRouter()
     sigint_router = APIRouter()
     tools_router = APIRouter()
@@ -413,6 +425,7 @@ if _MESH_ONLY:
     voice_router = APIRouter()
 else:
     cctv_router = _load_optional_router("routers.cctv")
+    broadcast_router = _load_optional_router("routers.broadcast")
     radio_router = _load_optional_router("routers.radio")
     sigint_router = _load_optional_router("routers.sigint")
     tools_router = _load_optional_router("routers.tools")
@@ -2825,6 +2838,14 @@ async def lifespan(app: FastAPI):
         # begins accumulating live vessel data via WebSocket in the background.
         start_ais_stream()
 
+        # Start optional FAA SWIM SCDS (TFMS) oceanic flight stream if configured.
+        try:
+            from services.fetchers.swim_tfms import start_swim_stream
+
+            start_swim_stream()
+        except Exception as e:
+            logger.warning(f"FAA SWIM TFMS stream startup skipped: {e}")
+
         # Carrier tracker runs its own initial update_carrier_positions() internally
         # in _scheduler_loop, so we do NOT call it again in the preload thread.
         start_carrier_tracker()
@@ -2969,6 +2990,12 @@ async def lifespan(app: FastAPI):
         # Shutdown: Stop all background services
         _NODE_SYNC_STOP.set()
         stop_ais_stream()
+        try:
+            from services.fetchers.swim_tfms import stop_swim_stream
+
+            stop_swim_stream()
+        except Exception:
+            pass
         stop_scheduler()
         stop_carrier_tracker()
         try:
@@ -2998,7 +3025,188 @@ async def lifespan(app: FastAPI):
         pass
 
 
-app = FastAPI(title="Live Risk Dashboard API", lifespan=lifespan)
+app = FastAPI(
+    title="Live Risk Dashboard API",
+    lifespan=lifespan,
+    docs_url=None,
+    redoc_url=None,
+    openapi_url="/openapi.json",
+)
+
+# Pinned doc UI assets (npm). Bump versions intentionally; update SRI hashes if changed.
+_SWAGGER_UI_CSS = "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.36.0/swagger-ui.css"
+_SWAGGER_UI_JS = "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.36.0/swagger-ui-bundle.js"
+_SWAGGER_UI_CSS_SRI = "sha384-z/AtSaOHGn5MJ5auAHXUypohywlIWLBZo1jeGmhdpVIbCnFhxAH92cwdV41oyINc"
+_SWAGGER_UI_JS_SRI = "sha384-fUpRgC19yPykTqzdrUbdAg8NTiu16NEKf9U12J+IJWCg8/1mEI8f2+PEIz60Wyd+"
+# ReDoc 2.x ships a classic (non-module) standalone bundle; 3.2.0 uses import.meta and fails as a classic script.
+_REDOC_JS = "https://cdn.jsdelivr.net/npm/redoc@2.5.0/bundles/redoc.standalone.js"
+_REDOC_JS_SRI = "sha384-4vOjrBu7SuDWXcAw1qFznVLA/sKL+0l4nn+J1HY8w7cpa6twQEYuh4b0Cwuo7CyX"
+
+# Inline Swagger bootstrap script. Kept as a constant so its CSP hash stays in sync.
+_SWAGGER_INIT_JS = """window.onload=()=>{window.ui=SwaggerUIBundle({url:'/openapi.json',dom_id:'#swagger-ui',presets:[SwaggerUIBundle.presets.apis,SwaggerUIBundle.SwaggerUIStandalonePreset],layout:'BaseLayout'});};"""
+_SWAGGER_INIT_JS_HASH = "sha256-" + base64.b64encode(_hashlib_mod.sha256(_SWAGGER_INIT_JS.encode()).digest()).decode()
+
+# Pinned package origins. Each page is scoped to its own package so it cannot pull
+# scripts or styles from the other package, or from the rest of jsdelivr.
+_SWAGGER_PKG = "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.36.0/"
+_REDOC_PKG = "https://cdn.jsdelivr.net/npm/redoc@2.5.0/"
+# ReDoc draws its footer logo from here; it is the only asset outside 'self'.
+_REDOC_LOGO_ORIGIN = "https://cdn.redoc.ly"
+
+
+def _docs_csp(package: str = "", *, script_hash: str = "", img_extra: str = "") -> str:
+    """Build the CSP for a doc page, scoped to one pinned package.
+
+    Both bundles reach their `new Function` fallback only when `globalThis` is
+    absent, which never happens in a modern browser, so 'unsafe-eval' is not needed.
+    """
+    script_src = "script-src 'self'"
+    style_src = "style-src 'self' 'unsafe-inline'"
+    font_src = "font-src 'self' data:"
+    if package:
+        script_src += f" {package}"
+        style_src += f" {package}"
+        font_src += f" {package}"
+    if script_hash:
+        script_src += f" '{script_hash}'"
+    return (
+        "default-src 'self'; "
+        f"{script_src}; "
+        f"{style_src}; "
+        f"img-src 'self' data: blob:{img_extra}; "
+        "connect-src 'self'; "
+        f"{font_src}; "
+        "worker-src 'self' blob:; "
+        "object-src 'none'; "
+        "frame-ancestors 'none'; "
+        "base-uri 'self'"
+    )
+
+
+_DOCS_CSP = _docs_csp(_SWAGGER_PKG, script_hash=_SWAGGER_INIT_JS_HASH)
+_REDOC_CSP = _docs_csp(_REDOC_PKG, img_extra=f" {_REDOC_LOGO_ORIGIN}")
+_HELP_CSP = _docs_csp()
+
+
+def _docs_html_response(html: str, csp: str = _DOCS_CSP) -> HTMLResponse:
+    return HTMLResponse(html, headers={"Content-Security-Policy": csp})
+
+
+@app.get("/docs", include_in_schema=False)
+async def swagger_ui_html():
+    # _SWAGGER_INIT_JS is a fixed bootstrap script (no dynamic interpolation) so its SHA-256
+    # can be allowlisted in _DOCS_CSP. The OpenAPI URL is fixed to /openapi.json by app config.
+    html = f"""<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{app.title} - Swagger UI</title>
+    <link rel="stylesheet" href="{_SWAGGER_UI_CSS}" integrity="{_SWAGGER_UI_CSS_SRI}" crossorigin="anonymous">
+  </head>
+  <body>
+    <div id="swagger-ui"></div>
+    <script src="{_SWAGGER_UI_JS}" integrity="{_SWAGGER_UI_JS_SRI}" crossorigin="anonymous"></script>
+    <script>{_SWAGGER_INIT_JS}</script>
+  </body>
+</html>"""
+    return _docs_html_response(html)
+
+
+@app.get("/redoc", include_in_schema=False)
+async def redoc_html():
+    html = f"""<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{app.title} - ReDoc</title>
+    <style>body {{ margin: 0; padding: 0; }}</style>
+  </head>
+  <body>
+    <redoc spec-url="{app.openapi_url or "/openapi.json"}"></redoc>
+    <script src="{_REDOC_JS}" integrity="{_REDOC_JS_SRI}" crossorigin="anonymous"></script>
+  </body>
+</html>"""
+    return _docs_html_response(html, _REDOC_CSP)
+
+
+@app.get("/help", include_in_schema=False)
+async def api_help(request: Request):
+    base_url = _html.escape(str(request.base_url).rstrip("/"), quote=True)
+    title = _html.escape(app.title, quote=True)
+    version = _html.escape(str(APP_VERSION), quote=True)
+    html = f"""<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <title>{title} - Help</title>
+    <meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>
+      :root {{ --bg:#f8fafc; --card:#ffffff; --text:#0f172a; --muted:#475569; --border:#e2e8f0; --accent:#2563eb; --code:#f1f5f9; }}
+      * {{ box-sizing: border-box; }}
+      body {{ margin:0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--text); line-height:1.6; }}
+      main {{ max-width: 860px; margin: 0 auto; padding: 48px 20px 64px; }}
+      h1 {{ margin:0 0 6px; font-size: 2rem; letter-spacing:-0.02em; }}
+      h2 {{ margin:0 0 12px; font-size: 1.05rem; letter-spacing:-0.01em; }}
+      p {{ margin:0; }}
+      a {{ color:var(--accent); text-decoration:none; }} a:hover {{ text-decoration:underline; }}
+      code {{ background:var(--code); padding:2px 6px; border-radius:6px; font-size:0.92em; }}
+      ul {{ margin:0; padding-left:20px; }}
+      li {{ margin:10px 0; }}
+      .muted {{ color:var(--muted); }}
+      .header {{ margin-bottom: 28px; }}
+      .version {{ display:inline-block; margin-top:8px; padding:2px 10px; border:1px solid var(--border); border-radius:999px; font-size:0.85rem; color:var(--muted); background:var(--card); }}
+      .grid {{ display:grid; gap:16px; }}
+      .card {{ background:var(--card); border:1px solid var(--border); border-radius:14px; padding:20px 22px; box-shadow:0 1px 2px rgba(15,23,42,.03); }}
+      .links a {{ font-weight:500; }}
+      .footer {{ margin-top:14px; font-size:0.92rem; }}
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="header">
+        <h1>{title}</h1>
+        <p class="muted">Live risk intelligence API</p>
+        <div class="version">Version {version}</div>
+      </div>
+
+      <div class="grid">
+        <section class="card">
+          <h2>About</h2>
+          <p class="muted">ShadowBroker aggregates OSINT and sensor data into a map-first operational view. The backend combines flight, maritime, satellite, SIGINT, CCTV, news, geospatial, and mesh/wormhole workflows behind a FastAPI service.</p>
+        </section>
+
+        <section class="card links">
+          <h2>Access</h2>
+          <ul>
+            <li><a href="{base_url}">Backend API</a> <span class="muted">— this API service (<code>{base_url}</code>)</span></li>
+          </ul>
+        </section>
+
+        <section class="card links">
+          <h2>API Documentation</h2>
+          <ul>
+            <li><a href="/docs">Swagger UI</a> <span class="muted">— interactive API explorer (<code>/docs</code>)</span></li>
+            <li><a href="/redoc">ReDoc</a> <span class="muted">— readable API reference (<code>/redoc</code>)</span></li>
+            <li><a href="/openapi.json">OpenAPI JSON</a> <span class="muted">— machine-readable schema (<code>/openapi.json</code>)</span></li>
+          </ul>
+        </section>
+
+        <section class="card links">
+          <h2>Useful Endpoints</h2>
+          <ul>
+            <li><a href="/api/health">Health</a> <span class="muted">— status, SLO, freshness, uptime (<code>/api/health</code>)</span></li>
+            <li><a href="/api/layers">Layers</a> <span class="muted">— active layer configuration (<code>/api/layers</code>)</span></li>
+            <li><a href="/api/live-data/fast">Live Data (fast)</a> <span class="muted">— high-frequency snapshot (<code>/api/live-data/fast</code>)</span></li>
+            <li><a href="/api/live-data/slow">Live Data (slow)</a> <span class="muted">— enrichment snapshot (<code>/api/live-data/slow</code>)</span></li>
+          </ul>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>"""
+    return _docs_html_response(html, _HELP_CSP)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
@@ -3020,7 +3228,9 @@ async def private_plane_http_exception_handler(request: Request, exc: StarletteH
 
 from fastapi.middleware.gzip import GZipMiddleware
 
-app.add_middleware(GZipMiddleware, minimum_size=1000)
+# Level 9 (the default) costs about 2.5 times the CPU of level 4 on live-data
+# bodies to save about 12% in size, and it runs on the event loop.
+app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=4)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_build_cors_origins(),
@@ -3922,6 +4132,7 @@ async def apply_no_store_to_sensitive_paths(request: Request, call_next):
 app.include_router(health_router)
 app.include_router(osm_tiles_router)
 app.include_router(cctv_router)
+app.include_router(broadcast_router)
 app.include_router(radio_router)
 app.include_router(sigint_router)
 app.include_router(tools_router)
@@ -9101,9 +9312,32 @@ def api_sentinel2_search(
     request: Request,
     lat: float = Query(..., ge=-90, le=90),
     lng: float = Query(..., ge=-180, le=180),
+    collection: str | None = Query(None, pattern=r"^(sentinel-2-l2a|landsat-c2-l2|wayback|naip)$"),
+    date: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    max_cloud: int | None = Query(None, ge=0, le=100),
+    radius_km: float | None = Query(None, ge=0.5, le=100.0),
+    limit: int | None = Query(None, ge=1, le=24),
 ):
-    """Search for latest Sentinel-2 imagery at a point. Sync for threadpool execution."""
-    return search_sentinel2_scene(lat, lng)
+    """Search multi-decade open satellite imagery (Sentinel-2, Landsat 1982+, Wayback HD, NAIP)."""
+    if date is not None:
+        from datetime import date as _date
+
+        try:
+            _date.fromisoformat(date)
+        except ValueError as exc:
+            raise HTTPException(422, f"Invalid calendar date: {date}") from exc
+    opts = {
+        k: v
+        for k, v in (
+            ("collection", collection),
+            ("date", date),
+            ("max_cloud", max_cloud),
+            ("radius_km", radius_km),
+            ("limit", limit),
+        )
+        if v is not None
+    }
+    return search_sentinel2_scene(lat, lng, **opts)
 
 
 # Server-side token cache for tile requests (avoids re-auth on every tile)

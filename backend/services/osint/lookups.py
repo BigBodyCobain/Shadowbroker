@@ -103,6 +103,7 @@ def lookup_ip(ip: str) -> dict[str, Any]:
             "city": geo["city"],
             "lat": geo["lat"],
             "lon": geo["lon"],
+            "time_zone": geo["time_zone"],
             "isp": geo["as_name"],
             "org": geo["as_name"],
             "as_number": geo["as_number"],
@@ -476,6 +477,7 @@ def sweep_init(ip: str, cidr: int = 24, *, require_location: bool = True) -> dic
         "cidr": cidr,
         "source": geo["source"],
         "attribution": geo["attribution"],
+        "attribution_url": geo["attribution_url"],
     }
 
 

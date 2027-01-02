@@ -102,10 +102,16 @@ def test_scheduled_cctv_ingestors_include_asfinag_and_alpr():
     for name in ("Minnesota511xIngestor", "DriveBCIngestor", "TorontoRescuIngestor", "OttawaTrafficIngestor",
                  "Quebec511Ingestor", "CalgaryTrafficIngestor", "EstoniaTarkTeeIngestor"):
         assert name in names
-    assert len(names) == 50
+    from services.cctv_sources_more import more_cctv_ingestors
+
+    extra = {type(ing).__name__ for ing, _ in more_cctv_ingestors()} - {
+        "CARS511Ingestor"}  # Massachusetts and Ireland reuse an existing class
+    assert len(names) == 50 + len(extra)
 
 
 def test_scheduled_cctv_ingestors_register_every_ibi511_site_once():
+    from services.cctv_sources_more import more_cctv_ingestors
+
     scheduled = cctv_pipeline.scheduled_cctv_ingestors()
     keys = [key for _, key in scheduled]
     assert len(keys) == len(set(keys))
@@ -115,7 +121,8 @@ def test_scheduled_cctv_ingestors_register_every_ibi511_site_once():
     # DIR Est, Lyon, APRR, Autostrade, Edmonton, Oregon) and 7 batch-four ones
     # (Minnesota, DriveBC, Toronto, Ottawa, Québec, Calgary, Estonia).
     assert len(scheduled) == (21 + len(cctv_pipeline.IBI511_SITES) + len(cctv_pipeline.CARS511_SITES)
-                              + len(cctv_pipeline.INFOROUTE_SITES) + 9 + 12 + 7)
+                              + len(cctv_pipeline.INFOROUTE_SITES) + 9 + 12 + 7
+                              + len(more_cctv_ingestors()))
     prefixes = [prefix for _, _, prefix, _ in cctv_pipeline.IBI511_SITES]
     prefixes += [prefix for _, _, prefix, _, _ in cctv_pipeline.CARS511_SITES]
     prefixes += ["MDCHART", "VDOT", "SCDOT", "DELDOT", "TXDOT", "FINTRAFFIC", "HKTD", "QLD", "NZTA"]

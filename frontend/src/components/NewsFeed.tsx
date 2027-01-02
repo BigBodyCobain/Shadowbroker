@@ -8,13 +8,16 @@ import { usePredictionMarketsOptIn } from '@/hooks/usePredictionMarketsOptIn';
 import React, { useEffect, useRef, useCallback } from 'react';
 import WikiImage from '@/components/WikiImage';
 import { fetchWikipediaSummary } from '@/lib/wikimediaClient';
-import type { SelectedEntity, RegionDossier, FimiData } from "@/types/dashboard";
+import type { SelectedEntity, RegionDossier, FimiData, NewsArticle } from "@/types/dashboard";
 import { useDataKeys } from '@/hooks/useDataStore';
 import { API_BASE } from '@/lib/api';
 import { sameEntityId } from '@/components/map/featureIds';
 import DatalinkMessagesBlock from '@/components/DatalinkMessagesBlock';
 import { lookupShodanHost } from '@/lib/shodanClient';
+import { newsTitleAction } from '@/lib/newsArticles';
 import type { ShodanHost } from '@/types/shodan';
+import { resolveAcTypeWiki } from '@/lib/aircraftTypeWiki';
+import ExternalImage from '@/components/ExternalImage';
 
 // Format time from pubish string "Tue, 24 Feb 2026 15:30:00 GMT" to "15:30"
 function formatTime(pubDate: string) {
@@ -118,91 +121,6 @@ const AIRCRAFT_WIKI: Record<string, string> = {
     A400: 'Airbus A400M Atlas', C295: 'Airbus C-295',
 };
 
-/**
- * Maps plane_alert_db `ac_type` substrings → correct Wikipedia article titles.
- * The ac_type field often includes variant suffixes (e.g. "KC-135R", "F-16AM")
- * that don't correspond to Wikipedia article names. Checked in order — first match wins.
- */
-const AC_TYPE_WIKI_OVERRIDES: [RegExp, string][] = [
-    // US Fighters & Attack
-    [/F-?22/i, 'Lockheed Martin F-22 Raptor'],
-    [/F-?35/i, 'Lockheed Martin F-35 Lightning II'],
-    [/F-?16/i, 'General Dynamics F-16 Fighting Falcon'],
-    [/F-?15E/i, 'McDonnell Douglas F-15E Strike Eagle'],
-    [/F-?15/i, 'McDonnell Douglas F-15 Eagle'],
-    [/F.?\/A.?18/i, 'Boeing F/A-18E/F Super Hornet'],
-    [/F-?18/i, 'Boeing F/A-18E/F Super Hornet'],
-    [/A-?10/i, 'Fairchild Republic A-10 Thunderbolt II'],
-    // US Bombers
-    [/B-?52/i, 'Boeing B-52 Stratofortress'],
-    [/B-?1B|B-?1\b/i, 'Rockwell B-1 Lancer'],
-    [/B-?2\b/i, 'Northrop Grumman B-2 Spirit'],
-    [/B-?21/i, 'Northrop Grumman B-21 Raider'],
-    // US Tankers & Transport
-    [/KC-?135/i, 'Boeing KC-135 Stratotanker'],
-    [/KC-?46/i, 'Boeing KC-46 Pegasus'],
-    [/KC-?10/i, 'McDonnell Douglas KC-10 Extender'],
-    [/C-?17/i, 'Boeing C-17 Globemaster III'],
-    [/C-?130J/i, 'Lockheed Martin C-130J Super Hercules'],
-    [/C-?130/i, 'Lockheed C-130 Hercules'],
-    [/C-?5/i, 'Lockheed C-5 Galaxy'],
-    [/V-?22/i, 'Bell Boeing V-22 Osprey'],
-    // US ISR & Special
-    [/P-?8/i, 'Boeing P-8 Poseidon'],
-    [/E-?3/i, 'Boeing E-3 Sentry'],
-    [/E-?6/i, 'Boeing E-6 Mercury'],
-    [/E-?4/i, 'Boeing E-4'],
-    [/E-?8|Joint.?STARS/i, 'Northrop Grumman E-8 Joint STARS'],
-    [/RC-?135/i, 'Boeing RC-135'],
-    [/EP-?3/i, 'Lockheed EP-3'],
-    [/P-?3/i, 'Lockheed P-3 Orion'],
-    [/U-?2/i, 'Lockheed U-2'],
-    [/RQ-?4|Global.?Hawk/i, 'Northrop Grumman RQ-4 Global Hawk'],
-    [/MQ-?9|Reaper/i, 'General Atomics MQ-9 Reaper'],
-    [/MQ-?4C|Triton/i, 'Northrop Grumman MQ-4C Triton'],
-    // US Helicopters
-    [/AH-?64|Apache/i, 'Boeing AH-64 Apache'],
-    [/CH-?47|Chinook/i, 'Boeing CH-47 Chinook'],
-    [/UH-?60|Black.?Hawk/i, 'Sikorsky UH-60 Black Hawk'],
-    [/SH-?60|MH-?60|Seahawk/i, 'Sikorsky SH-60 Seahawk'],
-    // NATO / Allied
-    [/Eurofighter|Typhoon/i, 'Eurofighter Typhoon'],
-    [/Rafale/i, 'Dassault Rafale'],
-    [/Tornado/i, 'Panavia Tornado'],
-    [/Gripen/i, 'Saab JAS 39 Gripen'],
-    [/A400M/i, 'Airbus A400M Atlas'],
-    [/A330\s*MRTT|Voyager/i, 'Airbus A330 MRTT'],
-    [/Hawk\s*T/i, 'BAE Systems Hawk'],
-    // Russian
-    [/Su-?57/i, 'Sukhoi Su-57'],
-    [/Su-?35/i, 'Sukhoi Su-35'],
-    [/Su-?34/i, 'Sukhoi Su-34'],
-    [/Su-?30/i, 'Sukhoi Su-30'],
-    [/Su-?27/i, 'Sukhoi Su-27'],
-    [/Su-?25/i, 'Sukhoi Su-25'],
-    [/MiG-?31/i, 'Mikoyan MiG-31'],
-    [/MiG-?29/i, 'Mikoyan MiG-29'],
-    [/Tu-?160/i, 'Tupolev Tu-160'],
-    [/Tu-?95/i, 'Tupolev Tu-95'],
-    [/Tu-?22M/i, 'Tupolev Tu-22M'],
-    [/Il-?76/i, 'Ilyushin Il-76'],
-    [/Il-?78/i, 'Ilyushin Il-78'],
-    [/A-?50\b/i, 'Beriev A-50'],
-    // Chinese
-    [/J-?20/i, 'Chengdu J-20'],
-    [/J-?16/i, 'Shenyang J-16'],
-    [/J-?10/i, 'Chengdu J-10'],
-    [/Y-?20/i, 'Xi\'an Y-20'],
-];
-
-/** Resolve a plane_alert_db ac_type string to a Wikipedia article title. */
-function resolveAcTypeWiki(acType: string): string | null {
-    for (const [pattern, wikiTitle] of AC_TYPE_WIKI_OVERRIDES) {
-        if (pattern.test(acType)) return wikiTitle;
-    }
-    return null;
-}
-
 function resolveAircraftWikiTitle(model: string | undefined): string | null {
     if (!model) return null;
     return AIRCRAFT_WIKI[model] || resolveAcTypeWiki(model);
@@ -251,6 +169,33 @@ const VESSEL_TYPE_WIKI: Record<string, string> = {
     'military_vessel': 'https://en.wikipedia.org/wiki/Warship',
 };
 
+type EmissionsFlight = {
+    emissions?: {
+        fuel_gph?: number;
+        co2_kg_per_hour: number;
+        observed_seconds?: number;
+        fuel_gallons_burned?: number;
+        co2_kg_emitted?: number;
+    } | null;
+};
+
+type AiSummaryData = {
+    summary?: string;
+    top_stories?: Array<{ title: string; link: string; risk_score: number }>;
+    keywords?: Array<{ word: string; count: number }>;
+    threat_distribution?: Record<string, number>;
+};
+
+type ShodanHostView = Partial<ShodanHost> & {
+    port?: number | string | null;
+    product?: string | null;
+    transport?: string | null;
+    timestamp?: string | null;
+    data_snippet?: string | null;
+};
+
+type NewsCluster = NewsArticle & { articles?: NewsArticle[]; published?: string; cluster_count?: number };
+
 type FlightTrailPoint = { lat?: number; lng?: number; alt?: number; ts?: number } | number[];
 
 function formatObservedDuration(seconds: number): string {
@@ -266,7 +211,7 @@ function formatObservedDuration(seconds: number): string {
     return `${minutes}m`;
 }
 
-function EmissionsEstimateBlock({ flight }: { flight: any }) {
+function EmissionsEstimateBlock({ flight }: { flight?: EmissionsFlight | null }) {
     const emissions = flight?.emissions;
     // Cumulative fuel/CO2 since the backend first saw this hex this
     // flight session. Prefer these big numbers — the user explicitly
@@ -331,10 +276,12 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
     ] as const);
     const [isMinimized, setIsMinimized] = useState(false);
     const [selectedFlightTrail, setSelectedFlightTrail] = useState<FlightTrailPoint[]>([]);
+    const selectedEntityId = selectedEntity?.id;
+    const selectedEntityType = selectedEntity?.type;
     const [expandedIndexes, setExpandedIndexes] = useState<number[]>([]);
     const [fimiExpanded, setFimiExpanded] = useState(false);
     const [aiSummaryOpen, setAiSummaryOpen] = useState(false);
-    const [aiSummary, setAiSummary] = useState<any>(null);
+    const [aiSummary, setAiSummary] = useState<AiSummaryData | null>(null);
     const [aiSummaryLoading, setAiSummaryLoading] = useState(false);
     const [pmConsentOpen, setPmConsentOpen] = useState(false);
     const { status: pmStatus, setOptIn: setPmOptIn } = usePredictionMarketsOptIn();
@@ -393,12 +340,12 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
             'military_flight',
             'tracked_flight',
         ]);
-        if (!selectedEntity || !flightSelectionTypes.has(selectedEntity.type)) {
+        if (!selectedEntityType || !flightSelectionTypes.has(selectedEntityType)) {
             setSelectedFlightTrail([]);
             return;
         }
 
-        const trailId = String(selectedEntity.id || '').trim();
+        const trailId = String(selectedEntityId || '').trim();
         if (!trailId) {
             setSelectedFlightTrail([]);
             return;
@@ -424,14 +371,14 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
             cancelled = true;
             window.clearInterval(trailRefreshTimer);
         };
-    }, [selectedEntity?.id, selectedEntity?.type]);
+    }, [selectedEntityId, selectedEntityType]);
 
-    const withSelectedTrail = useCallback((flight: any) => {
+    const withSelectedTrail = useCallback(<T extends { icao24?: string } | null | undefined>(flight: T): T => {
         if (!flight || selectedFlightTrail.length < 2) return flight;
         const selectedId = String(selectedEntity?.id || '').trim().toLowerCase();
         const flightId = String(flight.icao24 || '').trim().toLowerCase();
         if (!selectedId || !flightId || selectedId !== flightId) return flight;
-        return { ...flight, trail: selectedFlightTrail };
+        return { ...flight, trail: selectedFlightTrail } as T;
     }, [selectedEntity?.id, selectedFlightTrail]);
 
     const [shodanDetail, setShodanDetail] = useState<ShodanHost | null>(null);
@@ -440,7 +387,7 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
 
     useEffect(() => {
         let cancelled = false;
-        const host = (selectedEntity?.extra || {}) as Record<string, any>;
+        const host = (selectedEntity?.extra || {}) as ShodanHostView;
         const ip = selectedEntity?.type === 'shodan_host' ? String(host.ip || '').trim() : '';
         if (!ip) {
             setShodanDetail(null);
@@ -626,8 +573,8 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
     }
 
     if (selectedEntity?.type === 'shodan_host') {
-        const baseHost = (selectedEntity.extra || {}) as Record<string, any>;
-        const host = (shodanDetail || baseHost) as Record<string, any>;
+        const baseHost = (selectedEntity.extra || {}) as ShodanHostView;
+        const host: ShodanHostView = shodanDetail || baseHost;
         const portLabel = host.port ? `${host.ip}:${host.port}` : (host.ip || selectedEntity.name || 'UNKNOWN HOST');
         return (
             <motion.div
@@ -685,7 +632,7 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
                                 SERVICES
                             </div>
                             <div className="flex flex-col gap-2">
-                                {host.services.slice(0, 8).map((service: Record<string, any>, idx: number) => (
+                                {host.services.slice(0, 8).map((service, idx) => (
                                     <div key={`${service.port || 'svc'}-${idx}`} className="border border-green-900/40 bg-black/40 p-2">
                                         <div className="flex justify-between text-[10px]">
                                             <span className="text-green-300 font-bold">
@@ -723,7 +670,7 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
     }
 
     if (selectedEntity?.type === 'tracked_flight') {
-        const flight = data?.tracked_flights?.find((f: any) => f.icao24 === selectedEntity.id);
+        const flight = data?.tracked_flights?.find((f) => f.icao24 === selectedEntity.id);
         if (flight) {
             const flightForEmissions = withSelectedTrail(flight);
             const callsign = flight.callsign || "UNKNOWN";
@@ -965,12 +912,13 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
             : selectedEntity.type === 'private_flight' ? data?.private_flights
                 : selectedEntity.type === 'private_jet' ? data?.private_jets
                     : data?.military_flights;
-        const flight = flightsList?.find((f: any) => f.icao24 === selectedEntity.id);
+        const flight = flightsList?.find((f) => f.icao24 === selectedEntity.id);
 
         if (flight) {
             const flightForEmissions = withSelectedTrail(flight);
             const callsign = flight.callsign || "UNKNOWN";
             let airline = "UNKNOWN";
+            let airlineHasArticle = false;
             const isPrivateFlight = selectedEntity.type === 'private_flight' || selectedEntity.type === 'private_jet';
             const aircraftWikiTitle = resolveAircraftWikiTitle(flight.model);
             const aircraftModelWikiUrl = aircraftWikiTitle
@@ -989,21 +937,9 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
                 airline = "PRIVATE JET";
             } else if (selectedEntity.type === 'private_flight') {
                 airline = "PRIVATE / GA";
-            } else if ('airline_code' in flight && flight.airline_code) {
-                // Use the airline code resolved from adsb.lol routeset API
-                const codeMap: Record<string, string> = {
-                    "UAL": "United Airlines", "DAL": "Delta Air Lines", "SWA": "Southwest Airlines",
-                    "AAL": "American Airlines", "BAW": "British Airways", "AFR": "Air France",
-                    "JBU": "JetBlue Airways", "NKS": "Spirit Airlines", "THY": "Turkish Airlines",
-                    "UAE": "Emirates", "QFA": "Qantas", "ACA": "Air Canada",
-                    "FFT": "Frontier Airlines", "WJA": "WestJet", "RPA": "Republic Airways",
-                    "SKW": "SkyWest Airlines", "ENY": "Envoy Air", "ASA": "Alaska Airlines",
-                    "HAL": "Hawaiian Airlines", "DLH": "Lufthansa", "KLM": "KLM",
-                    "EZY": "EasyJet", "RYR": "Ryanair", "SIA": "Singapore Airlines",
-                    "CPA": "Cathay Pacific", "ANA": "All Nippon Airways", "JAL": "Japan Airlines",
-                    "QTR": "Qatar Airways", "ETD": "Etihad Airways", "SAS": "SAS Scandinavian"
-                };
-                airline = codeMap[flight.airline_code] || flight.airline_code;
+            } else if ('airline_name' in flight && flight.airline_name) {
+                airline = flight.airline_name;
+                airlineHasArticle = flight.airline_name !== flight.airline_code;
             } else if (callsign !== "UNKNOWN") {
                 airline = "COMMERCIAL FLIGHT";
             }
@@ -1023,9 +959,21 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
                     </div>
 
                     <div className="p-4 flex flex-col gap-3">
+                        {flight.estimated && (
+                            <div className="px-2.5 py-1.5 bg-amber-950/50 border border-amber-500/40 text-amber-300 text-[10px] leading-snug">
+                                <div className="font-bold tracking-wider">EST. OCEANIC POSITION</div>
+                                <div className="text-amber-200/80 mt-0.5">
+                                    Projected along great-circle route from last radar fix
+                                    {typeof flight.last_real_ts === 'number'
+                                        ? ` (${Math.max(1, Math.round((Date.now() / 1000 - flight.last_real_ts) / 60))}m ago)`
+                                        : ''}
+                                    ; resumes live tracking automatically in coverage.
+                                </div>
+                            </div>
+                        )}
                         <div className="flex justify-between items-center border-b border-[var(--border-primary)] pb-2">
                             <span className="text-[var(--text-muted)] text-[10px]">OPERATOR</span>
-                            {!isPrivateFlight && selectedEntity.type !== 'military_flight' && airline && airline !== 'COMMERCIAL FLIGHT' && airline !== 'UNKNOWN' ? (
+                            {airlineHasArticle ? (
                                 <a
                                     href={`https://en.wikipedia.org/wiki/${encodeURIComponent(airline.replace(/ /g, '_'))}`}
                                     target="_blank"
@@ -1038,8 +986,7 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
                                 <span className="text-[var(--text-primary)] text-xs font-bold">{airline}</span>
                             )}
                         </div>
-                        {/* Commercial: Airline company Wikipedia image */}
-                        {!isPrivateFlight && selectedEntity.type !== 'military_flight' && airline && airline !== 'COMMERCIAL FLIGHT' && airline !== 'UNKNOWN' && (
+                        {airlineHasArticle && (
                             <div className="border-b border-[var(--border-primary)] pb-2">
                                 <WikiImage
                                     wikiUrl={`https://en.wikipedia.org/wiki/${encodeURIComponent(airline.replace(/ /g, '_'))}`}
@@ -1071,7 +1018,7 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
                         {/* Military: Aircraft model Wikipedia image (gold accent) */}
                         {selectedEntity.type === 'military_flight' && (() => {
                             // Resolve model to Wikipedia article — ICAO code first, then ac_type regex
-                            const milAcType = (flight as Record<string, any>).alert_type as string | undefined;
+                            const milAcType = 'alert_type' in flight && typeof flight.alert_type === 'string' ? flight.alert_type : undefined;
                             const milWikiTitle = (flight.model ? AIRCRAFT_WIKI[flight.model] : undefined)
                                 || (milAcType ? resolveAcTypeWiki(milAcType) : null)
                                 || (flight.model ? resolveAcTypeWiki(flight.model) : null);
@@ -1097,7 +1044,7 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
                                         )}
                                         {aircraftImgUrl && (
                                             <a href={aircraftWikiUrl || '#'} target="_blank" rel="noopener noreferrer" className="block">
-                                                <img
+                                                <ExternalImage
                                                     src={aircraftImgUrl}
                                                     alt={AIRCRAFT_WIKI[flight.model] || flight.model}
                                                     className="w-full h-auto max-h-32 object-cover border border-amber-500/30 hover:border-amber-400/60 transition-colors"
@@ -1135,7 +1082,7 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
                                 )}
                                 {aircraftImgUrl && (
                                     <a href={aircraftWikiUrl || '#'} target="_blank" rel="noopener noreferrer" className="block">
-                                        <img
+                                        <ExternalImage
                                             src={aircraftImgUrl}
                                             alt={AIRCRAFT_WIKI[flight.model] || flight.model}
                                             className="w-full h-auto max-h-32 object-cover border border-[var(--border-primary)]/50 hover:border-cyan-500/50 transition-colors"
@@ -1178,6 +1125,12 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
                             <span className="text-[var(--text-muted)] text-[10px]">ROUTE</span>
                             <span className="text-cyan-400 text-xs font-bold">{flight.origin_name !== "UNKNOWN" ? `[${flight.origin_name}] → [${flight.dest_name}]` : "UNKNOWN"}</span>
                         </div>
+                        {flight.source && (
+                            <div className="flex justify-between items-center border-b border-[var(--border-primary)] pb-2">
+                                <span className="text-[var(--text-muted)] text-[10px]">TELEMETRY</span>
+                                <span className={`text-xs font-bold ${flight.estimated ? 'text-amber-300' : 'text-[var(--text-primary)]'}`}>{flight.source}</span>
+                            </div>
+                        )}
                         <EmissionsEstimateBlock flight={flightForEmissions} />
                         {flight.icao24 && (
                             <div className="flex justify-between items-center border-b border-[var(--border-primary)] pb-2">
@@ -1203,7 +1156,7 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
     }
 
     if (selectedEntity?.type === 'ship') {
-        const ship = data?.ships?.find((s: any) => sameEntityId(s.mmsi, selectedEntity.id));
+        const ship = data?.ships?.find((s) => sameEntityId(s.mmsi, selectedEntity.id));
         if (ship) {
             const vesselTypeLabels: Record<string, string> = {
                 'tanker': 'TANKER',
@@ -1321,7 +1274,7 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
     }
 
     if (selectedEntity?.type === 'gdelt') {
-        const gdeltItem = data?.gdelt?.find((g: any) => (g.properties?.name || String(g.geometry?.coordinates)) === selectedEntity.id);
+        const gdeltItem = data?.gdelt?.find((g) => (g.properties?.name || String(g.geometry?.coordinates)) === selectedEntity.id);
         if (gdeltItem && gdeltItem.properties) {
             const props = gdeltItem.properties;
             return (
@@ -1385,7 +1338,7 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
     }
 
     if (selectedEntity?.type === 'liveuamap') {
-        const item = data?.liveuamap?.find((l: any) => String(l.id) === String(selectedEntity.id));
+        const item = data?.liveuamap?.find((l) => String(l.id) === String(selectedEntity.id));
         if (item) {
             return (
                 <motion.div
@@ -1504,7 +1457,7 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
     }
 
     if (selectedEntity?.type === 'airport') {
-        const apt = data?.airports?.find((a: any) => String(a.id) === String(selectedEntity.id));
+        const apt = data?.airports?.find((a) => String(a.id) === String(selectedEntity.id));
         if (apt) {
             return (
                 <motion.div
@@ -1722,11 +1675,11 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
                                     <div className="text-purple-200 font-mono leading-relaxed">
                                         {aiSummary.summary}
                                     </div>
-                                    {aiSummary.top_stories?.length > 0 && (
+                                    {aiSummary.top_stories && aiSummary.top_stories.length > 0 && (
                                         <div>
                                             <div className="text-[11px] text-purple-400 tracking-widest font-bold mb-1">TOP STORIES</div>
                                             <div className="flex flex-col gap-1">
-                                                {aiSummary.top_stories.slice(0, 5).map((s: any, i: number) => (
+                                                {aiSummary.top_stories.slice(0, 5).map((s, i: number) => (
                                                     <a key={i} href={s.link} target="_blank" rel="noreferrer" className="text-[11px] text-purple-200/80 hover:text-white transition-colors truncate">
                                                         <span className={`mr-1 ${
                                                             s.risk_score >= 9 ? 'text-red-400' :
@@ -1739,11 +1692,11 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
                                             </div>
                                         </div>
                                     )}
-                                    {aiSummary.keywords?.length > 0 && (
+                                    {aiSummary.keywords && aiSummary.keywords.length > 0 && (
                                         <div>
                                             <div className="text-[11px] text-purple-400 tracking-widest font-bold mb-1">TRENDING KEYWORDS</div>
                                             <div className="flex flex-wrap gap-1">
-                                                {aiSummary.keywords.slice(0, 10).map((kw: any, i: number) => (
+                                                {aiSummary.keywords.slice(0, 10).map((kw, i: number) => (
                                                     <span key={i} className="text-[10px] px-1 py-0.5 bg-purple-950/50 border border-purple-500/20 text-purple-300 rounded-sm">
                                                         {kw.word} ({kw.count})
                                                     </span>
@@ -1954,7 +1907,7 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
                         exit={{ opacity: 0 }}
                         className="flex-1 overflow-y-auto p-3 flex flex-col gap-2 styled-scrollbar sb-scroll-fade"
                     >
-                        {news.map((item: any, idx: number) => {
+                        {news.map((item: NewsCluster, idx: number) => {
                             let bgClass, titleClass, badgeClass;
                             const isBreaking = item.breaking === true;
                             if (isBreaking) {
@@ -1997,7 +1950,11 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
                                     </div>
 
                                     <button
-                                        onClick={() => onArticleClick?.(idx, item.coords?.[0], item.coords?.[1], item.title)}
+                                        onClick={() => {
+                                            const action = newsTitleAction(item);
+                                            if (action.kind === 'open') window.open(action.url, '_blank', 'noopener,noreferrer');
+                                            else onArticleClick?.(idx, item.coords?.[0], item.coords?.[1], item.title);
+                                        }}
                                         className={`sb-prose text-left text-[13.5px] font-semibold ${titleClass} hover:text-[var(--text-primary)] transition-colors !leading-snug cursor-pointer`}
                                     >
                                         {item.title}
@@ -2039,9 +1996,9 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
                                                 ⚠ DISINFORMATION-LINKED
                                             </span>
                                         )}
-                                        {item.cluster_count > 1 && (
+                                        {(item.cluster_count ?? 0) > 1 && (
                                             <button onClick={() => toggleExpand(idx)} className="text-[11px] font-bold font-mono text-cyan-500 bg-[var(--bg-secondary)]/50 hover:text-[var(--text-primary)] hover:bg-[var(--hover-accent)] border border-cyan-500/30 px-1.5 py-0.5 rounded-sm transition-colors cursor-pointer">
-                                                {isExpanded ? '- COLLAPSE' : `+${item.cluster_count - 1} SOURCES`}
+                                                {isExpanded ? '- COLLAPSE' : `+${(item.cluster_count ?? 1) - 1} SOURCES`}
                                             </button>
                                         )}
                                         {item.coords && (
@@ -2059,7 +2016,7 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
                                                 exit={{ height: 0, opacity: 0 }}
                                                 className="mt-2 pt-2 border-t border-cyan-500/20 flex flex-col gap-2 overflow-hidden"
                                             >
-                                                {item.articles.slice(1).map((subItem: any, subIdx: number) => (
+                                                {item.articles.slice(1).map((subItem, subIdx: number) => (
                                                     <div key={subIdx} className="flex flex-col gap-0.5 pl-2 border-l border-cyan-500/20">
                                                         <div className="flex items-center justify-between text-[11px] uppercase font-bold">
                                                             <span className="text-white">&gt;_ {subItem.source}</span>

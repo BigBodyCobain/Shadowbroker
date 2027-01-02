@@ -83,7 +83,7 @@ def _infer_telegram_media_type(target_url: str, content_type: str) -> str:
 
 @router.get("/api/telegram/media")
 @limiter.limit("60/minute")
-async def telegram_media_proxy(request: Request, url: str = Query(...)) -> StreamingResponse:
+def telegram_media_proxy(request: Request, url: str = Query(...)) -> StreamingResponse:
     """Stream Telegram CDN media for in-app playback (host allowlist only)."""
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):

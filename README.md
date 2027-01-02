@@ -90,7 +90,7 @@ ShadowBroker includes an optional **Shodan connector** for operator-supplied API
 * **Communicate on the InfoNet testnet** — The first decentralized intelligence mesh built into an OSINT tool. Obfuscated messaging with gate personas, Dead Drop peer-to-peer exchange, and a built-in terminal CLI. No accounts, no signup. Privacy is not guaranteed yet — this is an experimental testnet — but the protocol is live and being hardened.
 * **Right-click anywhere on Earth** for a country dossier (head of state, population, languages), Wikipedia summary, and the latest Sentinel-2 satellite photo at 10m resolution
 * **Click a KiwiSDR node** and tune into live shortwave radio directly in the dashboard. Click a police scanner feed and eavesdrop in one click.
-* **Watch 11,000+ CCTV cameras** across 6 countries — London, NYC, California, Spain, Singapore, and more — streaming live on the map
+* **Watch 40,000+ CCTV cameras** across 20+ countries — London, NYC, California, Spain, Singapore, and more — live on the map
 * **See GPS jamming zones** in real time — derived from NAC-P degradation analysis of aircraft transponder data
 * **Monitor satellites overhead** color-coded by mission type — military recon, SIGINT, SAR, early warning, space stations — with SatNOGS and TinyGS ground station networks
 * **Track naval traffic** including 25,000+ AIS vessels, fishing activity via Global Fishing Watch, and billionaire superyachts
@@ -329,7 +329,7 @@ Adapted from the [OSIRIS](https://github.com/simplifaisoul/osiris) recon stack (
 
 **Recon Toolkit** (left sidebar — local operator only):
 
-* **IP / DNS / WHOIS** — offline IP geolocation (DB-IP Lite, stored locally so looked-up IPs never leave your machine), opt-in VPN / Tor / relay flags from VPNDetection (sends the IP), Google DNS-over-HTTPS, RDAP registrant data with optional HTTP security header scoring
+* **IP / DNS / WHOIS** — offline IP geolocation (DB-IP Lite, or opt-in IP2Location LITE with time zone, stored locally so looked-up IPs never leave your machine), opt-in VPN / Tor / relay flags from VPNDetection (sends the IP), Google DNS-over-HTTPS, RDAP registrant data with optional HTTP security header scoring
 * **Certificates & BGP** — crt.sh subdomain discovery, bgpview.io ASN/prefix lookups
 * **Threat intel** — AlienVault OTX pulses, Tor exit-node checks, optional per-IP/domain reputation
 * **Sanctions** — OpenSanctions `us_ofac_sdn` index (CC-BY); cross-checks on WHOIS entities and IP ISP/org strings
@@ -432,7 +432,7 @@ Adapted from the [OSIRIS](https://github.com/simplifaisoul/osiris) recon stack (
 
 ### 📷 Surveillance
 
-* **CCTV Mesh** — 22,000+ live traffic cameras from 21 ingestors across 10 countries (US, UK, Canada, Australia, Austria, Spain, Singapore, Netherlands when NDW feed is up, plus OSM):
+* **CCTV Mesh** — 40,000+ live public cameras from about 50 sources across 20+ countries in North America, Europe, Asia and Oceania, including:
   * 🇬🇧 Transport for London JamCams
   * 🇺🇸 NYC DOT, Austin TX (TxDOT)
   * 🇺🇸 California (12 Caltrans districts), Washington State (WSDOT), Georgia DOT, Illinois DOT, Michigan DOT
@@ -440,12 +440,13 @@ Adapted from the [OSIRIS](https://github.com/simplifaisoul/osiris) recon stack (
   * 🇦🇹 Austria ASFINAG motorway webcams
   * 🇸🇬 Singapore LTA
   * 🌍 Windy Webcams
+* **Live TV & Radio** — news channels from 110+ countries (iptv-org) and thousands of radio stations (Radio Browser). Switch the layer on to see them on the map, or press WATCH / LISTEN in the layer panel to pick a country and channel or station. Each plays in its own window that you can move, resize, minimize or maximize; CCTV feeds can be kept open in the same kind of window.
 * **Feed Rendering** — Automatic detection & rendering of video, MJPEG, HLS, embed, satellite tile, and image feeds
 * **Clustered Map Display** — Green dots cluster with count labels, decluster on zoom
 
 ### 🔥 Environmental & Hazard Monitoring
 
-* **NASA FIRMS Fire Hotspots (24h)** — 5,000+ global thermal anomalies from NOAA-20 VIIRS satellite, updated every cycle. Flame-shaped icons color-coded by fire radiative power (FRP): yellow (low), orange, red, dark red (intense). Clustered at low zoom with fire-shaped cluster markers.
+* **NASA FIRMS Fire Hotspots (24h)** — the 5,000 strongest fires worldwide from the last 24 hours, plus every detection of the last 15 hours from the NOAA-20 and NOAA-21 satellites in the Middle East, Ukraine, Taiwan and Cuba. With a free NASA key (`FIRMS_MAP_KEY`) those areas also get live fires from the Meteosat, Himawari and GOES weather satellites, about half an hour old and refreshed every 10 minutes. New heat seen in the last three hours has a bright ring. In those areas, spots that were already hot on three or more days of the last week (gas flares, steelworks) are grey, so new heat stands out; grouped markers count new heat only. Flame-shaped icons color-coded by fire radiative power (FRP): yellow (low), orange, red, dark red (intense). Clustered at low zoom with fire-shaped cluster markers.
 * **Volcanoes** — Smithsonian Global Volcanism Program Holocene volcanoes plotted worldwide (NEW)
 * **Weather Alerts** — Severe weather polygons with urgency/severity indicators (NEW)
 * **Air Quality (PM2.5)** — OpenAQ stations worldwide with real-time particulate matter readings (NEW)
@@ -576,7 +577,7 @@ ShadowBroker v0.9.7 is composed of three vertically-stacked planes — the **Ope
 ║  │  │  OpenSky* │ adsb.lol  │ CelesTrak │   USGS    │   AIS WS  │        │  ║
 ║  │  │  Flights  │ Military  │   Sats    │  Quakes   │   Ships   │        │  ║
 ║  │  ├───────────┼───────────┼───────────┼───────────┼───────────┤        │  ║
-║  │  │  Carrier  │   GDELT   │ CCTV (12) │ DeepState │   NASA    │        │  ║
+║  │  │  Carrier  │   GDELT   │ CCTV (50) │ DeepState │   NASA    │        │  ║
 ║  │  │  Tracker  │ Conflict  │  Cameras  │ Frontline │   FIRMS   │        │  ║
 ║  │  ├───────────┼───────────┼───────────┼───────────┼───────────┤        │  ║
 ║  │  │   GPS     │  KiwiSDR  │  Shodan   │ Amtraker  │  SatNOGS  │        │  ║
@@ -661,8 +662,13 @@ ShadowBroker v0.9.7 is composed of three vertically-stacked planes — the **Ope
 
 | Source | Data | Update Frequency | API Key Required |
 |---|---|---|---|
-| [OpenSky Network](https://opensky-network.org) | Commercial & private flights | ~60s | **Yes** |
-| [adsb.lol](https://adsb.lol) | Military aircraft | ~60s | No |
+| [OpenSky Network](https://opensky-network.org) | Commercial & private flights | ~5min (global `/states/all`) | **Yes** |
+| [adsb.lol](https://adsb.lol) | Military & regional aircraft (ODbL 1.0) | ~60s | Optional |
+| [AvioADSB](https://avioadsb.org) | Oceanic & remote ADS-C aircraft positions (CC BY-NC 4.0) | ~18min (anon) / ~5min (keyed) | Optional |
+| [adsb.fi](https://adsb.fi) | Remote Africa, Eurasia & oceanic-island ADS-B gap-fill | ~30min (serial 250 NM) | No |
+| [Airframes.io](https://airframes.io) | ACARS/VDL/HFDL/SATCOM dossiers & oceanic position enrichment | ~192s paced (<=450/day safe budget) | Optional |
+| [FAA SWIM SCDS (TFMS)](https://portal.swim.faa.gov) | Atlantic, Pacific, Arctic/Alaska & US oceanic flight tracks (non-operational) | Real-time Solace TLS stream | Optional (Free) |
+| [Airplanes.live](https://airplanes.live) | Supplemental military & blind-spot ADS-B | ~30min / ~60s | Optional |
 | [aisstream.io](https://aisstream.io) | AIS vessel positions | Real-time WebSocket | **Yes** |
 | [CelesTrak](https://celestrak.org) | Satellite orbital positions (TLE + SGP4) | ~60s | No |
 | [USGS Earthquake](https://earthquake.usgs.gov) | Global seismic events | ~60s | No |
@@ -675,6 +681,7 @@ ShadowBroker v0.9.7 is composed of three vertically-stacked planes — the **Ope
 | [C2IntelFeeds](https://github.com/drb-ra/C2IntelFeeds) (CC BY-NC-SA 4.0) | Cobalt Strike C2 servers | ~30min (opt-in layer) | No |
 | [CISA KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) | Known exploited CVEs | ~5min (opt-in layer) | No |
 | [DB-IP Lite](https://db-ip.com) (CC BY 4.0) | Offline IP geolocation and network owner (recon, subnet sweep, entity graph); downloaded on first IP lookup, about 65 MB, checked daily for the monthly update | Monthly | No |
+| [IP2Location LITE](https://lite.ip2location.com) (CC BY-SA 4.0) | Opt-in offline IP geolocation, time zone and network owner instead of DB-IP (`SB_GEOIP_PROVIDER=ip2location`); DB11 and ASN LITE, about 50 MB, downloaded with a free account's `SB_IP2LOCATION_TOKEN`. ShadowBroker uses the [IP2Location LITE database](https://www.ip2location.com) for IP geolocation and the IP2Location ASN LITE database for autonomous system lookup | Twice a month (1st and 15th) | Free token (opt-in) |
 | [VPNDetection](https://vpndetection.io) | VPN, Tor and relay flags (recon IP dossier, sends the IP) | On-demand (opt-in) | No |
 | [Google Public DNS](https://dns.google) | DNS-over-HTTPS lookups (recon) | On-demand | No |
 | [RDAP.org](https://rdap.org) | Domain registration data (recon) | On-demand | No |
@@ -692,8 +699,10 @@ ShadowBroker v0.9.7 is composed of three vertically-stacked planes — the **Ope
 | Spain DGT, Madrid City | CCTV cameras (Spain) | ~10min | No |
 | [Singapore LTA](https://datamall.lta.gov.sg) | Singapore traffic cameras | ~10min | **Yes** |
 | [Windy Webcams](https://www.windy.com) | Global webcams | ~10min | No |
+| [iptv-org](https://github.com/iptv-org/iptv) | Live TV news channel list | ~12h | No |
+| [Radio Browser](https://www.radio-browser.info) | Radio station directory | ~6h | No |
 | [SatNOGS](https://satnogs.org) | Amateur satellite ground stations | ~30min | No |
-| [TinyGS](https://tinygs.com) | LoRa satellite ground stations | ~30min | No |
+| [CelesTrak](https://celestrak.org) via the [ShadowBroker public data site](https://github.com/BigBodyCobain/shadowbroker-live-data) | Amateur / LoRa satellite orbits (positions computed locally by SGP4) | ~12h | No |
 | [Meshtastic MQTT](https://meshtastic.org) | Mesh radio node positions | Real-time | No |
 | [APRS-IS](https://www.aprs-is.net) | Amateur radio positions | Real-time TCP | No |
 | [KiwiSDR](https://kiwisdr.com) | Public SDR receiver locations | ~30min | No |
@@ -1022,7 +1031,7 @@ All 41 layers are independently toggleable from the left panel:
 | Ukraine Frontline | ✅ ON | Live warfront positions |
 | Ukraine Air Alerts | ✅ ON | Regional air raid alerts |
 | Global Incidents | ✅ ON | GDELT conflict events |
-| CCTV Mesh | ✅ ON | 11,000+ cameras across 13 sources, 6 countries |
+| CCTV Mesh | ✅ ON | 40,000+ cameras from about 50 sources, 20+ countries |
 | Internet Outages | ✅ ON | IODA regional connectivity alerts |
 | Data Centers | ✅ ON | Global data center locations (2,000+) |
 | Military Bases | ✅ ON | Global military installations |
@@ -1096,7 +1105,7 @@ Shadowbroker/
 │   │   ├── data_fetcher.py         # Core scheduler — orchestrates all data sources
 │   │   ├── ais_stream.py           # AIS WebSocket client (25K+ vessels)
 │   │   ├── carrier_tracker.py      # OSINT carrier position estimator (GDELT news scraping)
-│   │   ├── cctv_pipeline.py        # 14-source CCTV camera ingestion pipeline
+│   │   ├── cctv_pipeline.py        # CCTV camera ingestion pipeline
 │   │   ├── ssrf_guard.py           # SSRF validation for operator recon fetches
 │   │   ├── sanctions/ofac.py       # OpenSanctions OFAC SDN index
 │   │   ├── osint/lookups.py        # Server-side recon lookups (Osiris port)
@@ -1266,6 +1275,7 @@ ShadowBroker is built in the open. These people shipped real code:
 | [@csysp](https://github.com/csysp) | Dismissible threat alerts + stable entity IDs for GDELT & News | #48, #63 |
 | [@suranyami](https://github.com/suranyami) | Parallel multi-arch Docker builds (11min → 3min) + runtime BACKEND_URL fix | #35, #44 |
 | [@chr0n1x](https://github.com/chr0n1x) | Kubernetes / Helm chart architecture for HA deployments | — |
+| [@SRF-Audio](https://github.com/SRF-Audio) | UI/UX refinements: Tools header tabs no longer cut off, more reliable mesh messaging, smoother pin clicks | #792, #793, #794, #796, #797 |
 
 </details>
 

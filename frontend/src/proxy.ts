@@ -29,7 +29,8 @@ function buildCsp(nonce: string, strictScripts = false): string {
     "worker-src 'self' blob:",
     "child-src 'self' blob:",
     "frame-src 'self' https://video.ibm.com https://ustream.tv https://www.ustream.tv https://t.me",
-    "media-src 'self' blob:",
+    // https: lets the radio window play station streams directly (TV goes through hls.js/blob:).
+    "media-src 'self' blob: https:",
     "frame-ancestors 'none'",
     "base-uri 'self'",
     "form-action 'self'",

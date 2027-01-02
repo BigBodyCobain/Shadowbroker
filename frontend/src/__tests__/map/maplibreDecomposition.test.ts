@@ -305,10 +305,10 @@ describe('MaplibreViewer decomposition — popup components own their Popup wrap
 
   for (const file of popupFiles) {
     const name = path.basename(file, '.tsx');
-    it(`${name} imports Popup from react-map-gl/maplibre`, () => {
+    it(`${name} imports the HUD-aware Popup wrapper`, () => {
       const content = readComp(file);
       expect(content).toMatch(
-        /import\s*\{[^}]*Popup[^}]*\}\s*from\s+['"]react-map-gl\/maplibre['"]/,
+        /import\s*\{\s*HudAwarePopup\s+as\s+Popup\s*\}\s*from\s+['"]@\/components\/map\/HudAwarePopup['"]/,
       );
     });
 
@@ -327,7 +327,9 @@ describe('MaplibreViewer decomposition — popup components own their Popup wrap
   it('CctvFullscreenModal renders a fixed overlay (not a map Popup)', () => {
     const content = readComp('MaplibreViewer/CctvFullscreenModal.tsx');
     expect(content).not.toContain('<Popup');
-    expect(content).toContain("position: 'fixed'");
+    // The fixed, portaled frame comes from FloatingWindow.
+    expect(content).toContain('<FloatingWindow');
+    expect(readComp('FloatingWindow.tsx')).toContain("position: 'fixed'");
   });
 });
 

@@ -1,7 +1,5 @@
 import { useEffect, useState } from 'react';
 
-const FORM_CONTROL = 'select, input, textarea, [contenteditable="true"]';
-
 /**
  * Form controls inside a MapLibre `Marker` need this.
  *
@@ -12,10 +10,12 @@ const FORM_CONTROL = 'select, input, textarea, [contenteditable="true"]';
  * `onMouseDown={e => e.stopPropagation()}` can't help, because React handles
  * events at its root, after the native event has already passed the marker.
  *
+ * The same cancelled default stops a text selection from starting, so popup
+ * text could not be selected or copied either.
+ *
  * Returns a callback ref. Put it on the element that wraps the popup's
- * content: mousedowns on form controls inside it stop there, before they
- * reach the marker (or the map's drag handlers). Mousedowns elsewhere keep
- * the marker's behaviour.
+ * content: mousedowns inside it stop there, before they reach the marker (or
+ * the map's drag handlers).
  */
 export function useMarkerFormControls<T extends HTMLElement = HTMLDivElement>() {
   const [element, setElement] = useState<T | null>(null);
@@ -23,10 +23,7 @@ export function useMarkerFormControls<T extends HTMLElement = HTMLDivElement>() 
   useEffect(() => {
     if (!element) return;
     const onMouseDown = (e: MouseEvent) => {
-      const target = e.target as Element | null;
-      if (target && typeof target.closest === 'function' && target.closest(FORM_CONTROL)) {
-        e.stopPropagation();
-      }
+      e.stopPropagation();
     };
     element.addEventListener('mousedown', onMouseDown);
     return () => element.removeEventListener('mousedown', onMouseDown);

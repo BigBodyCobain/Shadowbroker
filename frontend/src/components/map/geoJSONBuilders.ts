@@ -4,6 +4,7 @@ import type * as GeoJSON from 'geojson';
 // Each function takes data arrays + optional helpers and returns a GeoJSON FeatureCollection or null.
 
 import { sameEntityId } from '@/components/map/featureIds';
+import { orbitFor, orbitPointAt } from '@/lib/orbitProjection';
 import type {
   Earthquake,
   GPSJammingZone,
@@ -22,6 +23,8 @@ import type {
   SatNOGSStation,
   TinyGSSatellite,
   Scanner,
+  LiveTvCountry,
+  RadioStation,
   FrontlineGeoJSON,
   UAV,
   Flight,
@@ -44,6 +47,7 @@ import type {
   SarAoi,
 } from '@/types/dashboard';
 import { classifyAircraft } from '@/utils/aircraftClassification';
+import { isGrounded } from '@/lib/aircraftGrounded';
 import { MISSION_COLORS, MISSION_ICON_MAP } from '@/components/map/icons/SatelliteIcons';
 import { weatherIconId } from '@/components/map/icons/AircraftIcons';
 import { interpolatePosition, projectPoint } from '@/utils/positioning';
@@ -387,6 +391,7 @@ export function buildTinygsGeoJSON(
   sats?: TinyGSSatellite[],
   inView?: InViewFilter,
   interpTinygs?: (s: TinyGSSatellite) => [number, number],
+  nowMs: number = Date.now(),
 ): FC {
   if (!sats?.length) return null;
   return {
@@ -394,7 +399,15 @@ export function buildTinygsGeoJSON(
     features: sats
       .map((s, i) => {
         if (s.lat == null || s.lng == null) return null;
-        const coords = interpTinygs ? interpTinygs(s) : [s.lng, s.lat] as [number, number];
+        // With its orbit, a satellite is placed where it is now; a snapshot
+        // that is minutes old would otherwise be thousands of km off.
+        const orbit = orbitFor(s.tle1, s.tle2);
+        const here = orbit ? orbitPointAt(orbit, nowMs) : null;
+        const coords: [number, number] = here
+          ? [here.lng, here.lat]
+          : interpTinygs
+            ? interpTinygs(s)
+            : [s.lng, s.lat];
         if (inView && !inView(coords[1], coords[0])) return null;
         return {
           type: 'Feature' as const,
@@ -405,16 +418,65 @@ export function buildTinygsGeoJSON(
             status: s.status || '',
             modulation: s.modulation || '',
             frequency: s.frequency || '',
-            alt_km: s.alt_km || 0,
+            alt_km: here ? Math.round(here.altKm) : s.alt_km || 0,
             sgp4_propagated: s.sgp4_propagated || false,
             tinygs_confirmed: s.tinygs_confirmed || false,
-            lat: s.lat,
-            lng: s.lng,
+            lat: coords[1],
+            lng: coords[0],
           },
           geometry: { type: 'Point' as const, coordinates: coords },
         };
       })
       .filter(Boolean) as GeoJSON.Feature[],
+  };
+}
+
+// ─── Live TV (one marker per country) ───────────────────────────────────────
+
+export function buildLiveTvGeoJSON(countries?: LiveTvCountry[]): FC {
+  if (!countries?.length) return null;
+  return {
+    type: 'FeatureCollection' as const,
+    features: countries
+      .filter((c) => Number.isFinite(c.lat) && Number.isFinite(c.lng) && c.channel_count > 0)
+      .map((c) => ({
+        type: 'Feature' as const,
+        properties: {
+          id: c.id,
+          type: 'live_tv',
+          name: c.name,
+          country: c.country,
+          channel_count: c.channel_count,
+          lat: c.lat,
+          lng: c.lng,
+        },
+        geometry: { type: 'Point' as const, coordinates: [c.lng, c.lat] },
+      })),
+  };
+}
+
+// ─── Broadcast radio stations (Radio Browser) ───────────────────────────────
+
+export function buildRadioStationGeoJSON(stations?: RadioStation[], inView?: InViewFilter): FC {
+  if (!stations?.length) return null;
+  return {
+    type: 'FeatureCollection' as const,
+    features: stations
+      .filter(
+        (s): s is RadioStation & { lat: number; lng: number } =>
+          typeof s.lat === 'number' && typeof s.lng === 'number' && Number.isFinite(s.lat) && Number.isFinite(s.lng) && (!inView || inView(s.lat, s.lng)),
+      )
+      .map((s) => ({
+        type: 'Feature' as const,
+        properties: {
+          id: s.id,
+          type: 'radio_station',
+          name: s.name,
+          lat: s.lat,
+          lng: s.lng,
+        },
+        geometry: { type: 'Point' as const, coordinates: [s.lng, s.lat] },
+      })),
   };
 }
 
@@ -447,14 +509,69 @@ export function buildScannerGeoJSON(scanners?: Scanner[], inView?: InViewFilter)
 
 // ─── NASA FIRMS Fires ───────────────────────────────────────────────────────
 
-export function buildFirmsGeoJSON(fires?: FireHotspot[]): FC {
+export interface FireProperties {
+  lat: number;
+  lng: number;
+  frp: number;
+  /** 1 for new heat, 0 for a spot that is hot most days. */
+  fresh: 0 | 1;
+  /** 1 for new heat in a watch area, seen in the last three hours. */
+  burning: 0 | 1;
+  confidence: string;
+  acq_date: string;
+  acq_time: string;
+  earlier_days?: number;
+  satellite?: string;
+  live?: boolean;
+  first_date?: string;
+  first_time?: string;
+}
+
+/** NASA gives UTC as "2027-01-01" and "2316". NaN when it is missing. */
+function fireTime(date = '', time = ''): number {
+  const hhmm = String(time).padStart(4, '0');
+  return Date.parse(`${date}T${hhmm.slice(0, 2)}:${hhmm.slice(2)}:00Z`);
+}
+
+/** "16 min ago", or "5 h ago" from two hours on. */
+export function formatFireAge(date: string, time: string, now = Date.now()): string {
+  const minutes = Math.max(0, Math.round((now - fireTime(date, time)) / 60_000));
+  if (Number.isNaN(minutes)) return 'unknown';
+  return minutes < 120 ? `${minutes} min ago` : `${Math.round(minutes / 60)} h ago`;
+}
+
+/** The pass time in the viewer's own time zone. */
+export function formatFireTime(date: string, time: string): string {
+  const at = fireTime(date, time);
+  if (Number.isNaN(at)) return 'unknown';
+  return new Date(at).toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZoneName: 'short',
+  });
+}
+
+/** Hot on this many earlier days of the last week: a gas flare or a factory, not a new fire. */
+export const ROUTINE_HEAT_DAYS = 3;
+const BURNING_MS = 3 * 3_600_000;
+
+export function buildFirmsGeoJSON(fires?: FireHotspot[], now = Date.now()): FC {
   if (!fires?.length) return null;
   return {
     type: 'FeatureCollection' as const,
     features: fires.map((f, i) => {
       const frp = f.frp || 0;
-      const iconId =
-        frp >= 100
+      const routine = (f.earlier_days ?? 0) >= ROUTINE_HEAT_DAYS;
+      // Only watch areas carry earlier_days, so the mark stays rare enough to mean something.
+      const burning =
+        !routine && f.earlier_days !== undefined && now - fireTime(f.acq_date, f.acq_time) <= BURNING_MS;
+      const iconId = routine
+        ? 'fire-routine'
+        : burning
+          ? 'fire-burning'
+          : frp >= 100
           ? 'fire-darkred'
           : frp >= 20
             ? 'fire-red'
@@ -469,6 +586,15 @@ export function buildFirmsGeoJSON(fires?: FireHotspot[]): FC {
           name: `Fire ${frp.toFixed(1)} MW`,
           frp,
           iconId,
+          fresh: routine ? 0 : 1,
+          burning: burning ? 1 : 0,
+          lat: f.lat,
+          lng: f.lng,
+          earlier_days: f.earlier_days,
+          satellite: f.satellite,
+          live: f.live,
+          first_date: f.first_date,
+          first_time: f.first_time,
           brightness: f.brightness || 0,
           confidence: f.confidence || '',
           daynight: f.daynight === 'D' ? 'Day' : 'Night',
@@ -765,7 +891,7 @@ export function buildFlightLayerGeoJSON(
         if (!inView(iLat, iLng)) return null;
         if (f.icao24 && trackedIcaoSet.has(f.icao24.toLowerCase())) return null;
         const acType = classifyAircraft(f.model, f.aircraft_category);
-        const grounded = f.alt != null && f.alt <= 100;
+        const grounded = isGrounded(f.alt, f.speed_knots, acType === 'heli');
 
         let iconId: string;
         if (milSpecialMap) {
@@ -815,12 +941,14 @@ export function buildUavGeoJSON(uavs?: UAV[], inView?: InViewFilter): FC {
             callsign: uav.callsign,
             rotation: uav.heading || 0,
             iconId: 'svgDrone',
+            model: uav.aircraft_model || '',
             name: uav.aircraft_model || uav.callsign,
             country: uav.country || '',
             uav_type: uav.uav_type || '',
             alt: uav.alt || 0,
             wiki: uav.wiki || '',
             speed_knots: uav.speed_knots || 0,
+            spd: uav.speed_knots || 0,
             icao24: uav.icao24 || '',
             registration: uav.registration || '',
             squawk: uav.squawk || '',
@@ -856,6 +984,11 @@ export function buildSatellitesGeoJSON(
             sat_type: s.sat_type || 'Satellite',
             country: s.country || '',
             alt_km: s.alt_km || 0,
+            // Ground-track speed and heading, for the globe's own motion between reports.
+            spd: s.speed_knots || 0,
+            hdg: s.heading || 0,
+            // When the position was computed: the globe moves it on from then.
+            pos_ts: s.pos_ts ?? null,
             wiki: s.wiki || '',
             color: MISSION_COLORS[s.mission] || '#aaaaaa',
             iconId:

@@ -14,6 +14,7 @@
  */
 
 import { API_BASE } from '@/lib/api';
+import { operatorSessionActive } from '@/lib/adminSession';
 
 // Token exchange proxied through our backend (Copernicus blocks browser CORS).
 const TOKEN_PROXY_URL = `${API_BASE}/api/sentinel/token`;
@@ -201,6 +202,7 @@ export async function fetchSentinelTile(
   preset: string,
   date: string,
 ): Promise<ArrayBuffer | null> {
+  if (!(await operatorSessionActive())) return null;
   const resp = await fetch(TILE_PROXY_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

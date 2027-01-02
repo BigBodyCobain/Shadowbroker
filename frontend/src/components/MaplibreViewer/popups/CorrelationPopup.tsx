@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Popup } from 'react-map-gl/maplibre';
+import { HudAwarePopup as Popup } from '@/components/map/HudAwarePopup';
 import { Trash2 } from 'lucide-react';
 import { API_BASE } from '@/lib/api';
 import type { CorrelationAlert } from '@/types/dashboard';

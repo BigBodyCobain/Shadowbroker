@@ -1222,3 +1222,67 @@ html[data-theme='light'][data-sensor='off']:not([data-basemap='satellite']) .sb-
 @layer base {
   html[data-sensor='crt'] [class*='!rounded']:not([class*='dot']) { border-radius: 0 !important; }
 }
+
+/* 3D globe: deep space behind the planet (the map canvas is transparent off the globe). */
+/* Globe view: deep-space backdrop with a faint tiled starfield (static, painted once). */
+[data-map-projection='globe'] {
+  background:
+    radial-gradient(2px 2px at 44% 22%, rgba(255,255,255,0.8), transparent),
+    radial-gradient(1.6px 1.6px at 9% 12%, rgba(200,220,255,0.8), transparent),
+    radial-gradient(1px 1px at 15% 49%, rgba(200,220,255,0.7), transparent),
+    radial-gradient(1px 1px at 67% 30%, rgba(255,255,255,0.55), transparent),
+    radial-gradient(1.4px 1.4px at 58% 56%, rgba(200,220,255,0.6), transparent),
+    radial-gradient(1px 1px at 14% 73%, rgba(200,220,255,0.52), transparent),
+    radial-gradient(2px 2px at 75% 18%, rgba(255,255,255,0.9), transparent),
+    radial-gradient(1px 1px at 83% 83%, rgba(200,220,255,0.58), transparent),
+    radial-gradient(2px 2px at 10% 76%, rgba(200,220,255,0.8), transparent),
+    radial-gradient(1px 1px at 9% 31%, rgba(255,255,255,0.55), transparent),
+    radial-gradient(1.6px 1.6px at 31% 64%, rgba(255,240,220,0.75), transparent),
+    radial-gradient(1px 1px at 52% 8%, rgba(200,220,255,0.6), transparent),
+    radial-gradient(1.2px 1.2px at 88% 41%, rgba(255,255,255,0.65), transparent),
+    radial-gradient(0.8px 0.8px at 23% 37%, rgba(220,230,255,0.45), transparent),
+    radial-gradient(0.8px 0.8px at 71% 64%, rgba(255,255,255,0.4), transparent),
+    radial-gradient(0.9px 0.9px at 46% 81%, rgba(200,220,255,0.45), transparent),
+    radial-gradient(0.8px 0.8px at 87% 12%, rgba(255,245,230,0.4), transparent),
+    radial-gradient(1px 1px at 5% 58%, rgba(220,230,255,0.5), transparent),
+    radial-gradient(0.8px 0.8px at 61% 43%, rgba(255,255,255,0.38), transparent),
+    radial-gradient(ellipse at center, #0a1a30 0%, #040a14 45%, #01030a 100%);
+  background-size:
+    211px 211px,
+    263px 263px,
+    317px 317px,
+    379px 379px,
+    433px 433px,
+    487px 487px,
+    541px 541px,
+    601px 601px,
+    661px 661px,
+    727px 727px,
+    773px 773px,
+    839px 839px,
+    907px 907px,
+    97px 97px,
+    113px 113px,
+    131px 131px,
+    149px 149px,
+    167px 167px,
+    191px 191px,
+    100% 100%;
+}
+/* MapLibre tags an HTML marker on the far side of the globe as covered; hide it outright
+   (its default is a 20% ghost) so labels never show through the planet while it spins. */
+[data-map-projection='globe'] .maplibregl-marker-covered {
+  /* opacity, not visibility: a child can set visibility back to visible, it cannot undo a
+     parent's opacity. !important beats the inline opacity MapLibre writes. */
+  opacity: 0 !important;
+}
+[data-map-projection='globe'] .maplibregl-marker-covered,
+[data-map-projection='globe'] .maplibregl-marker-covered * {
+  pointer-events: none !important;
+}
+
+/* Globe: a satellite popup opened beside its model far from the model's height has nothing
+   to point at. */
+.sb-popup-notip .maplibregl-popup-tip {
+  display: none;
+}

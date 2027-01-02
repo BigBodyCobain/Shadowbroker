@@ -21,6 +21,7 @@ import {
   Moon,
   BookOpen,
   Radio,
+  Tv,
   Play,
   Pause,
   Square,
@@ -48,17 +49,20 @@ import {
 } from 'lucide-react';
 import RoadCorridorLayerControls from '@/components/RoadCorridorLayerControls';
 import { API_BASE } from '@/lib/api';
+import { openLiveTvWindow, openRadioWindow } from '@/lib/mediaWindows';
 import { useLiveUamapScraperOptIn } from '@/hooks/useLiveUamapScraperOptIn';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import { onTileLoadingChange, resetTileLoading } from '@/lib/sentinelHub';
 import packageJson from '../../package.json';
 import { useTheme } from '@/lib/ThemeContext';
 import DisplayMenu, { SENSOR_CODE } from '@/components/DisplayMenu';
-import type { MapStyle } from '@/lib/layerPreferences';
+import type { MapProjection, MapStyle } from '@/lib/layerPreferences';
 import { useTranslation } from '@/i18n';
 import SarModeChooserModal from './SarModeChooserModal';
+import { fetchSarModeBActive, storeSarChoice } from './sarModeStatus';
 import KiwiSdrConsentDialog from './ui/KiwiSdrConsentDialog';
 import { extractGtAlerts } from '@/lib/gtAlerts';
+import { addDays, daysBetween, todayUtc } from '@/lib/isoDay';
 import { malwareSourceLabel } from '@/lib/malwareFeedLabel';
 import {
   getDefaultLayerSectionExpanded,
@@ -99,6 +103,8 @@ const FRESHNESS_MAP: Record<string, string> = {
   cctv: 'cctv',
   gps_jamming: 'commercial_flights',
   kiwisdr: 'kiwisdr',
+  live_tv: 'live_tv',
+  radio_stations: 'radio_stations',
   psk_reporter: 'psk_reporter',
   satnogs: 'satnogs_stations',
   tinygs: 'tinygs_satellites',
@@ -199,6 +205,8 @@ const WORLDVIEW_PANEL_DATA_KEYS = [
   'kiwisdr',
   'psk_reporter',
   'scanners',
+  'live_tv',
+  'radio_stations',
   'frontlines',
   'gdelt',
   'telegram_osint',
@@ -716,6 +724,8 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
   onLegendClick,
   mapStyle,
   onMapStyleChange,
+  mapProjection,
+  onMapProjectionChange,
   gibsDate,
   setGibsDate,
   gibsOpacity,
@@ -745,6 +755,8 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
   onLegendClick?: () => void;
   mapStyle?: MapStyle;
   onMapStyleChange?: (style: MapStyle) => void;
+  mapProjection?: MapProjection;
+  onMapProjectionChange?: (projection: MapProjection) => void;
   gibsDate?: string;
   setGibsDate?: (d: string) => void;
   gibsOpacity?: number;
@@ -863,33 +875,14 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
   useEffect(() => {
     let cancelled = false;
     const check = async () => {
-      try {
-        const res = await fetch(`${API_BASE}/api/sar/status`, {
-          credentials: 'include',
-        });
-        if (!res.ok || cancelled) return;
-        const body = await res.json();
-        const modeBOn = Boolean(
-          body?.products?.fully_configured ?? body?.products?.enabled,
-        );
-        if (cancelled) return;
-        if (modeBOn && sarChoice !== 'b_active') {
-          try {
-            localStorage.setItem('shadowbroker_sar_mode_choice', 'b_active');
-          } catch {
-            // ignore
-          }
-          setSarChoice('b_active');
-        } else if (!modeBOn && sarChoice === 'b_active') {
-          try {
-            localStorage.removeItem('shadowbroker_sar_mode_choice');
-          } catch {
-            // ignore
-          }
-          setSarChoice(null);
-        }
-      } catch {
-        // network error — keep the current choice
+      const modeBOn = await fetchSarModeBActive(API_BASE);
+      if (modeBOn === null || cancelled) return;
+      if (modeBOn && sarChoice !== 'b_active') {
+        storeSarChoice('b_active');
+        setSarChoice('b_active');
+      } else if (!modeBOn && sarChoice === 'b_active') {
+        storeSarChoice(null);
+        setSarChoice(null);
       }
     };
     check();
@@ -926,17 +919,9 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
     }
     gibsIntervalRef.current = setInterval(() => {
       if (!gibsDate) return;
-      const d = new Date(gibsDate + 'T00:00:00');
-      d.setDate(d.getDate() + 1);
-      const yesterday = new Date();
-      yesterday.setDate(yesterday.getDate() - 1);
-      if (d > yesterday) {
-        const start = new Date();
-        start.setDate(start.getDate() - 30);
-        setGibsDate(start.toISOString().slice(0, 10));
-      } else {
-        setGibsDate(d.toISOString().slice(0, 10));
-      }
+      const next = addDays(gibsDate, 1);
+      const today = todayUtc();
+      setGibsDate(next < today ? next : addDays(today, -30));
     }, 1500);
     return () => {
       if (gibsIntervalRef.current) clearInterval(gibsIntervalRef.current);
@@ -1267,7 +1252,7 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
         {
           id: 'firms',
           name: t('layers.fires'),
-          source: 'NASA FIRMS VIIRS',
+          source: 'NASA FIRMS',
           count: data?.firms_fires?.length || 0,
           icon: Flame,
         },
@@ -1429,6 +1414,27 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
           source: 'Operator Search',
           count: shodanResultCount,
           icon: Search,
+        },
+      ],
+    },
+    {
+      id: 'broadcast',
+      label: t('layers.broadcast').toUpperCase(),
+      icon: Tv,
+      layers: [
+        {
+          id: 'live_tv',
+          name: t('layers.liveTv'),
+          source: 'iptv-org',
+          count: (data?.live_tv || []).reduce((sum, c) => sum + (c.channel_count || 0), 0),
+          icon: Tv,
+        },
+        {
+          id: 'radio_stations',
+          name: t('layers.radioStations'),
+          source: 'Radio Browser',
+          count: data?.radio_stations?.length || 0,
+          icon: Radio,
         },
       ],
     },
@@ -1601,7 +1607,7 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
       initial={{ opacity: 0, x: -50 }}
       animate={{ opacity: 1, x: 0 }}
       transition={{ duration: 1 }}
-      className={`w-full flex flex-col pointer-events-none ${displayOpen ? 'relative z-[40]' : ''} ${isMinimized ? 'flex-shrink-0' : 'flex-[3.4_1_0%] min-h-[264px]'}`}
+      className={`w-full flex flex-col pointer-events-none ${displayOpen ? 'relative z-[40]' : ''} ${isMinimized ? 'flex-shrink-0' : 'flex-[2_1_0%] min-h-[240px]'}`}
     >
       {/* Header */}
       <div className="sb-panel sb-header-card relative z-[30] !overflow-visible mb-3 px-3.5 py-3 pointer-events-auto">
@@ -1652,6 +1658,8 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
           onClose={() => setDisplayOpen(false)}
           mapStyle={mapStyle}
           onMapStyleChange={onMapStyleChange}
+          mapProjection={mapProjection}
+          onMapProjectionChange={onMapProjectionChange}
         />
       </div>
 
@@ -1822,16 +1830,24 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
                   );
 
                   return (
-                    <div key={section.id} className="flex flex-col">
+                    <div key={section.id} data-layer-section={section.id} className="flex flex-col">
                       {/* Section header */}
                       <div className="flex items-center justify-between mb-1">
                         <button
                           type="button"
                           aria-expanded={expanded}
                           className="flex items-center gap-2 cursor-pointer flex-1 min-w-0 text-left"
-                          onClick={() =>
-                            setExpandedSections((prev) => ({ ...prev, [section.id]: !expanded }))
-                          }
+                          onClick={(e) => {
+                            const opening = !expanded;
+                            setExpandedSections((prev) => ({ ...prev, [section.id]: opening }));
+                            // Small sections: once open, scroll so all of their rows show.
+                            if (opening && section.layers.length <= 4) {
+                              const sectionEl = (e.currentTarget as HTMLElement).closest('[data-layer-section]');
+                              requestAnimationFrame(() =>
+                                sectionEl?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }),
+                              );
+                            }
+                          }}
                         >
                           <SectionIcon
                             size={12}
@@ -1846,7 +1862,7 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
                           >
                             {section.label}
                           </span>
-                          {anyOn && totalCount > 0 && (
+                          {anyOn && totalCount > 0 && section.id !== 'broadcast' && (
                             <span
                               className={`shrink-0 text-[12px] font-mono ${
                                 'text-cyan-300/80'
@@ -1861,6 +1877,28 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
                             <ChevronDown size={10} className="shrink-0 text-[var(--text-muted)]" />
                           )}
                         </button>
+                        {section.id === 'broadcast' && (
+                          <div className="flex items-center gap-1 mr-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => openLiveTvWindow()}
+                              title={t('layers.watchTvHint')}
+                              aria-label={t('layers.watchTvHint')}
+                              className="h-6 w-6 flex items-center justify-center rounded border border-lime-400/40 text-lime-300 hover:bg-lime-400/15 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-lime-300"
+                            >
+                              <Tv size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openRadioWindow()}
+                              title={t('layers.listenRadioHint')}
+                              aria-label={t('layers.listenRadioHint')}
+                              className="h-6 w-6 flex items-center justify-center rounded border border-violet-400/40 text-violet-300 hover:bg-violet-500/15 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet-300"
+                            >
+                              <Radio size={12} />
+                            </button>
+                          </div>
+                        )}
                         <button
                           className="relative w-8 h-4 rounded-full transition-colors shrink-0"
                           role="switch"
@@ -1938,8 +1976,19 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
                                       !active &&
                                       sarChoice === null
                                     ) {
-                                      setSarPendingEnable(true);
-                                      setSarModalOpen(true);
+                                      void fetchSarModeBActive(API_BASE).then((modeBOn) => {
+                                        if (modeBOn) {
+                                          storeSarChoice('b_active');
+                                          setSarChoice('b_active');
+                                          setActiveLayers((prev: ActiveLayers) => ({
+                                            ...prev,
+                                            sar: true,
+                                          }));
+                                          return;
+                                        }
+                                        setSarPendingEnable(true);
+                                        setSarModalOpen(true);
+                                      });
                                       return;
                                     }
                                     withGlobalIncidentsConsent(layer.id, !active, () => {
@@ -2013,6 +2062,25 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
                                     </div>
                                   </div>
                                   <div className="flex items-center gap-2">
+                                    {(layer.id === 'live_tv' || layer.id === 'radio_stations') && (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          if (layer.id === 'live_tv') openLiveTvWindow();
+                                          else openRadioWindow();
+                                        }}
+                                        title={layer.id === 'live_tv' ? t('layers.watchTvHint') : t('layers.listenRadioHint')}
+                                        className={`inline-flex items-center gap-1 h-6 px-2 rounded border text-[10px] font-mono tracking-[0.12em] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-current ${
+                                          layer.id === 'live_tv'
+                                            ? 'border-lime-400/40 text-lime-300 hover:bg-lime-400/15'
+                                            : 'border-violet-400/40 text-violet-300 hover:bg-violet-500/15'
+                                        }`}
+                                      >
+                                        <Play size={9} fill="currentColor" />
+                                        {layer.id === 'live_tv' ? t('layers.watchTv') : t('layers.listenRadio')}
+                                      </button>
+                                    )}
                                     {active && (layer.count ?? 0) > 0 && (
                                       <span className="text-[12px] text-gray-300 font-mono">
                                         {(layer.count ?? 0).toLocaleString()}
@@ -2089,19 +2157,12 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
                                           min={0}
                                           max={29}
                                           value={(() => {
-                                            const yesterday = new Date();
-                                            yesterday.setDate(yesterday.getDate() - 1);
-                                            const selected = new Date(gibsDate + 'T00:00:00');
-                                            const diff = Math.round(
-                                              (yesterday.getTime() - selected.getTime()) / 86400000,
-                                            );
+                                            const diff = daysBetween(gibsDate, todayUtc()) - 1;
                                             return 29 - Math.max(0, Math.min(29, diff));
                                           })()}
                                           onChange={(e) => {
                                             const daysAgo = 29 - parseInt(e.target.value);
-                                            const d = new Date();
-                                            d.setDate(d.getDate() - 1 - daysAgo);
-                                            setGibsDate(d.toISOString().slice(0, 10));
+                                            setGibsDate(addDays(todayUtc(), -1 - daysAgo));
                                           }}
                                           className="flex-1 h-1 accent-cyan-500 cursor-pointer"
                                         />
@@ -2187,18 +2248,12 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
                                           min={0}
                                           max={29}
                                           value={(() => {
-                                            const today = new Date();
-                                            const selected = new Date(sentinelDate + 'T00:00:00');
-                                            const diff = Math.round(
-                                              (today.getTime() - selected.getTime()) / 86400000,
-                                            );
+                                            const diff = daysBetween(sentinelDate, todayUtc());
                                             return 29 - Math.max(0, Math.min(29, diff));
                                           })()}
                                           onChange={(e) => {
                                             const daysAgo = 29 - parseInt(e.target.value);
-                                            const d = new Date();
-                                            d.setDate(d.getDate() - daysAgo);
-                                            setSentinelDate(d.toISOString().slice(0, 10));
+                                            setSentinelDate(addDays(todayUtc(), -daysAgo));
                                           }}
                                           className="flex-1 h-1 accent-purple-500 cursor-pointer"
                                         />

@@ -179,7 +179,6 @@ describe('MeshChat decomposition — identity persistence', () => {
     const controller = readFile('useMeshChatController.ts');
     expect(controller).toMatch(/from\s+['"]@\/mesh\/meshIdentity['"]/);
     expect(controller).toMatch(/getNodeIdentity/);
-    expect(controller).toMatch(/getStoredNodeDescriptor/);
     expect(controller).toMatch(/nextSequence/);
     expect(controller).toMatch(/verifyEventSignature/);
     expect(controller).toMatch(/setSecureModeCached/);

@@ -145,6 +145,20 @@ _BATCH4_IMAGE_MEDIA_HOSTS = {
 _QUEBEC511_HOST = "www.quebec511.info"
 _CCTV_PROXY_ALLOWED_HOSTS |= _BATCH4_IMAGE_MEDIA_HOSTS | {_QUEBEC511_HOST}
 _TXDOT_SNAPSHOT_PATH = "/its/districtits/getcctvsnapshotbyicdid"
+# Fifth batch: more US states and cities and other countries (cctv_sources_more).
+from services.cctv_sources_more import (  # noqa: E402
+    MORE_CCTV_HLS_HOSTS as _MORE_HLS_HOSTS,
+    MORE_CCTV_MEDIA_HOSTS as _MORE_MEDIA_HOSTS,
+)
+
+_CCTV_PROXY_ALLOWED_HOSTS |= set(_MORE_MEDIA_HOSTS)
+# Cameras whose current picture is looked up when opened (cctv_live_lookup).
+from services.cctv_live_lookup import (  # noqa: E402
+    LIVE_HLS_HOSTS as _LIVE_HLS_HOSTS,
+    LIVE_IMAGE_HOSTS as _LIVE_IMAGE_HOSTS,
+)
+
+_CCTV_PROXY_ALLOWED_HOSTS |= set(_LIVE_HLS_HOSTS) | set(_LIVE_IMAGE_HOSTS)
 
 
 @dataclass(frozen=True)
@@ -328,7 +342,7 @@ def _cctv_proxy_profile_for_url(target_url: str) -> _CCTVProxyProfile:
     if host == "its.txdot.gov" and path == _TXDOT_SNAPSHOT_PATH:
         return _CCTVProxyProfile(name="txdot-snapshot", timeout=(_CCTV_PROXY_CONNECT_TIMEOUT_S, 12.0), cache_seconds=30,
             headers={"Accept": "application/json"})
-    if any(host == h or host.endswith(f".{h}") for h in _DOT_HLS_MEDIA_HOSTS):
+    if any(host == h or host.endswith(f".{h}") for h in (*_DOT_HLS_MEDIA_HOSTS, *_MORE_HLS_HOSTS, *_LIVE_HLS_HOSTS)):
         return _CCTVProxyProfile(name="dot-hls", timeout=(_CCTV_PROXY_CONNECT_TIMEOUT_S, 20.0), cache_seconds=5,
             headers={"Accept": "application/vnd.apple.mpegurl,application/x-mpegURL,video/*,*/*;q=0.8"})
     if host == _EISMOINFO_HOST:
@@ -342,7 +356,9 @@ def _cctv_proxy_profile_for_url(target_url: str) -> _CCTVProxyProfile:
     if any(host == h or host.endswith(f".{h}") for h in _DOT_VIDEO_MEDIA_HOSTS):
         return _CCTVProxyProfile(name="dot-video", timeout=(_CCTV_PROXY_CONNECT_TIMEOUT_S, 20.0), cache_seconds=60,
             headers={"Accept": "video/mp4,video/*;q=0.9,*/*;q=0.8", "Accept-Encoding": "identity"})
-    if any(host == h or host.endswith(f".{h}") for h in _DOT_IMAGE_MEDIA_HOSTS | _INTL_IMAGE_MEDIA_HOSTS | _BATCH4_IMAGE_MEDIA_HOSTS):
+    if any(host == h or host.endswith(f".{h}") for h in
+           (*_DOT_IMAGE_MEDIA_HOSTS, *_INTL_IMAGE_MEDIA_HOSTS, *_BATCH4_IMAGE_MEDIA_HOSTS, *_MORE_MEDIA_HOSTS,
+            *_LIVE_IMAGE_HOSTS)):
         return _CCTVProxyProfile(name="dot-image", timeout=(_CCTV_PROXY_CONNECT_TIMEOUT_S, 15.0), cache_seconds=30,
             headers={"Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8"})
     return _CCTVProxyProfile(name="generic-cctv", timeout=(_CCTV_PROXY_CONNECT_TIMEOUT_S, 8.0), cache_seconds=30,
@@ -495,9 +511,13 @@ def _infer_cctv_media_type_from_url(target_url: str, content_type: str) -> str:
     from urllib.parse import urlparse
 
     clean_type = str(content_type or "").split(";", 1)[0].strip().lower()
+    path = str(urlparse(target_url).path or "").lower()
+    # Stock mime tables label .ts as Qt translation files; HLS segments are MPEG-TS.
+    if path.endswith(".ts") and clean_type in {"", "application/octet-stream", "binary/octet-stream",
+                                               "text/vnd.trolltech.linguist"}:
+        return "video/mp2t"
     if clean_type and clean_type not in {"application/octet-stream", "binary/octet-stream"}:
         return content_type
-    path = str(urlparse(target_url).path or "").lower()
     if path.endswith((".jpg", ".jpeg")):
         return "image/jpeg"
     if path.endswith(".png"):
@@ -580,6 +600,23 @@ def _proxy_cctv_media_response(request: Request, target_url: str):
         media_type=content_type,
         headers=_cctv_response_headers(resp, cache_seconds=profile.cache_seconds),
         background=BackgroundTask(resp.close))
+
+
+@router.get("/api/cctv/live/{source}/{camera_id}")
+@limiter.limit("30/minute")
+async def cctv_live_media(request: Request, source: str, camera_id: str):
+    """Media for a camera whose current picture is looked up when it is opened."""
+    from urllib.parse import urlparse
+    from starlette.concurrency import run_in_threadpool
+    from services.cctv_live_lookup import resolve_live_media
+
+    url = await run_in_threadpool(resolve_live_media, source, camera_id)
+    parsed = urlparse(url)
+    if not url or parsed.scheme != "https":
+        raise HTTPException(status_code=404, detail="Camera picture not available")
+    if not _cctv_host_allowed(parsed.hostname) or not _cctv_path_allowed(parsed):
+        raise HTTPException(status_code=403, detail="Host not allowed")
+    return _proxy_cctv_media_response(request, url)
 
 
 @router.get("/api/cctv/media")

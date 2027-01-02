@@ -109,6 +109,7 @@ jobs:
             tests/test_sentinel_routes_auth_gate.py \
             tests/test_agent_shell_ws_auth.py \
             tests/test_p0_security.py \
+            tests/test_docs_pages.py \
             tests/test_voice_setup_api.py \
             tests/test_voice_provider_catalog.py \
             tests/test_agent_article_actions.py \
@@ -130,6 +131,9 @@ jobs:
             tests/test_ais_upstream_health.py \
             tests/test_json_bytes.py \
             tests/test_live_data_etag_cache.py \
+            tests/test_firms_watch_areas.py \
+            tests/test_freshness_stamps.py \
+            tests/test_telegram_media_proxy.py \
             tests/test_perf_p2_p8_p12.py::test_hashchain_flush_uses_compact_json \
             -v --tb=short
 

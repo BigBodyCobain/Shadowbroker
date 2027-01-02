@@ -4,9 +4,11 @@
 import '@/viewer/netGuard';
 
 import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
+import { loadTvGuide } from '@/lib/broadcastGuide';
+import { loadRadioMap } from '@/lib/broadcastSource';
 import dynamic from 'next/dynamic';
 import { motion } from '@/lib/motion';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Clock } from 'lucide-react';
 import WorldviewLeftPanel from '@/components/WorldviewLeftPanel';
 import NewsFeed from '@/components/NewsFeed';
 import FilterPanel from '@/components/FilterPanel';
@@ -21,17 +23,21 @@ import WatchlistWidget from '@/components/WatchlistWidget';
 import type { ActiveLayers, KiwiSDR, Scanner, SelectedEntity } from '@/types/dashboard';
 import {
   getDefaultActiveLayers,
+  getDefaultMapProjection,
   getDefaultMapStyle,
   loadActiveFilters,
   loadActiveLayers,
+  loadMapProjection,
   loadMapStyle,
   saveActiveFilters,
   saveActiveLayers,
+  saveMapProjection,
   saveMapStyle,
+  type MapProjection,
   type MapStyle,
 } from '@/lib/layerPreferences';
 import { useDataPolling } from '@/hooks/useDataPolling';
-import { useDataKey, useDataKeys } from '@/hooks/useDataStore';
+import { useDataKey, useDataKeys, mergeData } from '@/hooks/useDataStore';
 import { useFeedHealth } from '@/hooks/useFeedHealth';
 import { useWatchlist } from '@/hooks/useWatchlist';
 import { useRegionDossier } from '@/hooks/useRegionDossier';
@@ -56,6 +62,81 @@ function viewerLayers(layers: ActiveLayers): ActiveLayers {
 
 function viewerStyle(style: MapStyle): MapStyle {
   return VIEWER_STYLES.includes(style) ? style : 'DEFAULT';
+}
+
+const DEEP_LINK_LAYERS: Record<string, (keyof ActiveLayers)[]> = {
+  flights: ['flights', 'tracked', 'military'],
+  commercial: ['flights'],
+  private: ['private'],
+  jets: ['jets'],
+  military: ['military', 'tracked'],
+  tracked: ['tracked', 'military'],
+  satellites: ['satellites'],
+  ships: ['ships_military', 'ships_cargo', 'ships_civilian', 'ships_passenger', 'ships_tracked_yachts'],
+  cctv: ['cctv'],
+  cameras: ['cctv'],
+  earthquakes: ['earthquakes'],
+  quakes: ['earthquakes'],
+  fires: ['firms'],
+  firms: ['firms'],
+  gdelt: ['global_incidents'],
+  incidents: ['global_incidents'],
+  kiwisdr: ['kiwisdr'],
+  trains: ['trains'],
+  outages: ['internet_outages'],
+  volcanoes: ['volcanoes'],
+  fishing: ['fishing_activity'],
+};
+
+interface MapDeepLink {
+  lat?: number;
+  lng?: number;
+  zoom: number;
+  layers: (keyof ActiveLayers)[];
+  style?: MapStyle;
+}
+
+function parseMapDeepLink(search: string): MapDeepLink | null {
+  if (!search) return null;
+  const params = new URLSearchParams(search);
+  let lat: number | undefined;
+  let lng: number | undefined;
+  if (params.has('lat') && params.has('lng')) {
+    const rawLat = Number(params.get('lat'));
+    const rawLng = Number(params.get('lng'));
+    if (
+      Number.isFinite(rawLat) &&
+      Number.isFinite(rawLng) &&
+      rawLat >= -90 &&
+      rawLat <= 90 &&
+      rawLng >= -180 &&
+      rawLng <= 180
+    ) {
+      lat = rawLat;
+      lng = rawLng;
+    }
+  }
+  const rawZ = Number(params.get('z'));
+  const zoom = params.has('z') && Number.isFinite(rawZ) ? Math.max(2, Math.min(18, rawZ)) : 11;
+
+  const layers: (keyof ActiveLayers)[] = [];
+  const rawLayers = (params.get('layer') || '').trim();
+  if (rawLayers) {
+    for (const token of rawLayers.toLowerCase().split(',')) {
+      const mapped = DEEP_LINK_LAYERS[token.trim()];
+      if (mapped) {
+        for (const k of mapped) {
+          if (!layers.includes(k)) layers.push(k);
+        }
+      }
+    }
+  }
+
+  const rawStyle = (params.get('style') || '').trim().toUpperCase() as MapStyle;
+  const style = VIEWER_STYLES.includes(rawStyle) ? rawStyle : undefined;
+
+  if (lat === undefined && layers.length === 0 && !style) return null;
+  return { lat, lng, zoom, layers, style };
 }
 
 const noop = () => {};
@@ -86,7 +167,7 @@ export default function ViewerDashboard() {
   const [mouseCoords, setMouseCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [selectedEntity, setSelectedEntity] = useState<SelectedEntity | null>(null);
   // Right-click: latest satellite picture of that spot, asked for by the visitor's own browser.
-  const { regionDossier, regionDossierLoading, handleMapRightClick } = useRegionDossier(selectedEntity, setSelectedEntity);
+  const { regionDossier, regionDossierLoading, handleMapRightClick, queryRegionImagery } = useRegionDossier(selectedEntity, setSelectedEntity);
   const phone = usePhone();
   const [sideways, setSideways] = useState(false);
   useEffect(() => {
@@ -106,6 +187,8 @@ export default function ViewerDashboard() {
   const [measureMode, setMeasureMode] = useState(false);
   const [measurePoints, setMeasurePoints] = useState<{ lat: number; lng: number }[]>([]);
   const [leftDataMinimized, setLeftDataMinimized] = useState(false);
+  const deepLinkRef = useRef<MapDeepLink | null>(null);
+  const deepLinkFlownRef = useRef(false);
 
   useEffect(() => {
     if (window.matchMedia(PHONE_QUERY).matches) {
@@ -117,9 +200,17 @@ export default function ViewerDashboard() {
       if (l !== null) setLeftOpen(l === 'true');
       if (r !== null) setRightOpen(r === 'true');
     }
+    // Parse optional deep link (?lat=...&lng=...&z=...&layer=...) for direct fly-to from Discord/links.
+    const deepLink = parseMapDeepLink(window.location.search);
+    deepLinkRef.current = deepLink;
     // A link ending in #skill opens the agent skill screen directly.
     if (window.location.hash === '#skill') {
       setSkillOpen(true);
+      return;
+    }
+    // Deep links skip the first-visit explainer so the map flies straight to the requested target.
+    if (deepLink) {
+      localStorage.setItem('sb_viewer_about_seen', '1');
       return;
     }
     // First visit: say what this page is.
@@ -176,6 +267,7 @@ export default function ViewerDashboard() {
   // Layer switches, filters and basemap live in this browser only.
   const [activeLayers, setActiveLayersRaw] = useState<ActiveLayers>(() => viewerLayers(getDefaultActiveLayers()));
   const [activeStyle, setActiveStyle] = useState<MapStyle>(() => viewerStyle(getDefaultMapStyle()));
+  const [mapProjection, setMapProjection] = useState<MapProjection>(getDefaultMapProjection);
   const [activeFilters, setActiveFilters] = useState<Record<string, string[]>>({});
   const [prefsHydrated, setPrefsHydrated] = useState(false);
 
@@ -184,8 +276,18 @@ export default function ViewerDashboard() {
   }, []);
 
   useEffect(() => {
-    setActiveLayersRaw(layersOnLoad(getDefaultActiveLayers(), loadActiveLayers(), VIEWER_HIDDEN_LAYERS, readLayerRev()));
-    setActiveStyle(viewerStyle(loadMapStyle()));
+    const loaded = layersOnLoad(getDefaultActiveLayers(), loadActiveLayers(), VIEWER_HIDDEN_LAYERS, readLayerRev());
+    const deepLink = deepLinkRef.current ?? parseMapDeepLink(window.location.search);
+    if (deepLink && deepLink.layers.length > 0) {
+      for (const k of deepLink.layers) loaded[k] = true;
+    }
+    const resolvedStyle = deepLink?.style ? viewerStyle(deepLink.style) : viewerStyle(loadMapStyle());
+    if (resolvedStyle === 'SATELLITE') {
+      loaded.highres_satellite = true;
+    }
+    setActiveLayersRaw(viewerLayers(loaded));
+    setActiveStyle(resolvedStyle);
+    setMapProjection(loadMapProjection());
     setActiveFilters(loadActiveFilters());
     setPrefsHydrated(true);
   }, []);
@@ -197,6 +299,9 @@ export default function ViewerDashboard() {
   useEffect(() => {
     if (prefsHydrated) saveMapStyle(activeStyle);
   }, [activeStyle, prefsHydrated]);
+  useEffect(() => {
+    if (prefsHydrated) saveMapProjection(mapProjection);
+  }, [mapProjection, prefsHydrated]);
   useEffect(() => {
     if (prefsHydrated) saveActiveFilters(activeFilters);
   }, [activeFilters, prefsHydrated]);
@@ -233,6 +338,20 @@ export default function ViewerDashboard() {
       document.removeEventListener('scroll', update, true);
     };
   }, []);
+
+  // TV and radio markers: their lists are files of their own, fetched only once switched on.
+  useEffect(() => {
+    if (!activeLayers.live_tv) return;
+    loadTvGuide()
+      .then((countries) => mergeData({ live_tv: countries }))
+      .catch(() => console.warn('The TV list is not available right now'));
+  }, [activeLayers.live_tv]);
+  useEffect(() => {
+    if (!activeLayers.radio_stations) return;
+    loadRadioMap()
+      .then((stations) => mergeData({ radio_stations: stations }))
+      .catch(() => console.warn('The radio list is not available right now'));
+  }, [activeLayers.radio_stations]);
 
   const resetActiveLayers = useCallback(() => {
     setActiveLayers(getDefaultActiveLayers());
@@ -324,6 +443,15 @@ export default function ViewerDashboard() {
     [],
   );
 
+  // Execute URL deep-link fly-to once MapLibre and initial public layers have mounted.
+  useEffect(() => {
+    if (!secondaryBootReady || deepLinkFlownRef.current) return;
+    const dl = deepLinkRef.current;
+    if (!dl || dl.lat === undefined || dl.lng === undefined) return;
+    deepLinkFlownRef.current = true;
+    setFlyToLocation({ lat: dl.lat, lng: dl.lng, zoom: dl.zoom, ts: Date.now() });
+  }, [secondaryBootReady]);
+
   const handleArticleClick = useCallback((_idx: number, lat?: number, lng?: number, title?: string) => {
     if (lat !== undefined && lng !== undefined) {
       setFlyToLocation({ lat, lng, ts: Date.now() });
@@ -376,6 +504,7 @@ export default function ViewerDashboard() {
         <MaplibreViewer
           activeLayers={paintLayers}
           activeStyle={activeStyle}
+          projection={mapProjection}
           activeFilters={activeFilters}
           effects={memoizedEffects}
           onEntityClick={setSelectedEntity}
@@ -387,6 +516,7 @@ export default function ViewerDashboard() {
           onRightClick={handleMapRightClick}
           regionDossier={regionDossier}
           regionDossierLoading={regionDossierLoading}
+          onQueryRegionImagery={queryRegionImagery}
           onViewStateChange={setMapView}
           measureMode={measureMode}
           onMeasureClick={handleMeasureClick}
@@ -435,6 +565,8 @@ export default function ViewerDashboard() {
                 onLegendClick={() => setLegendOpen(true)}
                 mapStyle={activeStyle}
                 onMapStyleChange={applyStyle}
+                mapProjection={mapProjection}
+                onMapProjectionChange={setMapProjection}
                 gibsDate={gibsDate}
                 setGibsDate={setGibsDate}
                 gibsOpacity={gibsOpacity}
@@ -549,7 +681,9 @@ export default function ViewerDashboard() {
 
         <div className="flex-shrink-0">
           <FindLocateBar
-            onLocate={(lat, lng) => setFlyToLocation({ lat, lng, ts: Date.now() })}
+            onLocate={(lat, lng, _entityId, _entityType, bounds) =>
+              setFlyToLocation({ lat, lng, bounds, ts: Date.now() })
+            }
             onFilter={(filterKey, value) => {
               setActiveFilters((prev) => {
                 const current = prev[filterKey] || [];
@@ -584,7 +718,7 @@ export default function ViewerDashboard() {
         </div>
       </motion.div>
 
-      {/* BOTTOM: LOCATE + STATUS BAR */}
+      {/* BOTTOM: LOCATE + TIME MACHINE CUE + STATUS BAR */}
       {!overlayOpen && (
         <motion.div
           initial={{ opacity: 0, y: 20 }}
@@ -592,10 +726,36 @@ export default function ViewerDashboard() {
           transition={{ delay: 1, duration: 1 }}
           className="sb-dock absolute bottom-[32px] left-1/2 -translate-x-1/2 z-[200] pointer-events-auto flex flex-col items-center gap-2 hud-zone"
         >
-          <LocateBar
-            onLocate={(lat, lng, bounds) => setFlyToLocation({ lat, lng, bounds, ts: Date.now() })}
-            onOpenChange={setLocateBarOpen}
-          />
+          <div className="relative flex items-center gap-2">
+            <LocateBar
+              onLocate={(lat, lng, bounds) => setFlyToLocation({ lat, lng, bounds, ts: Date.now() })}
+              onOpenChange={setLocateBarOpen}
+            />
+            {!locateBarOpen && (
+              <button
+                type="button"
+                onClick={() => {
+                  const b = viewBoundsRef.current;
+                  let lat = mouseCoords?.lat ?? mapView.latitude;
+                  let lng = mouseCoords?.lng ?? 0;
+                  if (b) {
+                    lat = (b.south + b.north) / 2;
+                    lng = b.west <= b.east ? (b.west + b.east) / 2 : (((b.west + b.east + 360) / 2 + 180) % 360) - 180;
+                  }
+                  void handleMapRightClick({ lat, lng });
+                }}
+                aria-label="Open 44-Year Satellite Time Machine (or right-click anywhere on the map)"
+                title="Right-click anywhere on the map — or click here for the current view — to open the 44-Year Satellite Time Machine (Present → 1982)"
+                className="sb-chip flex items-center gap-2 px-3.5 py-2 text-[11px] font-mono tracking-[0.13em] uppercase text-cyan-300 hover:text-cyan-100 whitespace-nowrap"
+              >
+                <Clock size={12} aria-hidden="true" />
+                <span>Time Machine</span>
+                <span className="hidden sm:inline text-[10px] tracking-[0.1em] text-[var(--text-muted)]">
+                  · Right-click map
+                </span>
+              </button>
+            )}
+          </div>
           <div className="sb-panel sb-statusbar px-6 py-2 flex items-center gap-6">
             <div className="flex flex-col items-center min-w-[140px] sb-wide-only">
               <div className="text-[11px] text-[var(--text-muted)] font-mono tracking-[0.14em]">
@@ -619,6 +779,20 @@ export default function ViewerDashboard() {
               <span className="text-[14px] text-cyan-400 font-mono font-bold">
                 {activeStyle === 'DEFAULT' ? 'MAP' : activeStyle}
               </span>
+            </button>
+            <div className="w-px h-6 bg-[var(--border-primary)]" />
+            <button
+              type="button"
+              onClick={() => setMapProjection((p) => (p === 'GLOBE' ? 'FLAT' : 'GLOBE'))}
+              title={`Switch to ${mapProjection === 'GLOBE' ? 'the flat map' : 'the 3D globe'} (also under VIEW)`}
+              aria-label={`Map view: ${mapProjection === 'GLOBE' ? 'globe' : 'flat'}. Click to switch.`}
+              aria-pressed={mapProjection === 'GLOBE'}
+              className="sb-style-cell group flex flex-col items-center w-[84px] -my-1 py-1 rounded-lg border border-transparent hover:border-cyan-500/40 hover:bg-cyan-500/10 transition-colors cursor-pointer"
+            >
+              <span className="text-[11px] text-[var(--text-muted)] font-mono tracking-[0.14em] group-hover:text-cyan-300">
+                {t('controls.projection')} ⇄
+              </span>
+              <span className="text-[14px] text-cyan-400 font-mono font-bold">{mapProjection}</span>
             </button>
             <div className="w-px h-6 bg-[var(--border-primary)]" />
             {(() => {

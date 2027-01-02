@@ -30,6 +30,7 @@ def airframes_env(tmp_path, monkeypatch):
     airframes._bulk_cursor = {"since_iso": "", "before_id": None, "pages": 0}
     airframes._cache_loaded = True
     airframes._api_key_known_configured = True
+    airframes.reset_airframes_rate_limits()
     monkeypatch.setenv("AIRFRAMES_API_KEY", "test-key")
     return airframes
 
@@ -78,6 +79,24 @@ def test_sync_ingests_messages(mock_get, airframes_env):
     assert lookup["configured"] is True
     assert len(lookup["messages"]) == 1
     assert lookup["messages"][0]["text"] == "ETA 1432"
+
+
+@patch("services.fetchers.airframes.requests.get")
+def test_bulk_and_single_plane_calls_send_key_only_in_x_api_key_header(mock_get, airframes_env):
+    mock_get.return_value.status_code = 200
+    mock_get.return_value.headers = {}
+    mock_get.return_value.json.return_value = []
+
+    airframes_env.sync_airframes_messages(force=True)
+    airframes_env._process_one_staggered_tick()
+    airframes_env.lookup_datalink_messages(icao24="abc123", allow_live=False)
+    airframes_env._process_one_staggered_tick()
+
+    assert mock_get.call_count == 2
+    for call in mock_get.call_args_list:
+        assert call.kwargs["headers"] == {"X-API-Key": "test-key"}
+        assert "test-key" not in str(call.args)
+        assert "test-key" not in str(call.kwargs["params"])
 
 
 def test_lookup_queues_priority_scan_on_every_open(airframes_env):

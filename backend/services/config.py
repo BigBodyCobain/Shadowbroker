@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     MESH_MQTT_EXTRA_ROOTS: str = ""
     MESH_MQTT_EXTRA_TOPICS: str = ""
     MESH_MQTT_INCLUDE_DEFAULT_ROOTS: bool = True
+    MESH_MESSAGE_HISTORY_ENABLED: bool = False  # keep public channel messages on disk
+    MESH_MESSAGE_HISTORY_MAX: int = 500
+    MESH_MESSAGE_HISTORY_MAX_AGE_HOURS: float = 0  # 0 = no age limit
     # Reticulum runs alongside Tor by default: nodes link to the fleet hub
     # through Tor and find each other from announces. It never replaces Tor;
     # see MESH_RNS_HUB_* and the max-privacy setting in wormhole settings.
@@ -408,6 +411,7 @@ class Settings(BaseSettings):
     VOICE_STT_BASE_URL: str = ""
     VOICE_OPENAI_BASE_URL: str = "https://api.openai.com"
     VOICE_COMPAT_BASE_URL: str = ""     # e.g. http://127.0.0.1:11434/v1 (Ollama)
+    VOICE_UNSLOTH_BASE_URL: str = ""    # e.g. http://192.168.1.2:8888/v1 (Unsloth Studio)
     VOICE_GEMINI_MODEL: str = "gemini-3.8-live"   # Gemini Live (U8 provider #2)
     VOICE_GEMINI_BASE_URL: str = "wss://generativelanguage.googleapis.com/ws"
     # Gemini-only text chat leg (chat_completion dials Google's OpenAI-compatible

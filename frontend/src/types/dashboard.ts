@@ -7,7 +7,7 @@ import type * as GeoJSON from 'geojson';
 
 export interface FlightBase {
   callsign: string;
-  country: string;
+  country?: string;
   lat: number;
   lng: number;
   alt: number;
@@ -21,6 +21,16 @@ export interface FlightBase {
   aircraft_category?: string;
   nac_p?: number;
   _seen_at?: number;
+  /** When the position was taken, epoch seconds (OpenSky time_position). */
+  pos_ts?: number | null;
+  /** Telemetry source label (e.g. adsb.lol, OpenSky, AvioADSB (ADS-C), Estimated (Oceanic)). */
+  source?: string;
+  /** True when projected along a known long-haul great-circle route out of coastal ADS-B range. */
+  estimated?: boolean;
+  /** Epoch seconds of the last real ADS-B/SATCOM position before oceanic estimation took over. */
+  last_real_ts?: number;
+  /** Ground elevation (m) under a low aircraft near a high airport; heights are above sea level. */
+  gnd?: number;
   origin_loc?: [number, number] | null;
   dest_loc?: [number, number] | null;
   origin_name?: string;
@@ -33,6 +43,7 @@ export interface FlightBase {
 export interface CommercialFlight extends FlightBase {
   type: 'commercial_flight';
   airline_code?: string;
+  airline_name?: string;
   supplemental_source?: string;
 }
 
@@ -46,6 +57,7 @@ export interface PrivateJet extends FlightBase {
 
 export interface MilitaryFlight extends FlightBase {
   type: 'military_flight';
+  country: string;
   military_type?: 'heli' | 'fighter' | 'bomber' | 'tanker' | 'cargo' | 'recon' | 'default';
   force?: string;
 }
@@ -70,6 +82,7 @@ export interface TrackedFlight extends FlightBase {
 
 export interface UAV extends FlightBase {
   type: 'uav';
+  country: string;
   uav_type?: string;
   aircraft_model?: string;
   wiki?: string;
@@ -172,6 +185,8 @@ export interface Satellite {
   alt_km: number;
   speed_knots: number;
   heading: number;
+  /** When the position was computed, epoch seconds. */
+  pos_ts?: number;
 }
 
 export interface SatManeuverAlert {
@@ -242,6 +257,14 @@ export interface FireHotspot {
   daynight: string;
   acq_date: string;
   acq_time: string;
+  /** Watch areas only: on how many earlier days of the last week this spot was hot. */
+  earlier_days?: number;
+  satellite?: string;
+  /** From a satellite parked over the region: minutes old, placed within a few kilometres. */
+  live?: boolean;
+  /** Live only: when this spot was first seen in the last hours. */
+  first_date?: string;
+  first_time?: string;
 }
 
 // ─── TRAINS ────────────────────────────────────────────────────────────
@@ -346,6 +369,13 @@ export interface TinyGSSatellite {
   frequency?: string;
   sgp4_propagated?: boolean;
   tinygs_confirmed?: boolean;
+  /** NORAD catalogue number. */
+  norad_id?: string;
+  /** Two-line orbit; when present the map computes the position itself. */
+  tle1?: string;
+  tle2?: string;
+  /** When lat/lng were computed (epoch seconds). */
+  pos_ts?: number;
 }
 
 // ─── POLICE SCANNERS (OpenMHZ) ──────────────────────────────────────────────
@@ -359,6 +389,53 @@ export interface Scanner {
   state: string;
   clientCount: number;
   description: string;
+}
+
+// ─── Live TV (iptv-org news channels) and broadcast radio (Radio Browser) ───
+
+export interface LiveTvStream {
+  url: string;
+  quality?: string | null;
+  geo_blocked?: boolean;
+  not_24_7?: boolean;
+}
+
+export interface LiveTvChannel {
+  id: string;
+  name: string;
+  network?: string | null;
+  website?: string | null;
+  /** false: it did not answer when the list was made (off air, or limited to its country). */
+  works?: boolean;
+  streams: LiveTvStream[];
+}
+
+export interface LiveTvCountry {
+  id: string;
+  country: string;
+  name: string;
+  lat: number;
+  lng: number;
+  channel_count: number;
+  channels: LiveTvChannel[];
+}
+
+export interface RadioStation {
+  id: string;
+  name: string;
+  url: string;
+  /** null for stations listed in the picker without coordinates */
+  lat: number | null;
+  lng: number | null;
+  country?: string;
+  state?: string | null;
+  codec?: string | null;
+  bitrate?: number | null;
+  hls?: boolean;
+  tags?: string[];
+  language?: string | null;
+  favicon?: string | null;
+  homepage?: string | null;
 }
 
 // ─── SIGINT (APRS / Meshtastic / JS8Call) ───────────────────────────────────
@@ -631,6 +708,9 @@ export interface NewsArticle {
   oracle_score?: number;
   sentiment?: number;
   breaking?: boolean;
+  alertKey?: string;
+  published?: string;
+  articles?: NewsArticle[];
   prediction_odds?: {
     title: string;
     polymarket_pct: number | null;
@@ -893,6 +973,8 @@ export interface DashboardData {
   satnogs_observations?: SatNOGSObservation[];
   tinygs_satellites?: TinyGSSatellite[];
   scanners?: Scanner[];
+  live_tv?: LiveTvCountry[];
+  radio_stations?: RadioStation[];
   space_weather?: SpaceWeather | null;
   internet_outages?: InternetOutage[];
   firms_fires?: FireHotspot[];
@@ -1279,6 +1361,8 @@ export interface ActiveLayers {
   satnogs: boolean;
   tinygs: boolean;
   scanners: boolean;
+  live_tv: boolean;
+  radio_stations: boolean;
   firms: boolean;
   internet_outages: boolean;
   datacenters: boolean;
@@ -1335,6 +1419,8 @@ export interface MaplibreViewerProps {
   data: DashboardData;
   activeLayers: ActiveLayers;
   activeStyle?: string;
+  /** FLAT (Web Mercator, the default) or GLOBE (3D Earth). */
+  projection?: 'FLAT' | 'GLOBE';
   activeFilters?: Record<string, string[]>;
   effects?: MapEffects;
   onEntityClick: (entity: SelectedEntity | null) => void;
@@ -1344,6 +1430,17 @@ export interface MaplibreViewerProps {
   onRightClick: (coords: { lat: number; lng: number }) => void;
   regionDossier: RegionDossier | null;
   regionDossierLoading: boolean;
+  onQueryRegionImagery?: (
+    lat: number,
+    lng: number,
+    opts: {
+      collection?: 'sentinel-2-l2a' | 'landsat-c2-l2' | 'wayback' | 'naip';
+      date?: string;
+      maxCloud?: number;
+      radiusKm?: number;
+      limit?: number;
+    },
+  ) => void | Promise<void>;
   onViewStateChange?: (vs: { zoom: number; latitude: number }) => void;
   measureMode: boolean;
   onMeasureClick: (coords: { lat: number; lng: number }) => void;

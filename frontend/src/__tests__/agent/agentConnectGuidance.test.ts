@@ -71,6 +71,7 @@ describe('OpenClaw name retired from user-facing UI', () => {
     'i18n/translations/fr.json',
     'i18n/translations/zh-CN.json',
     'i18n/translations/fa.json',
+    'i18n/translations/es.json',
   ];
 
   it.each(USER_FACING)('%s has no user-facing OpenClaw text', (rel) => {

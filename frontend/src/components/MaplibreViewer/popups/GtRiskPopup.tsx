@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Popup } from 'react-map-gl/maplibre';
+import { HudAwarePopup as Popup } from '@/components/map/HudAwarePopup';
 import { Radar } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { API_BASE } from '@/lib/api';

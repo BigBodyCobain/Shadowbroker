@@ -9,6 +9,12 @@ export const LAYER_PREFERENCES_CHANGED_EVENT = 'sb:layer-preferences-changed';
 export const MAP_STYLES = ['DEFAULT', 'SATELLITE', 'OSM'] as const;
 export type MapStyle = (typeof MAP_STYLES)[number];
 
+/** FLAT is the classic Web Mercator map; GLOBE wraps the same layers round a 3D Earth. */
+export const MAP_PROJECTIONS = ['FLAT', 'GLOBE'] as const;
+export type MapProjection = (typeof MAP_PROJECTIONS)[number];
+/** Raised when the shipped default projection changes so auto-saved legacy defaults upgrade once. */
+export const MAP_PROJECTION_DEFAULT_REV = 2;
+
 export const LAYER_SECTION_IDS = [
   'aircraft',
   'maritime',
@@ -28,6 +34,8 @@ type DashboardPrefsV1 = {
   version: typeof DASHBOARD_PREFS_VERSION;
   layers?: Partial<ActiveLayers>;
   mapStyle?: string;
+  mapProjection?: string;
+  mapProjectionRev?: number;
   filters?: Record<string, string[]>;
   layerSectionsExpanded?: Record<string, boolean>;
 };
@@ -75,6 +83,8 @@ export function getDefaultActiveLayers(): ActiveLayers {
     satnogs: true,
     tinygs: true,
     scanners: true,
+    live_tv: false,
+    radio_stations: false,
     sigint_meshtastic: true,
     sigint_aprs: true,
     ukraine_frontline: true,
@@ -304,6 +314,29 @@ export function loadMapStyle(): MapStyle {
 export function saveMapStyle(style: string): void {
   if (!MAP_STYLES.includes(style as MapStyle)) return;
   writeDashboardPrefs({ mapStyle: style });
+}
+
+export function getDefaultMapProjection(): MapProjection {
+  return 'GLOBE';
+}
+
+export function loadMapProjection(): MapProjection {
+  const prefs = readDashboardPrefs();
+  if (prefs.mapProjectionRev !== MAP_PROJECTION_DEFAULT_REV) {
+    return getDefaultMapProjection();
+  }
+  const saved = prefs.mapProjection;
+  return MAP_PROJECTIONS.includes(saved as MapProjection)
+    ? (saved as MapProjection)
+    : getDefaultMapProjection();
+}
+
+export function saveMapProjection(projection: string): void {
+  if (!MAP_PROJECTIONS.includes(projection as MapProjection)) return;
+  writeDashboardPrefs({
+    mapProjection: projection,
+    mapProjectionRev: MAP_PROJECTION_DEFAULT_REV,
+  });
 }
 
 export function loadActiveFilters(): Record<string, string[]> {

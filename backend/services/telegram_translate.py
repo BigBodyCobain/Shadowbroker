@@ -40,6 +40,7 @@ _SOURCE_LANG_LABELS = {
     "fr": "French",
     "de": "German",
     "pl": "Polish",
+    "es": "Spanish",
 }
 
 _CACHE: dict[str, tuple[str, str]] = {}
@@ -50,6 +51,7 @@ _LOCALE_TO_GOOGLE = {
     "en": "en",
     "fr": "fr",
     "fa": "fa",
+    "es": "es",
     "zh-cn": "zh-CN",
     "zh": "zh-CN",
 }

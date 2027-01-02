@@ -1,5 +1,5 @@
 /**
- * §7.D item 35 — i18n parity: every voice.* key resolves in en/zh-CN/fr/fa;
+ * §7.D item 35 — i18n parity: every voice.* key resolves in en/zh-CN/fr/fa/es;
  * a missing key in any locale fails CI.
  */
 import { describe, expect, it } from 'vitest';
@@ -8,6 +8,7 @@ import en from '@/i18n/translations/en.json';
 import zhCN from '@/i18n/translations/zh-CN.json';
 import fr from '@/i18n/translations/fr.json';
 import fa from '@/i18n/translations/fa.json';
+import es from '@/i18n/translations/es.json';
 
 type Dict = Record<string, unknown>;
 
@@ -16,6 +17,7 @@ const LOCALES: Array<[string, Dict]> = [
   ['zh-CN', zhCN as unknown as Dict],
   ['fr', fr as unknown as Dict],
   ['fa', fa as unknown as Dict],
+  ['es', es as unknown as Dict],
 ];
 
 function resolve(dict: Dict, path: string): string | undefined {
@@ -50,7 +52,7 @@ describe('i18n voice namespace parity', () => {
     }
   });
 
-  it('every voice.* key resolves to a real string in all four locales', () => {
+  it('every voice.* key resolves to a real string in all five locales', () => {
     for (const [locale, dict] of LOCALES) {
       for (const key of EN_VOICE_KEYS) {
         const value = resolve(dict, key);

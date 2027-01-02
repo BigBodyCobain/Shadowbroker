@@ -7,7 +7,7 @@ import pytest
 
 from services.fetchers import aircraft_database as adb
 from services.fetchers import route_database as rdb
-from services.heap_trim import release_free_memory
+from services.periodic_trim import release_free_memory
 
 _ROUTES_CSV = "Callsign,Number,AirlineCode,AirportCodes\n" + "\n".join(
     f"{prefix}{n},{n},{prefix},{codes}"

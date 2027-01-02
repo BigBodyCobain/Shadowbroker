@@ -17,6 +17,7 @@ import { voiceSpeech } from '@/lib/voiceSpeech';
 import { VoiceAudioClient, type VoiceAudioPhase } from '@/lib/voiceAudioClient';
 import { useVoiceGrounding } from '@/hooks/useVoiceGrounding';
 import { useMissionWorkspace, type MissionWorkspace } from '@/hooks/useMissionWorkspace';
+import { useOperatorSession } from '@/hooks/useOperatorSession';
 import type { ClientToolContext } from '@/lib/clientTools';
 import type { VoiceStatusResponse } from '@/lib/voiceTypes';
 
@@ -147,7 +148,9 @@ export function useVoiceAgent(bindings: VoiceAgentBindings): UseVoiceAgentResult
     if (phase !== 'idle' && phase !== 'quota-capped') voiceController.backToIdle();
   }, []);
 
+  const operatorSession = useOperatorSession();
   useEffect(() => {
+    if (!operatorSession) return;
     let cancelled = false;
     const refresh = async () => {
       try {
@@ -166,7 +169,7 @@ export function useVoiceAgent(bindings: VoiceAgentBindings): UseVoiceAgentResult
       cancelled = true;
       clearInterval(id);
     };
-  }, []);
+  }, [operatorSession]);
 
   const submitText = useCallback(async (text: string) => {
     const trimmed = String(text ?? '').trim();

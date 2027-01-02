@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Popup } from 'react-map-gl/maplibre';
+import { HudAwarePopup as Popup } from '@/components/map/HudAwarePopup';
 import { Radio } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { TELEGRAM_MARKER_OFFSET } from '@/components/map/geoJSONBuilders';
@@ -12,7 +12,10 @@ export interface TelegramOsintPopupProps {
   posts: TelegramOsintPost[];
   lat: number;
   lng: number;
+  fetchedAt?: string | null;
   onClose: () => void;
+  /** Globe: let the popup open on whichever side has room, close to the ground marker. */
+  fitToScreen?: boolean;
 }
 
 function formatTime(pubDate?: string) {
@@ -89,6 +92,7 @@ function sourceLangLabel(post: TelegramOsintPost): string {
     fr: 'French',
     de: 'German',
     pl: 'Polish',
+    es: 'Spanish',
   };
   return labels[code] || code.toUpperCase();
 }
@@ -238,7 +242,14 @@ function TelegramPostCard({ post }: { post: TelegramOsintPost }) {
   );
 }
 
-export function TelegramOsintPopup({ posts, lat, lng, onClose }: TelegramOsintPopupProps) {
+export function formatFetchedAt(fetchedAt?: string | null): string {
+  if (!fetchedAt) return '';
+  const parsed = new Date(fetchedAt);
+  if (Number.isNaN(parsed.getTime())) return '';
+  return parsed.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+export function TelegramOsintPopup({ posts, lat, lng, fetchedAt, onClose, fitToScreen }: TelegramOsintPopupProps) {
   const { t, locale } = useTranslation();
   const [localizedPosts, setLocalizedPosts] = useState(posts);
 
@@ -286,6 +297,11 @@ export function TelegramOsintPopup({ posts, lat, lng, onClose }: TelegramOsintPo
 
   const maxRisk = sortedPosts[0]?.risk_score ?? 1;
   const header = riskTheme(maxRisk);
+  const fetchedLabel = formatFetchedAt(fetchedAt);
+  const sourceLabel = [
+    ...new Set(sortedPosts.map((post) => post.source).filter((value): value is string => Boolean(value))),
+  ].join(', ');
+  const footerText = [sourceLabel, fetchedLabel].filter(Boolean).join(' · ');
 
   return (
     <Popup
@@ -294,8 +310,8 @@ export function TelegramOsintPopup({ posts, lat, lng, onClose }: TelegramOsintPo
       closeButton={false}
       closeOnClick={false}
       onClose={onClose}
-      anchor="bottom"
-      offset={TELEGRAM_MARKER_OFFSET}
+      anchor={fitToScreen ? undefined : 'bottom'}
+      offset={fitToScreen ? 12 : TELEGRAM_MARKER_OFFSET}
       className="threat-popup"
       maxWidth="560px"
     >
@@ -350,6 +366,15 @@ export function TelegramOsintPopup({ posts, lat, lng, onClose }: TelegramOsintPo
             <TelegramPostCard key={post.id} post={post} />
           ))}
         </div>
+
+        {footerText ? (
+          <div
+            data-testid="telegram-source-footer"
+            className="px-3 py-1.5 border-t border-cyan-900/40 bg-black/40 text-[10px] text-[var(--text-muted)] tracking-widest shrink-0"
+          >
+            {footerText}
+          </div>
+        ) : null}
       </div>
     </Popup>
   );

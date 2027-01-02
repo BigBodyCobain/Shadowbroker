@@ -143,6 +143,7 @@ _SLOW_BBOX_HEAVY_KEYS: tuple[str, ...] = (
     "kiwisdr",
     "scanners",
     "psk_reporter",
+    "radio_stations",
 )
 
 
@@ -832,6 +833,9 @@ def _try_build_fast_delta(
     for key in _DELTA_FAST_KEYS:
         since = client_lv.get(key)
         if since is None:
+            if not server_lv.get(key) and not get_latest_data_subset_refs(key).get(key):
+                # Empty and never published (e.g. off since startup): nothing to send.
+                continue
             # Client never saw this layer — force full snapshot recovery.
             return None
         patch = compute_layer_row_delta(key, since)
@@ -1023,7 +1027,7 @@ async def live_data_slow(
             "earthquakes", "frontlines", "gdelt", "airports", "kiwisdr", "satnogs_stations",
             "satnogs_observations", "tinygs_satellites", "space_weather", "internet_outages",
             "firms_fires", "datacenters", "military_bases", "power_plants", "viirs_change_nodes",
-            "scanners", "weather_alerts", "ukraine_alerts", "air_quality", "volcanoes",
+            "scanners", "live_tv", "radio_stations", "weather_alerts", "ukraine_alerts", "air_quality", "volcanoes",
             "fishing_activity", "psk_reporter", "correlations", "uap_sightings", "wastewater",
             "crowdthreat", "threat_level", "trending_markets", "road_corridor_trends", "traffic_incidents",
             "malware_threats", "cyber_threats", "scm_suppliers", "telegram_osint", "gt_risk",
@@ -1059,6 +1063,8 @@ async def live_data_slow(
             "power_plants": (d.get("power_plants") or []) if active_layers.get("power_plants", True) else [],
             "viirs_change_nodes": (d.get("viirs_change_nodes") or []) if active_layers.get("viirs_nightlights", True) else [],
             "scanners": (d.get("scanners") or []) if active_layers.get("scanners", True) else [],
+            "live_tv": (d.get("live_tv") or []) if active_layers.get("live_tv", False) else [],
+            "radio_stations": (d.get("radio_stations") or []) if active_layers.get("radio_stations", False) else [],
             "weather_alerts": d.get("weather_alerts", []) if active_layers.get("weather_alerts", True) else [],
             "ukraine_alerts": d.get("ukraine_alerts", []) if active_layers.get("ukraine_alerts", True) else [],
             "air_quality": (d.get("air_quality") or []) if active_layers.get("air_quality", True) else [],
